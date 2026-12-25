@@ -384,6 +384,54 @@ fn assert_session(source: &str, columns: u16, keys: &[&[u8]], php: &[u8], code: 
     assert!(session.canonical_with_echo, "the terminal was left in raw mode");
 }
 
+/// Ctrl-C at a hidden question, the shape of Symfony's `TerminalInputHelper`: the signal
+/// interrupts the wait, the handler records it, and the program ends on SIGINT with the
+/// terminal restored. PHP's transcript was recorded under the same pty. The loop also tests
+/// the recorded signal, since a Ctrl-C landing between two waits would otherwise leave PHP
+/// itself waiting.
+#[test]
+fn test_readline_terminal_ctrl_c_ends_a_hidden_question() {
+    let program = Program::build(
+        r#"<?php
+$state = trim((string) shell_exec('stty -g'));
+pcntl_async_signals(true);
+$kill = 0;
+pcntl_signal(SIGINT, function ($signal) use ($state, &$kill) {
+    shell_exec('stty '.$state.' 2>/dev/null || stty sane');
+    $kill = $signal;
+});
+shell_exec('stty -echo');
+echo "secret: ";
+$r = [STDIN];
+$w = [];
+while (!$kill && 0 === @stream_select($r, $w, $w, 0, 100)) {
+    $r = [STDIN];
+}
+if ($kill) {
+    pcntl_signal($kill, SIG_DFL);
+    echo "interrupted\n";
+    posix_kill(getmypid(), $kill);
+}
+echo "read ", var_export(fgets(STDIN), true), "\n";
+"#,
+    );
+    let mut command = Command::new(&program.binary);
+    command.current_dir(&program.dir);
+    let mut terminal = Terminal::start(command, 80);
+    wait_for(&mut terminal.master, &mut terminal.output, terminal.deadline, |output| {
+        output.windows(8).any(|window| window == b"secret: ")
+    });
+    settle(&mut terminal.master, &mut terminal.output, terminal.deadline);
+    terminal.type_keys(b"\x03");
+    let session = terminal.finish();
+    assert_eq!(
+        String::from_utf8_lossy(&session.output),
+        "secret: interrupted\r\n",
+    );
+    assert_eq!(std::os::unix::process::ExitStatusExt::signal(&session.status), Some(libc::SIGINT));
+    assert!(session.canonical_with_echo, "the terminal was left without echo");
+}
+
 /// Typing, moving the cursor and inserting in the middle of the line.
 #[test]
 fn test_readline_terminal_edits_a_line() {

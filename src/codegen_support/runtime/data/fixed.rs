@@ -344,7 +344,10 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _mbstring_warning_prefix\n_mbstring_warning_prefix:\n    .ascii \"Warning: \"\n");
     out.push_str(".globl _mbstring_deprecated_prefix\n_mbstring_deprecated_prefix:\n    .ascii \"Deprecated: \"\n");
     out.push_str(".globl _mbstring_diagnostic_newline\n_mbstring_diagnostic_newline:\n    .ascii \"\\n\"\n");
-    for (symbol, text) in crate::codegen_support::runtime::strings::trim_warnings::STATIC_STRINGS {
+    for (symbol, text) in crate::codegen_support::runtime::strings::trim_warnings::STATIC_STRINGS
+        .iter()
+        .chain(crate::codegen_support::runtime::io::STREAM_SELECT_STRINGS)
+    {
         out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .ascii {text:?}\n"));
     }
     out.push_str(&format!(
@@ -2335,6 +2338,9 @@ pub(crate) fn emit_runtime_data_fixed(
     // key bytes and `"]=>\n` after, matching PHP's `["key"]=>` line format.
     out.push_str(".globl _vd_str_key_open\n_vd_str_key_open:\n    .ascii \"[\\\"\"\n");
     out.push_str(".globl _vd_str_key_close\n_vd_str_key_close:\n    .ascii \"\\\"]=>\\n\"\n");
+    // visibility words of the incomplete-object key views (print_r and var_dump).
+    out.push_str(".globl _incomplete_view_protected\n_incomplete_view_protected:\n    .ascii \"protected\"\n");
+    out.push_str(".globl _incomplete_view_private\n_incomplete_view_private:\n    .ascii \":private\"\n");
     // var_dump nested-container delimiters: `array(` + count + `) {\n` opens a
     // nested array/hash on its value line, `}\n` closes it at the same indent.
     out.push_str(".globl _vd_array_prefix\n_vd_array_prefix:\n    .ascii \"array(\"\n");
@@ -2686,6 +2692,10 @@ pub(crate) fn emit_runtime_data_fixed(
         ("_meta_glob", "glob"),
         ("_meta_uri_memory", "php://memory"),
         ("_meta_uri_temp", "php://temp"),
+        ("_meta_uri_stdin", "php://stdin"),
+        ("_meta_uri_stdout", "php://stdout"),
+        ("_meta_uri_stderr", "php://stderr"),
+        ("_meta_mode_wb", "wb"),
     ] {
         out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .ascii \"{text}\"\n"));
     }

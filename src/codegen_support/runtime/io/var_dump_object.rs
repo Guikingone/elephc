@@ -1081,8 +1081,10 @@ pub fn emit_var_dump_object(emitter: &mut Emitter) {
     emitter.instruction("mov x1, #0");                                          // get_object_vars-style visibility mode
     emitter.instruction("mov x2, #-1");                                         // global lexical scope
     emitter.instruction("bl __rt_object_to_hash");                              // project the synthetic name and opaque properties
+    emitter.instruction("mov x1, #3");                                          // var_dump spells mangled keys "name":"Class":private
+    emitter.instruction("bl __rt_incomplete_view");                             // x0 = rewritten projection
     emitter.instruction("str x0, [sp, #48]");                                   // preserve the projected hash for release
-    emitter.instruction("bl __rt_var_dump_hash");                               // dump the projected rows
+    emitter.instruction("bl __rt_vd_incomplete_rows");                          // dump the projected rows
     emitter.instruction("ldr x0, [sp, #48]");                                   // reload the projected hash
     emitter.instruction("bl __rt_hash_free_deep");                              // release the throwaway projection
     emitter.instruction("b __rt_vd_obj_exit");                                  // finish the object body
@@ -1230,9 +1232,11 @@ fn emit_var_dump_object_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("xor edx, edx");                                        // get_object_vars-style visibility mode
     emitter.instruction("mov rcx, -1");                                         // global lexical scope
     emitter.instruction("call __rt_object_to_hash");                            // project the synthetic name and opaque properties
+    emitter.instruction("mov rdx, 3");                                          // var_dump spells mangled keys "name":"Class":private
+    emitter.instruction("call __rt_incomplete_view");                           // rax = rewritten projection
     emitter.instruction("mov QWORD PTR [rbp - 56], rax");                       // preserve the projected hash for release
     emitter.instruction("mov rdi, rax");                                        // pass the projected hash to the walker
-    emitter.instruction("call __rt_var_dump_hash");                             // dump the projected rows
+    emitter.instruction("call __rt_vd_incomplete_rows");                        // dump the projected rows
     emitter.instruction("mov rax, QWORD PTR [rbp - 56]");                       // reload the projected hash into the free ABI
     emitter.instruction("call __rt_hash_free_deep");                            // release the throwaway projection
     emitter.instruction("jmp __rt_vd_obj_exit_x86");                            // finish the object body

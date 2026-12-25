@@ -335,6 +335,7 @@ arrays::emit_hash_sort_require_scalars(emitter);
     // Object runtime functions
     objects::emit_object_handles(emitter);
     objects::emit_object_to_hash(emitter);
+    objects::emit_incomplete_view(emitter);
     objects::emit_stdclass_new(emitter);
     objects::emit_stdclass_from_hash(emitter);
     objects::emit_stdclass_get(emitter);

@@ -290,7 +290,7 @@ fn emit_fread_linux_x86_64(emitter: &mut Emitter) {
 
 /// Size of the on-stack `struct stat` buffer the short-read check passes to `fstat`
 /// (the largest supported layout, macOS's 144 bytes, already a multiple of 16).
-const FSTAT_BUF_SIZE: usize = 144;
+pub(super) const FSTAT_BUF_SIZE: usize = 144;
 
 /// Emits the AArch64 short-read continuation of `__rt_fread` (`__rt_fread_syscall_ok`).
 ///

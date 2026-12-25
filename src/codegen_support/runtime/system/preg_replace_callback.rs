@@ -338,13 +338,10 @@ pub(crate) fn emit_preg_replace_callback(emitter: &mut Emitter) {
     // -- copy trailing subject after the last match --
     emitter.label("__rt_preg_replace_callback_tail");
     emitter.instruction(&format!("ldr x10, [sp, #{}]", current_pos_off));       // reload current subject cursor for tail copy
-    emitter.instruction("mov x9, #0");                                          // measure the trailing subject length first
-    emitter.label("__rt_preg_replace_callback_tail_measure");
-    emitter.instruction("ldrb w13, [x10, x9]");                                 // load the next trailing byte
-    emitter.instruction("cbz w13, __rt_preg_replace_callback_tail_measured");   // stop at the subject's null terminator
-    emitter.instruction("add x9, x9, #1");                                      // advance the tail length
-    emitter.instruction("b __rt_preg_replace_callback_tail_measure");           // continue measuring the tail
-    emitter.label("__rt_preg_replace_callback_tail_measured");
+    emitter.instruction(&format!("ldr x9, [sp, #{}]", subject_end_off));        // the subject ends at its byte length, never at a NUL
+    emitter.instruction(&format!("ldr x11, [sp, #{}]", subject_cstr_off));       // load the subject start
+    emitter.instruction("add x9, x9, x11");                                     // address one past the last subject byte
+    emitter.instruction("sub x9, x9, x10");                                     // trailing length = subject end - previous match end
     emitter.instruction(&format!("str x9, [sp, #{}]", prefix_len_off));         // preserve the measured tail length across the guard
     emitter.instruction(&format!("add x0, sp, #{}", output_start_off));         // guard address of the output base
     emitter.instruction(&format!("add x1, sp, #{}", output_write_off));         // guard address of the output write cursor
@@ -723,13 +720,9 @@ fn emit_preg_replace_callback_linux_x86_64(emitter: &mut Emitter) {
     // -- copy trailing subject after the last match --
     emitter.label("__rt_preg_replace_callback_tail_linux_x86_64");
     emitter.instruction(&format!("mov r10, QWORD PTR [rsp + {}]", current_pos_off)); // reload current subject cursor for tail copy
-    emitter.instruction("xor r9d, r9d");                                        // measure the trailing subject length first
-    emitter.label("__rt_preg_replace_callback_tail_measure_linux_x86_64");
-    emitter.instruction("cmp BYTE PTR [r10 + r9], 0");                          // is this the subject's null terminator?
-    emitter.instruction("je __rt_preg_replace_callback_tail_measured_linux_x86_64"); // stop measuring at the terminator
-    emitter.instruction("add r9, 1");                                           // count one more trailing byte
-    emitter.instruction("jmp __rt_preg_replace_callback_tail_measure_linux_x86_64"); // continue measuring the tail
-    emitter.label("__rt_preg_replace_callback_tail_measured_linux_x86_64");
+    emitter.instruction(&format!("mov r9, QWORD PTR [rsp + {}]", subject_end_off)); // the subject ends at its byte length, never at a NUL
+    emitter.instruction(&format!("add r9, QWORD PTR [rsp + {}]", subject_cstr_off)); // address one past the last subject byte
+    emitter.instruction("sub r9, r10");                                         // trailing length = subject end - previous match end
     emitter.instruction(&format!("mov QWORD PTR [rsp + {}], r9", prefix_len_off)); // preserve the measured tail length across the guard
     emitter.instruction(&format!("lea rdi, [rsp + {}]", output_start_off));     // guard address of the output base
     emitter.instruction(&format!("lea rsi, [rsp + {}]", output_write_off));     // guard address of the output write cursor
@@ -1159,5 +1152,30 @@ mod tests {
         let start = code.find(marker)? + marker.len();
         let end = start + code[start..].find(']')?;
         Some(code[start..end].to_string())
+    }
+}
+
+#[cfg(test)]
+mod nul_tail_tests {
+    use super::emit_preg_replace_callback;
+    use crate::codegen_support::emit::Emitter;
+    use crate::codegen_support::platform::{Arch, Platform, Target};
+
+    /// The text after the last match ends at the subject's byte length on every target; it
+    /// was measured up to the first NUL, which dropped the rest of a binary subject.
+    #[test]
+    fn test_preg_replace_callback_tail_is_bounded_by_the_subject_length() {
+        for target in [
+            Target::new(Platform::MacOS, Arch::AArch64),
+            Target::new(Platform::Linux, Arch::AArch64),
+            Target::new(Platform::Linux, Arch::X86_64),
+        ] {
+            let mut emitter = Emitter::new(target);
+            emit_preg_replace_callback(&mut emitter);
+            let asm = emitter.output();
+            assert!(!asm.contains("_tail_measure"), "{target:?}: {asm}");
+            let length = if target.arch == Arch::X86_64 { "sub r9, r10" } else { "sub x9, x9, x10" };
+            assert!(asm.contains(length), "{target:?}: {asm}");
+        }
     }
 }
