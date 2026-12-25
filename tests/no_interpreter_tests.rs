@@ -2527,8 +2527,8 @@ fn no_interpreter_runtime_computed_path_reaches_a_project_data_file() {
 
 /// A data file the build compiled and the program writes again is read again, as
 /// `SodiumVault::seal()`, `remove()` and a key rotation do (the compiled value would drop the
-/// names written since the build); one that now holds code stops the program rather than answer
-/// the old value; and `opcache.validate_timestamps=0` keeps the compiled value, as php does.
+/// names written since the build); one that now holds code is a failed `include` (a warning and
+/// `false`) rather than the old value, and fatal under `require`; and `opcache.validate_timestamps=0` keeps the compiled value, as php does.
 #[test]
 fn no_interpreter_built_data_file_is_read_again_once_rewritten() {
     let dir = make_test_dir("cw_data_rewritten");
@@ -2558,7 +2558,7 @@ store('list', "str_repeat('o', 2)");
 echo json_encode(load('list')), "\n";
 if ($argc > 1) {
     store('list', '[PHP_VERSION]');
-    echo json_encode(load('list')), "\n";
+    echo json_encode($argv[1] === 'require' ? require __DIR__.'/vault/list.php' : load('list')), "\n";
 }
 "#,
     )
@@ -2574,9 +2574,15 @@ if ($argc > 1) {
 
     seed();
     let refused = Command::new(dir.join("main")).arg("code").current_dir(&dir).output().unwrap();
-    assert!(!refused.status.success());
-    assert!(text(&refused.stdout).contains("it changed since the build"), "{}", text(&refused.stdout));
-    assert!(text(&refused.stdout).ends_with("rebuild the program\n"), "{}", text(&refused.stdout));
+    assert!(refused.status.success());
+    let stdout = text(&refused.stdout);
+    assert!(stdout.contains("list.php): the file's content was not compiled into this program, rebuild it"), "{stdout}");
+    assert!(stdout.ends_with("false\n"), "{stdout}");
+    seed();
+    let required = Command::new(dir.join("main")).arg("require").current_dir(&dir).output().unwrap();
+    assert!(!required.status.success());
+    assert!(text(&required.stdout).contains("it changed since the build"), "{}", text(&required.stdout));
+    assert!(text(&required.stdout).ends_with("rebuild the program\n"), "{}", text(&required.stdout));
 
     seed();
     compile_ok(
@@ -4042,26 +4048,123 @@ function web(string $base): void {
         .args(["--listen", &address, "--workers", "1"])
         .spawn()
         .unwrap();
-    let get = |query: &str| {
-        use std::io::{Read, Write};
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let mut stream = loop {
-            match std::net::TcpStream::connect(&address) {
-                Ok(stream) => break stream,
-                Err(error) => assert!(std::time::Instant::now() < deadline, "{error}"),
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
-        stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-        write!(stream, "GET /?from={query} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        response.split("\r\n\r\n").nth(1).unwrap_or_default().to_string()
-    };
+    let get = |from: &str| web_get(&address, &format!("/?from={from}"));
     let seen = [get("copy"), get("compiled"), get("copy"), get("compiled")];
     server.kill().unwrap();
     server.wait().unwrap();
     assert_eq!(seen.map(|body| body.contains("pro_")), [true, false, true, false]);
+}
+
+/// Content nothing compiled answers is a failed open to `include`: an `E_WARNING` through the
+/// program's error handler and `false`, so a cache that catches it takes a miss. The file is not
+/// recorded as included, `require` fails as before, and it holds in a web request too.
+#[test]
+fn no_interpreter_include_of_uncompiled_content_warns_and_answers_false() {
+    let dir = make_test_dir("include_refused");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(dir.join("cache/sub.php"), "<?php\nreturn 'sub';\n").unwrap();
+    fs::write(dir.join("cache/list.php"), "<?php\nreturn 'built';\n").unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function attempt(string $path, bool $once): string {
+    set_error_handler(function (int $level, string $message): bool {
+        throw new ErrorException($message, 0, $level);
+    });
+    try {
+        $value = $once ? include_once $path : include $path;
+        return 'value ' . var_export($value, true);
+    } catch (ErrorException $e) {
+        return ($e->getSeverity() === E_WARNING ? 'miss ' : 'other ') . $e->getMessage();
+    } finally {
+        restore_error_handler();
+    }
+}
+function run(string $base): void {
+    foreach (['/out.php', '/cache/list.php'] as $name) {
+        $path = $base . $name;
+        file_put_contents($path, "<?php\nreturn new ArrayObject([time()]);\n");
+        echo str_replace($base, 'DIR', attempt($path, false)), "\n";
+        echo str_replace($base, 'DIR', attempt($path, true)), "\n";
+        echo var_export(@include $path, true), "\n";
+        echo var_export(@include_once $path, true), "\n";
+        file_put_contents($path, "<?php\nreturn 'readable';\n");
+        echo attempt($path, true), "\n";
+        echo var_export(include_once $path, true), "\n";
+    }
+    echo str_replace($base, 'DIR', var_export(include $base . '/cache/sub.php', true)), "\n";
+    file_put_contents($base . '/out.php', "<?php\nreturn time() + 1;\n");
+    $seen = include $base . '/out.php';
+    echo var_export($seen, true), "\n";
+    try {
+        require $base . '/out.php';
+        echo "required\n";
+    } catch (Error $e) {
+        echo str_replace($base, 'DIR', $e->getMessage()), "\n";
+    }
+    file_put_contents($base . '/cache/list.php', "<?php\nreturn 'built';\n");
+    @unlink($base . '/out.php');
+}
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("main.php"), "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__);\n")
+        .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    compile_ok(&dir, &[]);
+    let warning = |path: &str| {
+        format!("include(DIR/{path}): the file's content was not compiled into this program, rebuild it")
+    };
+    let block = |name: &str| {
+        format!(
+            "miss {}\nmiss include_once(DIR/{name}): the file's content was not compiled into this program, rebuild it\n\
+             false\nfalse\nvalue 'readable'\ntrue\n",
+            warning(name)
+        )
+    };
+    let output = run(&dir);
+    let stdout = text(&output.stdout);
+    let stdout = stdout.replace(&dir.canonicalize().unwrap().display().to_string(), "DIR");
+    assert!(stdout.starts_with(&format!("{}{}'sub'\n", block("out.php"), block("cache/list.php"))), "{stdout}");
+    assert!(stdout.contains(&format!("Warning: {} in DIR/vendor/acme/Loader.php on line ", warning("out.php"))), "{stdout}");
+    assert!(stdout.ends_with("false\nCannot include 'DIR/out.php': its content is not one this build compiled; rebuild the application\n"), "{stdout}");
+
+    fs::write(dir.join("cache/list.php"), "<?php\nreturn 'built';\n").unwrap();
+    compile_ok(&dir, &["--web"]);
+    let address = {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        free.local_addr().unwrap().to_string()
+    };
+    let mut server = Command::new(dir.join("main"))
+        .args(["--listen", &address, "--workers", "1"])
+        .spawn()
+        .unwrap();
+    let bodies = [web_get(&address, "/"), web_get(&address, "/")];
+    server.kill().unwrap();
+    server.wait().unwrap();
+    for body in bodies {
+        let body = body.replace(&dir.canonicalize().unwrap().display().to_string(), "DIR");
+        assert!(body.starts_with(&format!("{}{}'sub'\n", block("out.php"), block("cache/list.php"))), "{body}");
+    }
+}
+
+/// One `GET` of `query` from the web program at `address`, once it listens: the response body.
+fn web_get(address: &str, query: &str) -> String {
+    use std::io::{Read, Write};
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut stream = loop {
+        match std::net::TcpStream::connect(address) {
+            Ok(stream) => break stream,
+            Err(error) => assert!(std::time::Instant::now() < deadline, "{error}"),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    write!(stream, "GET {query} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response.split_once("\r\n\r\n").map(|(_, body)| body.to_string()).unwrap_or_default()
 }
 
 /// Writes a project whose `Acme\Vault` is named only by a config file a dependency includes by a

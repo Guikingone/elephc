@@ -155,6 +155,11 @@ up to the values of the container (its build id and time) and the directory it i
 After a change of code or configuration the new container holds other code, which the binary
 refuses by file name: clear the cache with php, then rebuild.
 
+A file the binary holds no code for is a failed open to `include`: a warning and `false`. Symfony's
+file-backed cache pools take that as a miss, so an entry that holds objects and was written after
+the build is computed again by each process: correct, but slower, unless the pools already exist at
+build time under `[build] include`.
+
 For a console that answers both `dev` and `prod`, give the build both preloads on the command
 line, the `dev` one first and the `prod` one last. They replace the `opcache.preload` of
 `elephc.toml`, which holds a single one. Keep `var/cache/dev` out of `[build] include`: the two

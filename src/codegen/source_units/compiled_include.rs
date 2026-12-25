@@ -40,19 +40,24 @@ use crate::types::PhpType;
 pub(in crate::codegen) const COMPILED_INCLUDE: &str = "__rt_compiled_include";
 const LOOKUP: &str = "__rt_compiled_include_lookup";
 const FAILED: &str = "__rt_include_failed";
+const REFUSED: &str = "__rt_include_refused";
 
 /// Include flag bits shared with `lower_dynamic_include`.
 pub(in crate::codegen) const FLAG_ONCE: i64 = 1;
 pub(in crate::codegen) const FLAG_REQUIRED: i64 = 2;
 pub(in crate::codegen) const FLAG_DISCARDED: i64 = 4;
 
-const FRAME: usize = 64;
+const FRAME: usize = 80;
 const PATH: usize = 8;
 const LEN: usize = 16;
 const FLAGS: usize = 24;
 const CANON: usize = 32;
 const CANON_LEN: usize = 40;
 const RECORD_SLOT: usize = 48;
+/// The include's flags as a data file's routine receives them.
+const SITE_FLAGS: usize = 56;
+/// Flag bit set on the include that first marked its file as included.
+const NEWLY_MARKED: u32 = 256;
 /// Bytes per table record: path pointer, path length, guard cell, info.
 const RECORD: usize = 32;
 
@@ -129,7 +134,8 @@ fn revalidates_data_files() -> bool {
 /// Emits the routine a data file's record runs in place of its unit: a file holding the bytes it
 /// was built from, or absent, runs the unit; a changed one (`elephc_datafile_changed`) is answered as an unknown path
 /// is: by the include twin when a unit was compiled from its new bytes, else by the value read
-/// again, and what both refuse stops the program rather than answer the build's old value.
+/// again. What both refuse never answers the build's old value: `require` stops the program,
+/// `include` warns, leaves a file it was the first to mark unmarked, and evaluates to `false`.
 fn emit_data_revalidation(
     emitter: &mut Emitter,
     index: usize,
@@ -138,6 +144,7 @@ fn emit_data_revalidation(
     unit: &str,
     fatal: &[(String, usize); 2],
     twin: Option<&str>,
+    cell: &str,
 ) -> String {
     let label = format!("__rt_data_include_{index}");
     let prefix = emitter.target.platform.local_label_prefix();
@@ -152,6 +159,7 @@ fn emit_data_revalidation(
     if arch == Arch::AArch64 { emitter.raw(".align 2"); }
     emitter.label_global(&label);
     abi::emit_frame_prologue(emitter, FRAME);
+    abi::store_at_offset(emitter, args[1], SITE_FLAGS);                         // the include's flags
     abi::emit_symbol_address(emitter, args[0], path);
     abi::store_at_offset(emitter, args[0], PATH);
     abi::emit_load_int_immediate(emitter, args[1], length as i64);
@@ -190,6 +198,30 @@ fn emit_data_revalidation(
     abi::emit_frame_restore(emitter, FRAME);
     abi::emit_return(emitter);
     emitter.label(&refused);
+    // `require` stops the program. `include` warns and answers false, and a file this include
+    // was the first to mark is not included.
+    let required = format!("{prefix}compiled_include_required_{index}");
+    let unmarked = format!("{prefix}compiled_include_unmarked_{index}");
+    abi::load_at_offset(emitter, abi::int_result_reg(emitter), SITE_FLAGS);
+    match arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("tbnz x0, #1, {required}"));           // require?
+            emitter.instruction(&format!("tbz x0, #8, {unmarked}"));            // included before this include
+            abi::emit_store_zero_to_symbol(emitter, cell, 0);
+        }
+        Arch::X86_64 => {
+            emitter.instruction("test rax, 2");                                 // require?
+            emitter.instruction(&format!("jnz {required}"));
+            emitter.instruction(&format!("test rax, {NEWLY_MARKED}"));          // included before this include?
+            emitter.instruction(&format!("jz {unmarked}"));
+            abi::emit_store_zero_to_symbol(emitter, cell, 0);
+        }
+    }
+    emitter.label(&unmarked);
+    emit_refused_call(emitter, PATH, LEN, SITE_FLAGS);
+    abi::emit_frame_restore(emitter, FRAME);
+    abi::emit_return(emitter);
+    emitter.label(&required);
     write_fatal(emitter, &fatal[0].0, fatal[0].1, abi::FatalPiece::Head);
     write_fatal_path(emitter);
     write_fatal(emitter, &fatal[1].0, fatal[1].1, abi::FatalPiece::Tail);
@@ -266,7 +298,7 @@ pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data
                         let (digest, _) = data.add_string(&digest);
                         DataWord::Symbol(emit_data_revalidation(
                             emitter, keys.len(), (path.as_str(), length), (size, &digest), &unit, &changed,
-                            twin.as_deref(),
+                            twin.as_deref(), &cell,
                         ))
                     }
                     None => DataWord::Symbol(unit),
@@ -323,6 +355,10 @@ pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data
     let root = data.add_string(&root);
     emit_runtime_include(emitter, &root, &not_compiled_head, &not_compiled_tail, twin.as_ref());
     emit_include_failed(emitter, &first, &second, &middle, &tail);
+    let uncompiled = data.add_string(
+        b"): the file's content was not compiled into this program, rebuild it\n",
+    );
+    emit_include_refused(emitter, &first, &uncompiled);
 }
 
 /// The program's literal spellings of compiled files that are not their canonical path, each with
@@ -508,7 +544,10 @@ fn emit_runtime_include(
             emitter.instruction(&format!("cbnz x11, {run}"));                   // keep a compiler mark as it is
             emitter.instruction("mov x11, #1");                                 // included by this request
             emitter.instruction("str x11, [x10]");
+            emitter.instruction("orr x3, x3, #256");                            // NEWLY_MARKED: this include marked it
+            abi::store_at_offset(emitter, "x3", FLAGS);
             emitter.label(&run);
+            abi::load_at_offset(emitter, "x1", FLAGS);                          // a data file's routine reads them
             emitter.instruction("mov x0, #0");                                  // null func_get_args collector
             emitter.instruction("blr x12");                                     // x0 = the include's value
             abi::emit_frame_restore(emitter, FRAME);
@@ -588,7 +627,10 @@ fn emit_runtime_include(
             emitter.instruction("test r11, r11");
             emitter.instruction(&format!("jnz {run}"));                         // keep a compiler mark as it is
             emitter.instruction("mov QWORD PTR [r10], 1");                      // included by this request
+            emitter.instruction("or rcx, 256");                                 // NEWLY_MARKED: this include marked it
+            abi::store_at_offset(emitter, "rcx", FLAGS);
             emitter.label(&run);
+            abi::load_at_offset(emitter, "rsi", FLAGS);                         // a data file's routine reads them
             emitter.instruction("xor edi, edi");                                // null func_get_args collector
             emitter.instruction("call r8");                                     // rax = the include's value
             abi::emit_frame_restore(emitter, FRAME);
@@ -660,6 +702,19 @@ fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &
     abi::emit_return(emitter);
     if let Some(twin) = twin {
         emitter.label(&refused);
+        let required = format!("{prefix}compiled_include_refused_required");
+        abi::load_at_offset(emitter, result, FLAGS);
+        match arch {
+            Arch::AArch64 => emitter.instruction(&format!("tbnz x0, #1, {required}")), // require?
+            Arch::X86_64 => {
+                emitter.instruction("test rax, 2");                             // require?
+                emitter.instruction(&format!("jnz {required}"));
+            }
+        }
+        emit_refused_call(emitter, PATH, LEN, FLAGS);                           // include: warning, then false
+        abi::emit_frame_restore(emitter, FRAME);
+        abi::emit_return(emitter);
+        emitter.label(&required);
         emit_twin_call(emitter, &twin.function, 0);                             // throws: no unit has these bytes
         abi::emit_frame_restore(emitter, FRAME);
         abi::emit_return(emitter);
@@ -749,6 +804,64 @@ fn emit_twin_dispatch(emitter: &mut Emitter, twin: &str, not_mine: &str) {
     abi::emit_frame_restore(emitter, FRAME);
     abi::emit_return(emitter);
     emitter.label(not_mine);
+}
+
+/// Calls `__rt_include_refused` with the path, length and flags saved at these frame slots.
+fn emit_refused_call(emitter: &mut Emitter, path: usize, length: usize, flags: usize) {
+    let regs = match emitter.target.arch {
+        Arch::AArch64 => ["x1", "x2", "x3"],
+        Arch::X86_64 => ["rax", "rdx", "rcx"],
+    };
+    for (reg, slot) in regs.into_iter().zip([path, length, flags]) {
+        abi::load_at_offset(emitter, reg, slot);
+    }
+    abi::emit_call_label(emitter, REFUSED);                                     // the boxed false
+}
+
+/// `__rt_include_refused`: an `include` of a file that exists but whose content nothing compiled
+/// answers. It warns through the program's error handler, honouring `@` and `error_reporting`,
+/// and evaluates to `false`. A handler that throws leaves through here with nothing owned.
+fn emit_include_refused(emitter: &mut Emitter, first: &str, tail: &(String, usize)) {
+    emitter.blank();
+    emitter.comment("--- runtime: include of content nothing compiled ---");
+    if emitter.target.arch == Arch::AArch64 { emitter.raw(".align 2"); }
+    emitter.label_global(REFUSED);
+    abi::emit_frame_prologue(emitter, FRAME);
+    let (path, length, flags, table, index, text, text_len) = match emitter.target.arch {
+        Arch::AArch64 => ("x1", "x2", "x3", "x10", "x9", "x1", "x2"),
+        Arch::X86_64 => ("rax", "rdx", "rcx", "r10", "rcx", "rdi", "rsi"),
+    };
+    abi::store_at_offset(emitter, path, PATH);
+    abi::store_at_offset(emitter, length, LEN);
+    abi::store_at_offset(emitter, flags, FLAGS);
+    abi::emit_symbol_address(emitter, table, first);
+    abi::load_at_offset(emitter, index, FLAGS);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("and x9, x9, #3");                              // construct = (required << 1) | once
+            emitter.instruction("add x10, x10, x9, lsl #4");                    // 16 bytes per {pointer, length} entry
+            emitter.instruction("ldr x1, [x10]");                               // "Warning: include(" and friends
+            emitter.instruction("ldr x2, [x10, #8]");
+        }
+        Arch::X86_64 => {
+            emitter.instruction("and rcx, 3");                                  // construct = (required << 1) | once
+            emitter.instruction("shl rcx, 4");                                  // 16 bytes per {pointer, length} entry
+            emitter.instruction("add r10, rcx");
+            emitter.instruction("mov rdi, QWORD PTR [r10]");                    // "Warning: include(" and friends
+            emitter.instruction("mov rsi, QWORD PTR [r10 + 8]");
+        }
+    }
+    abi::emit_call_label(emitter, "__rt_diag_warning_fragment");
+    abi::load_at_offset(emitter, text, PATH);
+    abi::load_at_offset(emitter, text_len, LEN);
+    abi::emit_call_label(emitter, "__rt_diag_warning_fragment");                // the path as written
+    abi::emit_symbol_address(emitter, text, &tail.0);
+    abi::emit_load_int_immediate(emitter, text_len, tail.1 as i64);
+    abi::emit_call_label(emitter, "__rt_diag_warning");                         // complete the warning line
+    abi::emit_load_int_immediate(emitter, abi::int_result_reg(emitter), 0);     // the include evaluates to false
+    emit_box_current_value_as_mixed(emitter, &PhpType::Bool);
+    abi::emit_frame_restore(emitter, FRAME);
+    abi::emit_return(emitter);
 }
 
 /// Calls the include twin with the path and flags saved in the frame, plus `extra` flag bits.
@@ -1016,7 +1129,7 @@ mod tests {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
             let fatal = [("_h".to_string(), 1), ("_t".to_string(), 1)];
             let stamp = (10, "_digest");
-            emit_data_revalidation(&mut emitter, 7, ("_p", 2), stamp, "_fn_unit", &fatal, Some("_fn_twin"));
+            emit_data_revalidation(&mut emitter, 7, ("_p", 2), stamp, "_fn_unit", &fatal, Some("_fn_twin"), "_cell");
             let assembly = emitter.output();
             let check = assembly.find("elephc_datafile_changed").unwrap_or_else(|| panic!("{name}: check"));
             let unit = assembly.rfind("_fn_unit").unwrap_or_else(|| panic!("{name}: unit"));
@@ -1026,6 +1139,7 @@ mod tests {
             assert!(twin < reread, "{name}: the reader only answers what no unit can run");
             let same = assembly.find("compiled_include_unchanged_7").unwrap_or_else(|| panic!("{name}: same"));
             assert!(same < twin, "{name}: unchanged bytes leave for the unit without asking the twin");
+            assert!(assembly.contains("__rt_include_refused"), "{name}: a refused `include` warns");
         }
     }
 }
