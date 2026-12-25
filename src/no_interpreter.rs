@@ -122,7 +122,8 @@ pub fn include_table(module: &crate::ir::Module) -> Vec<crate::ir::CompiledInclu
             } else {
                 CompiledIncludeKind::NotCompiled
             };
-            CompiledInclude { canonical_path: source.canonical_path.clone(), kind }
+            let data_stamp = data_stamp(&source.canonical_path, &kind);
+            CompiledInclude { canonical_path: source.canonical_path.clone(), kind, data_stamp }
         })
         .collect();
     // A file left out of the program has no catalog entry, yet its unit answers its include: a
@@ -133,11 +134,22 @@ pub fn include_table(module: &crate::ir::Module) -> Vec<crate::ir::CompiledInclu
         .map(|(path, function)| (*path, *function))
         .collect();
     unlisted.sort();
-    table.extend(unlisted.into_iter().map(|(path, function)| CompiledInclude {
-        canonical_path: path.to_path_buf(),
-        kind: CompiledIncludeKind::Unit(function.to_string()),
+    table.extend(unlisted.into_iter().map(|(path, function)| {
+        let kind = CompiledIncludeKind::Unit(function.to_string());
+        let data_stamp = data_stamp(path, &kind);
+        CompiledInclude { canonical_path: path.to_path_buf(), kind, data_stamp }
     }));
     table
+}
+
+/// The build-time stamp of a unit whose source only returns a literal (a data file such as
+/// Symfony's secrets list, which the program may write again), else `None`.
+fn data_stamp(path: &std::path::Path, kind: &crate::ir::CompiledIncludeKind) -> Option<(u64, i64)> {
+    if !matches!(kind, crate::ir::CompiledIncludeKind::Unit(_)) {
+        return None;
+    }
+    let stamp = elephc_datafile::stamp(path.as_os_str().as_encoded_bytes())?;
+    elephc_datafile::is_data_source(&std::fs::read(path).ok()?).then_some(stamp)
 }
 
 #[cfg(test)]

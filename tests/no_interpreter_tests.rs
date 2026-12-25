@@ -2525,6 +2525,71 @@ fn no_interpreter_runtime_computed_path_reaches_a_project_data_file() {
     assert!(text(&output.stderr).contains("leak summary: clean"), "{}", text(&output.stderr));
 }
 
+/// A data file the build compiled and the program writes again is read again, as
+/// `SodiumVault::seal()`, `remove()` and a key rotation do (the compiled value would drop the
+/// names written since the build); one that now holds code stops the program rather than answer
+/// the old value; and `opcache.validate_timestamps=0` keeps the compiled value, as php does.
+#[test]
+fn no_interpreter_built_data_file_is_read_again_once_rewritten() {
+    let dir = make_test_dir("cw_data_rewritten");
+    fs::create_dir_all(dir.join("vault")).unwrap();
+    let seed = || {
+        fs::write(dir.join("vault/list.php"), "<?php\n\nreturn ['A' => null];\n").unwrap();
+        fs::write(dir.join("vault/key.php"), "<?php\n\nreturn \"initial-key\";\n").unwrap();
+        fs::write(dir.join("vault/other.php"), "<?php\n\nreturn str_repeat('o', 2);\n").unwrap();
+    };
+    seed();
+    fs::write(
+        dir.join("main.php"),
+        r#"<?php
+function load(string $name): mixed { return include __DIR__.'/vault/'.$name.'.php'; }
+function store(string $name, string $value): void { file_put_contents(__DIR__.'/vault/'.$name.'.php', "<?php\n\nreturn $value;\n"); }
+echo json_encode(load('list')), ' ', load('key'), "\n";
+store('list', "['A' => null, 'B' => null]");
+echo json_encode(load('list')), "\n";
+store('list', "['A' => null, 'B' => null, 'C' => null]");
+echo json_encode(load('list')), "\n";
+store('list', "['A' => null, 'C' => null]");
+echo json_encode(load('list')), "\n";
+store('key', '"rotated-key"');
+echo load('key'), "\n";
+// The bytes of `other.php`, a unit: the twin runs it for this path too.
+store('list', "str_repeat('o', 2)");
+echo json_encode(load('list')), "\n";
+if ($argc > 1) {
+    store('list', '[PHP_VERSION]');
+    echo json_encode(load('list')), "\n";
+}
+"#,
+    )
+    .unwrap();
+    let expected = "{\"A\":null} initial-key\n{\"A\":null,\"B\":null}\n{\"A\":null,\"B\":null,\"C\":null}\n{\"A\":null,\"C\":null}\nrotated-key\n\"oo\"\n";
+
+    compile_ok(&dir, &["@never-link-interpreter", "--heap-debug"]);
+    let output = run(&dir);
+    assert_eq!(text(&output.stdout), expected);
+    assert!(text(&output.stderr).contains("leak summary: clean"), "{}", text(&output.stderr));
+    seed();
+    assert_eq!(php_stdout(&dir), expected);
+
+    seed();
+    let refused = Command::new(dir.join("main")).arg("code").current_dir(&dir).output().unwrap();
+    assert!(!refused.status.success());
+    assert!(text(&refused.stdout).contains("it changed since the build"), "{}", text(&refused.stdout));
+    assert!(text(&refused.stdout).ends_with("rebuild the program\n"), "{}", text(&refused.stdout));
+
+    seed();
+    compile_ok(
+        &dir,
+        &["@never-link-interpreter", "--ini", "opcache.enable_cli=1", "--ini", "opcache.validate_timestamps=0"],
+    );
+    let cached = run(&dir);
+    assert_eq!(
+        text(&cached.stdout),
+        "{\"A\":null} initial-key\n{\"A\":null}\n{\"A\":null}\n{\"A\":null}\ninitial-key\n{\"A\":null}\n"
+    );
+}
+
 /// The order a path the build never saw is answered in: the unit compiled from the same bytes,
 /// else the data reader, and either way the path counts as included for `_once` afterwards.
 /// Compared with php for `_once` after plain forms, a data file read twice, and copies rewritten
