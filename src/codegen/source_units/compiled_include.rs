@@ -605,22 +605,18 @@ fn emit_template_include(emitter: &mut Emitter, root: &(String, usize), twin: &s
         }
     }
     abi::store_at_offset(emitter, result, CANON);
-    emit_unserialize_value(emitter);
-    abi::store_at_offset(emitter, result, RECORD_SLOT);                         // the owned (id, values) box
     emit_twin_call(emitter, twin, crate::include_twins::TWIN_RECORD);
     abi::emit_call_label(emitter, "__rt_decref_mixed");                         // release its boxed true
+    // The match goes over as the reader's own text: the helper owns nothing a throw could strand.
     abi::load_at_offset(emitter, args[0], PATH);
     abi::load_at_offset(emitter, args[1], LEN);
-    abi::load_at_offset(emitter, args[2], RECORD_SLOT);
+    abi::load_at_offset(emitter, args[2], CANON);
+    abi::load_at_offset(emitter, args[3], CANON_LEN);
     match arch {
-        Arch::AArch64 => emitter.instruction("mov x3, #0"),                     // null func_get_args collector
-        Arch::X86_64 => emitter.instruction("xor ecx, ecx"),                    // null func_get_args collector
+        Arch::AArch64 => emitter.instruction("mov x4, #0"),                     // null func_get_args collector
+        Arch::X86_64 => emitter.instruction("xor r8d, r8d"),                    // null func_get_args collector
     }
     abi::emit_call_label(emitter, &template.function);                          // the file's boxed value
-    abi::store_at_offset(emitter, result, CANON);
-    abi::load_at_offset(emitter, result, RECORD_SLOT);
-    abi::emit_call_label(emitter, "__rt_decref_mixed");                         // release the match
-    abi::load_at_offset(emitter, result, CANON);
     abi::emit_frame_restore(emitter, FRAME);
     abi::emit_return(emitter);
     emitter.label(&unmatched);
@@ -845,9 +841,9 @@ mod tests {
     #[test]
     fn a_changed_file_is_matched_before_the_data_reader() {
         for (name, clear, call) in [
-            ("macos-aarch64", "mov x3, #0", "bl _fn_template"),
-            ("linux-aarch64", "mov x3, #0", "bl _fn_template"),
-            ("linux-x86_64", "xor ecx, ecx", "call _fn_template"),
+            ("macos-aarch64", "mov x4, #0", "bl _fn_template"),
+            ("linux-aarch64", "mov x4, #0", "bl _fn_template"),
+            ("linux-x86_64", "xor r8d, r8d", "call _fn_template"),
         ] {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
             let glue = TwinGlue {

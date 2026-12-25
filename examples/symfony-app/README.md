@@ -118,6 +118,12 @@ The binary is `public/index`. Run it from the app directory with the same `APP_E
 `APP_DEBUG`. `var/cache/prod` must have been generated in that same directory: the cache holds
 absolute paths, so a cache copied from another checkout does not build a working binary.
 
+Generate `var/cache` with the PHP version the binary targets. elephc takes that version from
+`--php-version`, then from `composer.lock` / `composer.json` (`config.platform.php`),
+`.php-version` and `require.php`; `elephc.toml` has no key for it. A project that pins an older
+version than the `php` that dumped the cache is refused ("this program needs PHP 8.5") unless
+`--php-version` names the one that did, as above.
+
 `php -S -t public` also serves the files of `public/` (the installed assets, for instance). The
 binary does so when the build asks for it, with `--web-static=public` or in `elephc.toml`:
 

@@ -3749,6 +3749,7 @@ function run(string $base, int $run): void {
     )
     .unwrap();
     let preload = format!("opcache.preload={}", dir.join("cache/preload.php").display());
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
     compile_ok(&dir, &["--ini", "opcache.enable_cli=1", "--ini", &preload]);
     assert!(!links_interpreter(&dir), "matching a template links no interpreter");
     let ours = run(&dir);
@@ -3777,6 +3778,205 @@ function run(string $base, int $run): void {
         .chain([message("method1/Dumped.php")])
         .collect();
     assert_eq!(refusals, expected);
+}
+
+/// A declaring file under `[build] include` that the program writes into another directory runs
+/// its compiled class there, and `__DIR__` / `__FILE__` in its methods, closures and parameter
+/// defaults name the file that was included. A class already declared keeps its location, a
+/// file that fixes `__DIR__` in a constant answers its own path only, and a `[build] include`-less
+/// file gets no copy.
+#[test]
+fn no_interpreter_declaring_file_written_elsewhere_reads_its_new_location() {
+    let dir = make_test_dir("include_relocation");
+    fs::create_dir_all(dir.join("cache/prod")).unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("cache/prod/Factory.php"),
+        r#"<?php
+namespace Gen;
+final class Factory {
+    public function __construct(public string $base = __DIR__) {}
+    public function dir(): string { return __DIR__; }
+    public function file(): \Closure { return function (): string { return __FILE__; }; }
+    public static function up(): string { return \dirname(__DIR__, 2) . '/x'; }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("cache/prod/Kept.php"),
+        "<?php\nfinal class Kept {\n    public const DIR = __DIR__;\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function copied(string $base, string $name): string {
+    @mkdir($base . '/cache/pro_');
+    copy($base . '/cache/prod/' . $name, $base . '/cache/pro_/' . $name);
+    return $base . '/cache/pro_/' . $name;
+}
+function run(string $base, int $mode): void {
+    if ($mode > 1) {
+        // The class is declared from its own path: the other copy redeclares it, as in php, and
+        // the location stays.
+        require $base . '/cache/prod/Factory.php';
+        register_shutdown_function(function () use ($base) {
+            echo "\n", str_replace($base, 'DIR', (new Gen\Factory())->dir()), "\n";
+        });
+        require copied($base, 'Factory.php');
+        echo "not reached\n";
+    }
+    require copied($base, 'Factory.php');
+    $factory = new Gen\Factory();
+    foreach ([$factory->base, $factory->dir(), $factory->file()(), Gen\Factory::up()] as $value) {
+        echo str_replace($base, 'DIR', $value), "\n";
+    }
+    // Declared now: the guard of a generated loader skips the other copy.
+    class_exists('Gen\\Factory', false) || require $base . '/cache/prod/Factory.php';
+    echo str_replace($base, 'DIR', (new Gen\Factory())->dir()), "\n";
+    try {
+        require copied($base, 'Kept.php');
+        echo str_replace($base, 'DIR', Kept::DIR), "\n";
+    } catch (Error $e) {
+        echo str_replace($base, 'DIR', $e->getMessage()), "\n";
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("main.php"), "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argc);\n")
+        .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    compile_ok(&dir, &[]);
+    assert!(!links_interpreter(&dir), "relocation links no interpreter");
+    assert_eq!(
+        text(&run(&dir).stdout),
+        "DIR/cache/pro_\nDIR/cache/pro_\nDIR/cache/pro_/Factory.php\nDIR/x\nDIR/cache/pro_\n\
+         Cannot include 'DIR/cache/pro_/Kept.php': its content is not one this build compiled; \
+         rebuild the application\n"
+    );
+    fs::remove_dir_all(dir.join("cache/pro_")).unwrap();
+    let redeclared = text(&Command::new(dir.join("main")).arg("again").output().unwrap().stdout);
+    assert!(redeclared.contains("Cannot redeclare class Gen\\Factory"), "{redeclared}");
+    assert!(redeclared.ends_with("\nDIR/cache/prod\n"), "{redeclared}");
+}
+
+/// A variant that throws strands nothing: the values it was handed are the dispatch function's
+/// own locals, so thirty throwing includes leave as many live blocks as one.
+#[test]
+fn no_interpreter_variant_that_throws_releases_the_matched_values() {
+    let dir = make_test_dir("include_templates_throw");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("cache/entry.php"),
+        "<?php\nreturn new Boom(['id' => 'a1', 'dir' => __DIR__]);\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+class Boom {
+    public function __construct(array $values) { throw new RuntimeException($values['id']); }
+}
+function run(string $base, int $times): void {
+    @mkdir($base . '/copy');
+    $path = $base . '/copy/entry.php';
+    file_put_contents($path, str_replace("'a1'", "'b2'", file_get_contents($base . '/cache/entry.php')));
+    $last = '';
+    for ($i = 0; $i < $times; $i++) {
+        try {
+            require $path;
+        } catch (RuntimeException $e) {
+            $last = $e->getMessage();
+        }
+    }
+    echo $times, ' ', $last, "\n";
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argc > 1 ? 30 : 1);\n",
+    )
+    .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    compile_ok(&dir, &["--heap-debug"]);
+    let live = |args: &[&str]| {
+        let output = Command::new(dir.join("main")).args(args).output().unwrap();
+        let stderr = text(&output.stderr);
+        let line = stderr.lines().find(|line| line.contains("live_blocks=")).unwrap_or_else(|| panic!("{stderr}"));
+        let count = line.split("live_blocks=").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
+        (text(&output.stdout), count)
+    };
+    let (once, live_once) = live(&[]);
+    let (often, live_often) = live(&["many"]);
+    assert_eq!((once.as_str(), often.as_str()), ("1 b2\n", "30 b2\n"));
+    assert_eq!(live_often, live_once, "each thrown include must release what it was handed");
+}
+
+/// The bound location is a value of one request: after a request that ran the copy, the next one
+/// that runs the compiled path names the compiled path again.
+#[test]
+fn no_interpreter_web_request_resets_the_location_of_a_relocated_file() {
+    let dir = make_test_dir("include_relocation_web");
+    fs::create_dir_all(dir.join("cache/prod")).unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("cache/prod/Factory.php"),
+        "<?php\nfinal class Factory {\n    public function dir(): string { return __DIR__; }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function web(string $base): void {
+    if (($_GET['from'] ?? '') === 'copy') {
+        @mkdir($base . '/cache/pro_');
+        copy($base . '/cache/prod/Factory.php', $base . '/cache/pro_/Factory.php');
+        require $base . '/cache/pro_/Factory.php';
+    } else {
+        require $base . '/cache/prod/Factory.php';
+    }
+    echo basename((new Factory())->dir());
+}
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("main.php"), "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nweb(__DIR__);\n")
+        .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\"]\n").unwrap();
+    compile_ok(&dir, &["--web"]);
+    let address = {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        free.local_addr().unwrap().to_string()
+    };
+    let mut server = Command::new(dir.join("main"))
+        .args(["--listen", &address, "--workers", "1"])
+        .spawn()
+        .unwrap();
+    let get = |query: &str| {
+        use std::io::{Read, Write};
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut stream = loop {
+            match std::net::TcpStream::connect(&address) {
+                Ok(stream) => break stream,
+                Err(error) => assert!(std::time::Instant::now() < deadline, "{error}"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+        write!(stream, "GET /?from={query} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response.split("\r\n\r\n").nth(1).unwrap_or_default().to_string()
+    };
+    let seen = [get("copy"), get("compiled"), get("copy"), get("compiled")];
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert_eq!(seen.map(|body| body.contains("pro_")), [true, false, true, false]);
 }
 
 /// Writes a project whose `Acme\Vault` is named only by a config file a dependency includes by a

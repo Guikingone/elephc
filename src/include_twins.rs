@@ -10,13 +10,14 @@
 //! - The answer is a PHP function built as AST: it hashes the file (SHA-256) and calls the unit
 //!   compiled from the same bytes. A file with any other content throws `Error` asking for a
 //!   rebuild; nothing is ever run that was not compiled from exactly those bytes.
-//! - A file that reads `__DIR__` or `__FILE__` is left out: its unit holds the compiled paths.
+//! - A file that reads `__DIR__` or `__FILE__` is left out, as its unit holds the compiled paths,
+//!   unless it is relocatable (`crate::include_relocation`): then the path is bound first.
 //! - `_once` is answered by the new path, not by the compiled file's guard.
 
 use crate::parser::ast::{BinOp, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     e_array_assoc, e_assign, e_binop, e_bool, e_call, e_concat_all, e_index, e_int, e_new_fq,
-    e_str, e_var, function, internal_declarations, s_expr, s_if, s_return, s_static, s_throw,
+    e_not, e_str, e_var, function, internal_declarations, s_expr, s_if, s_return, s_static, s_throw,
     t_int, t_mixed,
 };
 use sha2::{Digest, Sha256};
@@ -29,39 +30,63 @@ pub(crate) const TWIN_PROBE: i64 = 8;
 /// Flag asking the function only to remember a path the data reader answered.
 pub(crate) const TWIN_RECORD: i64 = 16;
 
+/// One unit answered by content.
+struct Twin {
+    hash: String,
+    function: String,
+    /// The class that guards the binding and the compiled path, for a relocatable unit.
+    location: Option<(String, String)>,
+}
+
 /// Builds the function for `units`, or nothing when the program has no computed include or no
 /// unit can be matched by content.
 pub(crate) fn declarations(
     program: &[Stmt],
     units: &[crate::ir::IncludeUnit],
+    listed: &[crate::build_include::ListedFile],
     defines: &crate::fast_hash::FastSet<String>,
 ) -> (Program, Vec<u8>) {
+    // Relocated declarations read their location whether or not anything includes by content.
+    let mut located = Vec::new();
+    if crate::include_relocation::is_used() {
+        located = internal_declarations(|| vec![crate::include_relocation::unit_file_function()]);
+    }
     if !crate::no_interpreter::is_enabled() || !has_computed_include(program) {
-        return (Vec::new(), Vec::new());
+        return (located, Vec::new());
     }
     let mut ordered: Vec<&crate::ir::IncludeUnit> = units.iter().collect();
     ordered.sort_by(|left, right| left.canonical_path.cmp(&right.canonical_path));
     let mut seen = crate::fast_hash::FastSet::default();
-    let mut twins: Vec<(String, String)> = Vec::new();
+    let mut twins: Vec<Twin> = Vec::new();
     for unit in ordered {
         let Ok(content) = std::fs::read(&unit.canonical_path) else {
             continue;
         };
-        if reads_its_location(&content) {
+        let relocated = crate::include_relocation::class_of(&unit.canonical_path);
+        if relocated.is_none() && reads_its_location(&content) {
             continue;
         }
         let key = format!("{:x}", Sha256::digest(&content));
         if seen.insert(key.clone()) {
-            twins.push((key, unit.function.clone()));
+            let location = relocated
+                .map(|class| (class, unit.canonical_path.display().to_string()));
+            twins.push(Twin { hash: key, function: unit.function.clone(), location });
         }
     }
     // A file that reads its location, or differs from the compiled one in its values, is answered
-    // by the variant of its unit (`crate::include_templates`).
-    let variants = crate::include_templates::variants(units, defines);
+    // by the variant of its unit (`crate::include_templates`). Only files the application writes
+    // again at run time get one: those a `[build] include` entry names.
+    let rewritten: Vec<crate::ir::IncludeUnit> = units
+        .iter()
+        .filter(|unit| listed.iter().any(|file| file.path == unit.canonical_path))
+        .cloned()
+        .collect();
+    let variants = crate::include_templates::variants(&rewritten, defines);
     if twins.is_empty() && variants.table.is_empty() {
-        return (Vec::new(), Vec::new());
+        return (located, Vec::new());
     }
-    let mut declarations = internal_declarations(|| vec![twin_function(&twins)]);
+    let mut declarations = located;
+    declarations.extend(internal_declarations(|| vec![twin_function(&twins)]));
     declarations.extend(variants.declarations);
     (declarations, variants.table)
 }
@@ -69,15 +94,19 @@ pub(crate) fn declarations(
 /// Whether the program includes a path it only knows when it runs.
 fn has_computed_include(program: &[Stmt]) -> bool {
     use crate::parser::ast::visit::{walk_nodes, Node};
-    use crate::parser::ast::ExprKind;
+    use crate::parser::ast::{ExprKind, StmtKind};
     let mut found = false;
-    walk_nodes(program, &mut |node| {
-        let Node::Expr(expr) = node else { return };
-        if let ExprKind::FunctionCall { name, args } = &expr.kind {
-            if name.as_str().trim_start_matches('\\') == crate::names::DYNAMIC_INCLUDE_FUNCTION
-                && !matches!(args.first().map(|arg| &arg.kind), Some(ExprKind::StringLiteral(_)))
-            {
-                found = true;
+    walk_nodes(program, &mut |node| match node {
+        // An include statement the resolver left for run time (`require $path;`).
+        Node::Stmt(stmt) => {
+            if let StmtKind::Include { path, .. } = &stmt.kind {
+                found |= !matches!(path.kind, ExprKind::StringLiteral(_));
+            }
+        }
+        Node::Expr(expr) => {
+            if let ExprKind::FunctionCall { name, args } = &expr.kind {
+                found |= name.as_str().trim_start_matches('\\') == crate::names::DYNAMIC_INCLUDE_FUNCTION
+                    && !matches!(args.first().map(|arg| &arg.kind), Some(ExprKind::StringLiteral(_)));
             }
         }
     });
@@ -90,6 +119,25 @@ fn reads_its_location(content: &[u8]) -> bool {
     [b"__DIR__".as_slice(), b"__FILE__".as_slice()]
         .iter()
         .any(|magic| upper.windows(magic.len()).any(|window| window == *magic))
+}
+
+/// Binds the location of a relocatable unit to the path at hand, unless its class is already
+/// declared: the declaring file is then the one that keeps the location.
+fn bind_location(class: &str, compiled: &str) -> Stmt {
+    let absent = |probe: &str| e_not(e_call(probe, vec![e_str(class), e_bool(false)]));
+    s_if(
+        e_binop(
+            e_binop(absent("class_exists"), BinOp::And, absent("interface_exists")),
+            BinOp::And,
+            absent("trait_exists"),
+        ),
+        vec![s_expr(e_call(
+            crate::include_relocation::UNIT_FILE_FUNCTION,
+            vec![e_str(compiled), e_var("real")],
+        ))],
+        Vec::new(),
+        None,
+    )
 }
 
 /// ```php
@@ -108,7 +156,7 @@ fn reads_its_location(content: &[u8]) -> bool {
 ///     throw new \Error("Cannot include '" . $path . "': ...");
 /// }
 /// ```
-fn twin_function(twins: &[(String, String)]) -> Stmt {
+fn twin_function(twins: &[Twin]) -> Stmt {
     let flag = |bit: i64| {
         e_binop(e_binop(e_var("flags"), BinOp::BitAnd, e_int(bit)), BinOp::StrictEq, e_int(bit))
     };
@@ -119,7 +167,7 @@ fn twin_function(twins: &[(String, String)]) -> Stmt {
     // Seeded with a key no hash equals: an empty literal has no key type.
     let known = e_array_assoc(
         std::iter::once((e_str(""), e_bool(true)))
-            .chain(twins.iter().map(|(key, _)| (e_str(key), e_bool(true))))
+            .chain(twins.iter().map(|twin| (e_str(&twin.hash), e_bool(true))))
             .collect(),
     );
     let mut body = vec![
@@ -145,13 +193,13 @@ fn twin_function(twins: &[(String, String)]) -> Stmt {
         s_expr(e_assign(e_var("key"), hash())),
         s_expr(e_assign(e_index(e_var("included"), e_var("real")), e_bool(true))),
     ];
-    body.extend(twins.iter().map(|(key, unit)| {
-        s_if(
-            e_binop(e_var("key"), BinOp::StrictEq, e_str(key)),
-            vec![s_return(e_call(unit, Vec::new()))],
-            Vec::new(),
-            None,
-        )
+    body.extend(twins.iter().map(|twin| {
+        let mut run = Vec::new();
+        if let Some((class, compiled)) = &twin.location {
+            run.push(bind_location(class, compiled));
+        }
+        run.push(s_return(e_call(&twin.function, Vec::new())));
+        s_if(e_binop(e_var("key"), BinOp::StrictEq, e_str(&twin.hash)), run, Vec::new(), None)
     }));
     body.push(s_throw(e_new_fq(
         "Error",

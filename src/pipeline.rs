@@ -207,6 +207,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // A REPL host evaluates what the user types: it always links the interpreter.
     let no_interpreter = no_interpreter && !entry.is_repl_host();
     crate::no_interpreter::set_enabled(no_interpreter);
+    // Before anything is parsed: the declaring files whose location follows the file included.
+    crate::include_relocation::set_files(if no_interpreter { &build_include } else { &[] });
     crate::resolver::confinement::set_root(confine_includes.as_deref());
     let filename = filename.as_str();
     crate::progress::init(quiet);
@@ -1823,7 +1825,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // A computed include can name a file written again elsewhere with the bytes of a compiled
     // unit: one function answers those by content (`include_twins`).
     let (twins, include_templates) =
-        crate::include_twins::declarations(&ast, &preload_include_units, &defines);
+        crate::include_twins::declarations(&ast, &preload_include_units, &build_include, &defines);
     ast.splice(0..0, twins);
     // Desugar PHP's argument-introspection constructs (`func_num_args`, `func_get_args`,
     // `func_get_arg`) into plain PHP: every function scope that uses one gains the hidden

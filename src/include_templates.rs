@@ -23,6 +23,7 @@ use crate::fast_hash::FastSet as HashSet;
 use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
 use crate::parser::ast::{ArrayEntry, BinOp, Expr, ExprKind, Program, Stmt, StmtKind, TypeExpr};
 use crate::synthetic_class::{
+    e_array_assoc, e_bool,
     e_assign, e_binop, e_call, e_concat_all, e_index, e_int, e_new_fq, e_str, e_var, function,
     internal_declarations, s_expr, s_if, s_return, s_throw, t_mixed,
 };
@@ -92,14 +93,22 @@ pub(crate) fn variants(units: &[crate::ir::IncludeUnit], defines: &HashSet<Strin
 fn dispatch_function(built: &[Variant]) -> Stmt {
     let mut body = vec![
         s_expr(e_assign(e_var("real"), e_call("realpath", vec![e_var("path")]))),
-        s_expr(e_assign(e_var("values"), e_index(e_var("match"), e_int(1)))),
+        // Unserialized here, so that the values are an ordinary local: a throw releases them.
+        s_expr(e_assign(
+            e_var("found"),
+            e_call(
+                "unserialize",
+                vec![e_var("match"), e_array_assoc(vec![(e_str("allowed_classes"), e_bool(false))])],
+            ),
+        )),
+        s_expr(e_assign(e_var("values"), e_index(e_var("found"), e_int(1)))),
     ];
     body.extend(built.iter().map(|variant| {
         let id = variant.template.id;
         let mut args = vec![e_call("dirname", vec![e_var("real")]), e_var("real")];
         args.extend((0..variant.holes).map(|index| e_index(e_var("values"), e_int(index as i64))));
         s_if(
-            e_binop(e_index(e_var("match"), e_int(0)), BinOp::StrictEq, e_int(id.into())),
+            e_binop(e_index(e_var("found"), e_int(0)), BinOp::StrictEq, e_int(id.into())),
             vec![s_return(e_call(&variant_name(id), args))],
             Vec::new(),
             None,
@@ -115,7 +124,7 @@ fn dispatch_function(built: &[Variant]) -> Stmt {
     )));
     function(INCLUDE_TEMPLATE_FUNCTION)
         .param("path", TypeExpr::Str)
-        .param("match", t_mixed())
+        .param("match", TypeExpr::Str)
         .returns(t_mixed())
         .body(body)
         .build()

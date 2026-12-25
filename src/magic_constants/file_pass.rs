@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use crate::parser::ast::{ExprKind, MagicConstant, Stmt};
+use crate::parser::ast::{Expr, ExprKind, MagicConstant, Stmt};
 use crate::span::Span;
 
 use super::walker::{walk_program, Pass};
@@ -41,6 +41,29 @@ pub(super) fn substitute_file_constants(stmts: Vec<Stmt>, file_path: &Path) -> V
 pub(super) fn substitute_literal_file_constants(stmts: Vec<Stmt>, file: String, dir: String) -> Vec<Stmt> {
     let mut pass = FilePass { file, dir };
     walk_program(stmts, &mut pass)
+}
+
+/// Replaces `__FILE__` and `__DIR__` by built expressions.
+pub(super) fn replace_file_constants(
+    stmts: Vec<Stmt>,
+    replacement: &dyn Fn(MagicConstant) -> Expr,
+) -> Vec<Stmt> {
+    walk_program(stmts, &mut ReplacePass { replacement })
+}
+
+/// Holds the builder of the replacement expressions.
+struct ReplacePass<'a> {
+    replacement: &'a dyn Fn(MagicConstant) -> Expr,
+}
+
+impl Pass for ReplacePass<'_> {
+    /// Transforms the two location constants and leaves every other one.
+    fn transform_magic(&self, _span: Span, mc: MagicConstant) -> ExprKind {
+        match mc {
+            MagicConstant::File | MagicConstant::Dir => (self.replacement)(mc).kind,
+            other => ExprKind::MagicConstant(other),
+        }
+    }
 }
 
 /// Holds the resolved file path and directory strings used to substitute `__FILE__` and `__DIR__` magic constants.
