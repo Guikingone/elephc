@@ -543,7 +543,7 @@ run();
 /// With either `register_shutdown` value the handler writes then closes exactly once per request,
 /// also with a registered shutdown function. A `write()` that throws at request end must still
 /// release the lock for the visitor's next request. The order relative to that function is not
-/// asserted: elephc closes before it runs, unlike php ().
+/// asserted: elephc closes before it runs, unlike php (elephc-6bv4).
 #[test]
 fn session_request_end_writes_once_and_releases_after_a_throwing_write() {
     let dir = make_test_dir("session_end_order");
