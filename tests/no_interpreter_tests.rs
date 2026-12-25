@@ -4461,6 +4461,150 @@ fn no_interpreter_include_list_shares_argument_introspection_with_the_closure() 
     assert_eq!(text(&ours.stdout), text(&php.stdout), "{}", text(&ours.stderr));
 }
 
+/// Builds `dir`'s `main.php`, runs it with `args` and compares its output with php's.
+fn assert_listed_output_matches_php(dir: &Path, args: &[&str]) {
+    compile_ok(dir, &[]);
+    let ours = Command::new(dir.join("main")).args(args).current_dir(dir).output().unwrap();
+    let php = Command::new("php")
+        .args(["-n", "-d", "display_errors=stderr"])
+        .arg(dir.join("main.php"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("php must be installed to pin the reference behaviour");
+    assert_eq!(text(&ours.stdout), text(&php.stdout), "{}", text(&ours.stderr));
+}
+
+/// One file is declared once however the build reaches it: a `[build] include` file that a literal
+/// require names before or after, that a function or a method requires, that an autoloader loads, and that the
+/// list itself names through `./` and a symlink. Two files declaring one class stay refused.
+#[test]
+fn no_interpreter_include_list_declares_a_file_once_however_it_is_reached() {
+    let dir = make_test_dir("list_one_file");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    for (name, class, value) in [("Before", "Before", "rb"), ("After", "After", "ra"), ("Inner", "Inner", "ri"), ("Loaded", "Loaded", "rl"), ("Method", "Method", "rm")] {
+        fs::write(
+            dir.join(format!("cache/{name}.php")),
+            format!("<?php\nclass {class} {{ public function hi() {{ return \"{value}\"; }} }}\nreturn \"{value}\";\n"),
+        )
+        .unwrap();
+    }
+    std::os::unix::fs::symlink("cache", dir.join("link")).unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nspl_autoload_register(function ($c) { if ($c === 'Loaded') { require __DIR__ . '/cache/Loaded.php'; } });\n$name = $argv[1] ?? 'Before';\nvar_dump(require_once __DIR__ . '/cache/Before.php');\nvar_dump(require_once __DIR__ . '/cache/' . $name . '.php');\nfunction inner() { return require __DIR__ . '/cache/Inner.php'; }\nvar_dump(inner());\nclass Loader { public static function load() { require_once __DIR__ . '/cache/Method.php'; } }\nLoader::load();\necho (new Method)->hi(), \"\\n\";\nvar_dump(require_once __DIR__ . '/cache/' . 'After.php');\necho (new Before)->hi(), (new After)->hi(), (new Inner)->hi(), (new Loaded)->hi(), \"\\n\";\n",
+    )
+    .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"cache\", \"./cache\", \"link\"]\n").unwrap();
+    assert_listed_output_matches_php(&dir, &[]);
+
+    fs::write(dir.join("other.php"), "<?php\nclass Before {}\n").unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nrequire __DIR__ . '/other.php';\nrequire __DIR__ . '/cache/Before.php';\n",
+    )
+    .unwrap();
+    let refused = compile(&dir, &[]);
+    assert!(!refused.status.success());
+    let output = format!("{}{}", text(&refused.stdout), text(&refused.stderr));
+    assert!(output.contains("Duplicate class declaration: Before"), "{output}");
+}
+
+/// The delivered Symfony recipe: `opcache.preload` names a wrapper of the generated preload, whose
+/// literal requires name files of the directory `[build] include` lists.
+#[test]
+fn no_interpreter_include_list_holds_the_files_the_preload_requires() {
+    let dir = make_test_dir("list_preload_recipe");
+    for sub in ["config", "var/cache/prod/C", "vendor/composer"] {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    fs::write(dir.join("var/cache/prod/C/a.php"), "<?php\nclass A { public function hi() { return 'A'; } }\n").unwrap();
+    fs::write(
+        dir.join("var/cache/prod/App.preload.php"),
+        "<?php\nif (in_array(PHP_SAPI, ['cli', 'phpdbg', 'embed'], true)) {\n    return;\n}\nrequire __DIR__.'/C/a.php';\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("config/preload.php"),
+        "<?php\nif (file_exists(dirname(__DIR__).'/var/cache/prod/App.preload.php')) {\n    require dirname(__DIR__).'/var/cache/prod/App.preload.php';\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        "<?php\n$n = $argv[1] ?? 'a';\nif (!class_exists('A', false)) { require __DIR__ . '/var/cache/prod/C/' . $n . '.php'; }\necho (new A)->hi(), \"\\n\";\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("elephc.toml"),
+        "[ini]\n\"opcache.enable_cli\" = true\n\"opcache.preload\" = \"config/preload.php\"\n\n[build]\ninclude = [\"var/cache/prod\"]\n",
+    )
+    .unwrap();
+    // Composer's shape: the loader class is required inside a method, and the generated preload
+    // requires the autoloader after its CLI guard.
+    let files = [
+        ("vendor/autoload.php", "<?php\nrequire_once __DIR__ . '/composer/autoload_real.php';\nreturn AutoloaderInit::getLoader();\n"),
+        (
+            "vendor/composer/autoload_real.php",
+            "<?php\nclass AutoloaderInit {\n    public static function loadClassLoader($class) {\n        if ('Composer\\Autoload\\ClassLoader' === $class) { require __DIR__ . '/ClassLoader.php'; }\n    }\n    public static function getLoader() {\n        spl_autoload_register(array('AutoloaderInit', 'loadClassLoader'), true, true);\n        $loader = new \\Composer\\Autoload\\ClassLoader();\n        spl_autoload_unregister(array('AutoloaderInit', 'loadClassLoader'));\n        return $loader;\n    }\n}\n",
+        ),
+        ("vendor/composer/ClassLoader.php", "<?php\nnamespace Composer\\Autoload;\nclass ClassLoader { public function hi() { return 'loader'; } }\n"),
+        (
+            "var/cache/prod/App.preload.php",
+            "<?php\nif (in_array(PHP_SAPI, ['cli', 'phpdbg', 'embed'], true)) {\n    return;\n}\nrequire dirname(__DIR__, 3).'/vendor/autoload.php';\nrequire __DIR__.'/C/a.php';\n",
+        ),
+    ];
+    for (name, source) in files {
+        fs::write(dir.join(name), source).unwrap();
+    }
+    let mut main = fs::read_to_string(dir.join("main.php")).unwrap();
+    main.push_str("require_once __DIR__ . '/vendor/autoload.php';\necho AutoloaderInit::getLoader()->hi(), \"\\n\";\n");
+    fs::write(dir.join("main.php"), main).unwrap();
+    assert_listed_output_matches_php(&dir, &[]);
+}
+
+/// A file required under a condition and then again walks its `require_once` twice at build time;
+/// what that once body declares through any include is declared one time, and the include still
+/// runs, returns and declares where php does it.
+#[test]
+fn no_interpreter_require_once_met_again_after_a_branch_declares_once() {
+    let loader = "<?php\nclass Loader { public static function load() { require __DIR__ . '/Loaded.php'; } }\n";
+    let loaded = "<?php\nclass Loaded { public function hi() { return 'loaded'; } }\n";
+    let autoload = "<?php\nrequire_once __DIR__ . '/loader.php';\nreturn 1;\n";
+    let use_it = "Loader::load();\necho (new Loaded)->hi(), \"\\n\";\n";
+    let after_branch = format!("<?php\nif ($argc > 1) {{ require __DIR__ . '/autoload.php'; }}\nvar_dump(class_exists('Loader', false), class_exists('Loaded', false));\nrequire __DIR__ . '/autoload.php';\nvar_dump(class_exists('Loader', false), class_exists('Loaded', false));\n{use_it}var_dump(class_exists('Loaded', false));\n");
+    let both_arms = format!("<?php\nif ($argc > 1) {{ require_once __DIR__ . '/autoload.php'; }} else {{ require_once __DIR__ . '/autoload.php'; }}\n{use_it}");
+    let returned = format!("<?php\nif ($argc > 1) {{ echo require __DIR__ . '/unit.php', \"\\n\"; }} else {{ echo require __DIR__ . '/unit.php', \"\\n\"; }}\necho require __DIR__ . '/unit.php', \"\\n\";\n{use_it}");
+    let never_called = "<?php\nif ($argc > 1) { require __DIR__ . '/autoload.php'; }\nrequire __DIR__ . '/autoload.php';\nvar_dump(class_exists('Loaded', false));\nif ($argc > 2) { Loader::load(); }\nvar_dump(class_exists('Loaded', false));\n";
+    let functions = "<?php\nif ($argc > 1) { require_once __DIR__ . '/once.php'; }\nvar_dump(function_exists('helper'), class_exists('H', false));\nrequire_once __DIR__ . '/once.php';\nvar_dump(function_exists('helper'), class_exists('H', false));\necho helper(), \"\\n\";\n";
+    let variants = "<?php\nif ($argc > 5) { require __DIR__ . '/pick.php'; }\nrequire __DIR__ . '/pick.php';\necho side(), \"\\n\";\n";
+    for (case, main) in [
+        ("after_branch", after_branch.as_str()),
+        ("both_arms", both_arms.as_str()),
+        ("returned", returned.as_str()),
+        ("never_called", never_called),
+        ("functions", functions),
+        ("variants", variants),
+    ] {
+        let dir = make_test_dir(&format!("once_{case}"));
+        let files = [
+            ("loader.php", loader),
+            ("Loaded.php", loaded),
+            ("autoload.php", autoload),
+            ("unit.php", "<?php\nrequire_once __DIR__ . '/loader.php';\necho \"run\\n\";\nreturn 'val';\n"),
+            ("once.php", "<?php\nrequire_once __DIR__ . '/fns.php';\necho \"once\\n\";\nreturn 2;\n"),
+            ("fns.php", "<?php\nfunction helper() { return 'helper'; }\nclass H {}\n"),
+            ("left.php", "<?php\nfunction side() { return 'left'; }\n"),
+            ("right.php", "<?php\nfunction side() { return 'right'; }\n"),
+            ("pick.php", "<?php\nif (getenv('SIDE') === 'right') { require_once __DIR__ . '/right.php'; } else { require_once __DIR__ . '/left.php'; }\n"),
+            ("main.php", main),
+        ];
+        for (name, source) in files {
+            fs::write(dir.join(name), source).unwrap();
+        }
+        assert_listed_output_matches_php(&dir, &[]);
+    }
+}
+
 /// A `config/preload.php` that requires the generated preload under `if (file_exists(…))`, as
 /// Symfony's does: the guard is decided at build time, the generated script is followed like a
 /// preload script, and a file it shares with the program is declared once. A missing generated

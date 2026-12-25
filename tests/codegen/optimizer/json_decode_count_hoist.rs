@@ -1,5 +1,5 @@
 //! Purpose:
-//! End-to-end coverage for the loop-invariant `count(json_decode(...))` probe.
+//! End-to-end coverage for the run-once `count(json_decode(...))` probe of a loop.
 //!
 //! Called from:
 //! - The codegen optimizer suite through `optimizer`.
@@ -132,7 +132,7 @@ echo $n;
     assert_eq!(compile_and_run(source), "4");
 }
 
-/// Optimized EIR replaces the body decode with one preheader probe.
+/// Optimized EIR keeps one decode, run by the first iteration only and cached for the rest.
 #[test]
 fn json_decode_count_hoist_emits_one_probe() {
     let source = r#"<?php
@@ -145,6 +145,34 @@ echo $n;
     let ir = emit_main_ir(source);
     assert!(ir.contains("origin: json_decode_count_hoist"), "{ir}");
     assert_eq!(ir.matches("runtime.json_decode_count ").count(), 1, "{ir}");
+    assert!(ir.contains("json.count.probe"), "{ir}");
+}
+
+/// A null or array source keeps php's per-iteration diagnostics in front of the cached probe.
+#[test]
+fn json_decode_count_hoist_keeps_the_argument_guard() {
+    let out = compile_and_run(
+        r#"<?php
+$s = $argc > 0 ? null : '[1]';
+$iters = (int)($argc + 3);
+$n = 0;
+try {
+    for ($i = 0; $i < $iters; $i++) { $n += @count(json_decode($s, true)); }
+} catch (TypeError $e) {
+    echo $e->getMessage(), "|";
+}
+$a = $argc > 0 ? [1] : '[1]';
+try {
+    for ($i = 0; $i < $iters; $i++) { $n += count(json_decode($a, true)); }
+} catch (TypeError $e) {
+    echo $e->getMessage(), "|", $n;
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "count(): Argument #1 ($value) must be of type Countable|array, null given|json_decode(): Argument #1 ($json) must be of type string, array given|0"
+    );
 }
 
 /// Disabling EIR optimization keeps the per-iteration decode and the same output.
@@ -162,4 +190,39 @@ echo $n, "\n";
         );
         assert_eq!(out, "12\n");
     });
+}
+
+/// A loop that writes to the decoded value, reads `json_last_error()` around another decode, runs
+/// zero times or decodes with `JSON_THROW_ON_ERROR` behaves as if every iteration decoded.
+#[test]
+fn json_decode_count_hoist_keeps_per_iteration_behaviour() {
+    let out = compile_and_run(
+        r#"<?php
+$s = json_encode([1, 2]);
+$iters = (int)($argc + 2);
+$n = 0;
+for ($i = 0; $i < $iters; $i++) { $d = json_decode($s, true); $d[] = $i; $n += count($d); }
+echo $n, "|";
+$n = 0;
+for ($i = 0; $i < $iters; $i++) {
+    json_decode('{');
+    echo json_last_error(), ':';
+    $n += count(json_decode($s, true));
+    echo json_last_error(), ' ';
+}
+echo $n, "|";
+json_decode('{');
+for ($i = 0; $i < $argc - 1; $i++) { $n += count(json_decode($s, true)); }
+echo json_last_error(), "|";
+try {
+    for ($i = 0; $i < $iters; $i++) { $n += count(json_decode('{', true, 512, JSON_THROW_ON_ERROR)); }
+} catch (JsonException $e) {
+    echo $e->getCode(), ' ', json_last_error(), "|", $n;
+}
+"#,
+    );
+    assert_eq!(
+        out,
+        "9|4:0 4:0 4:0 6|4|4 4|6"
+    );
 }
