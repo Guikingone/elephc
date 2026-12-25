@@ -11,6 +11,9 @@
 //! - Anything outside the grammar is refused, and the include then fails as for a missing file.
 
 mod parse;
+mod template;
+
+pub use template::{encode_table, match_table, Template};
 
 pub use parse::Scalar;
 
@@ -26,6 +29,11 @@ thread_local! { static ANSWER: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
 /// The serialized value of the data file at `path`, or `None` when it is not a readable regular
 /// file under `root` (empty: unconfined) holding one literal `return`.
 pub fn read(path: &[u8], root: &[u8]) -> Option<Vec<u8>> {
+    parse::serialize_return(&load(path, root)?)
+}
+
+/// The bytes of the file at `path` under the same conditions as [`read`].
+fn load(path: &[u8], root: &[u8]) -> Option<Vec<u8>> {
     use std::os::unix::ffi::OsStrExt;
     let real = std::fs::canonicalize(std::ffi::OsStr::from_bytes(path)).ok()?;
     if !root.is_empty() && !real.starts_with(Path::new(std::ffi::OsStr::from_bytes(root))) {
@@ -40,7 +48,7 @@ pub fn read(path: &[u8], root: &[u8]) -> Option<Vec<u8>> {
     if source.len() as u64 > MAX_BYTES {
         return None;
     }
-    parse::serialize_return(&source)
+    Some(source)
 }
 
 /// Reads the one scalar literal that starts at byte `offset` of `source`, after any white space
