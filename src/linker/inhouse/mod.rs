@@ -7,7 +7,7 @@
 //!
 //! Key details:
 //! - The listing the compiler writes uses a small, fixed subset of the assembler language: two
-//!   sections (the default text section and `.data`), `.globl`/`.private_extern`, `.p2align`/
+//!   sections (the default text section and `.data`), `.globl`/`.private_extern`, `.p2align`/`.balign`/
 //!   `.align`, `.quad`/`.long`/`.byte`/`.ascii`/`.inst`, `.comm`, symbolic labels, `L`-local
 //!   labels and numeric `1:` labels referenced as `1f`/`1b`. Anything else is
 //!   [`Unsupported`]: the caller assembles the slice with `as`, so a gap costs speed, never
@@ -290,6 +290,22 @@ fn data_size(name: &str, rest: &str, scratch: &mut Vec<u8>) -> Option<u64> {
     Some(width * data_operands(rest).count() as u64)
 }
 
+/// The power of two an alignment directive asks for: `.p2align`/`.align` name it, `.balign`
+/// names the byte count.
+fn alignment_log2(name: &str, rest: &str) -> Option<u64> {
+    // A `.balign` fill or max-skip argument would change the layout, and is not honoured.
+    if name == ".balign" && rest.contains(',') {
+        return None;
+    }
+    let value = u64::try_from(integer(rest.split(',').next()?.trim())?).ok()?;
+    let log2 = match name {
+        ".balign" if value.is_power_of_two() => u64::from(value.trailing_zeros()),
+        ".balign" => return None,
+        _ => value,
+    };
+    (log2 <= 15).then_some(log2)
+}
+
 /// The padding to bring `offset` to a multiple of `1 << log2`.
 fn padding(offset: u64, log2: u64) -> u64 {
     let align = 1u64 << log2;
@@ -352,9 +368,8 @@ fn layout_parts<'a>(parts: &[&'a str], names: Names<'a>) -> Result<Layout<'a>> {
                 ".private_extern" => {
                     layout.exported.insert(names.get(rest), true);
                 }
-                ".p2align" | ".align" => {
-                    let log2 = rest.split(',').next().and_then(integer).and_then(|v| u64::try_from(v).ok());
-                    let Some(log2) = log2.filter(|log2| *log2 <= 15) else {
+                ".p2align" | ".align" | ".balign" => {
+                    let Some(log2) = alignment_log2(name, rest) else {
                         return unsupported("alignment", line);
                     };
                     *offset += padding(*offset, log2);
@@ -662,9 +677,8 @@ fn assemble_one_pass<'a>(parts: &[&'a str], names: Names<'a>) -> Result<Assemble
                     layout.commons.push((names.get(symbol), size as u64, align as u64));
                 }
                 ".subsections_via_symbols" => return unsupported("subsections_via_symbols (its branches need relocations)", line),
-                ".p2align" | ".align" => {
-                    let log2 = rest.split(',').next().and_then(integer).and_then(|v| u64::try_from(v).ok());
-                    let Some(log2) = log2.filter(|log2| *log2 <= 15) else {
+                ".p2align" | ".align" | ".balign" => {
+                    let Some(log2) = alignment_log2(name, rest) else {
                         return unsupported("alignment", line);
                     };
                     let pad = padding(bytes.len() as u64, log2);
@@ -903,8 +917,8 @@ pub(crate) fn assemble_parts_two_pass<'a>(parts: &[&'a str], names: Names<'a>) -
                 }
                 ".popsection" => sect = saved_sect,
                 ".globl" | ".global" | ".private_extern" | ".comm" => {}
-                ".p2align" | ".align" => {
-                    let log2 = rest.split(',').next().and_then(integer).unwrap_or(0) as u64;
+                ".p2align" | ".align" | ".balign" => {
+                    let log2 = alignment_log2(name, rest).unwrap_or(0);
                     let pad = padding(bytes.len() as u64, log2);
                     if sect == Sect::Text && pad % 4 == 0 {
                         for _ in 0..pad / 4 {

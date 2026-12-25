@@ -372,3 +372,100 @@ fn call_site_table_is_a_live_support_section_with_a_relocated_pair_per_call() {
     assert_eq!(word(60), 2, "both words are relocated");
     assert_ne!(word(64) & object::macho::S_ATTR_LIVE_SUPPORT, 0, "the section is live-support");
 }
+
+/// Every directive the emitters print in a macOS listing assembles. A directive missing here sends
+/// every build to the analysed split, which is how `.balign` went unnoticed.
+#[test]
+fn every_emitted_directive_assembles() {
+    let listing = r#".text
+.globl _main
+.global _other
+.private_extern _main
+.p2align 2
+_main:
+    ret
+.align 2
+_other:
+    .inst 0xd65f03c0
+.data
+.comm _common, 8, 3
+.balign 8
+_quads:
+    .quad _main
+    .xword 1
+    .long 1
+    .word 2
+    .4byte 3
+    .short 4
+    .hword 5
+    .2byte 6
+    .byte 7
+    .ascii "a"
+    .asciz "b"
+.p2align 3
+    .space 3
+    .zero 4
+    .skip 5
+.balign 16
+_after:
+    .quad _other
+.pushsection __DATA,__numsite,regular,live_support
+.p2align 3
+    .quad _main
+.popsection
+"#;
+    assemble(listing).expect("the in-tree assembler knows every emitted directive");
+}
+
+/// `.balign` names bytes: a count that is no power of two, or a fill or max-skip argument the
+/// assembler does not honour, is refused instead of being laid out differently from `as`.
+#[test]
+fn balign_forms_the_assembler_does_not_honour_are_refused() {
+    assert!(assemble(".data\n.balign 6\n").is_err());
+    assert!(assemble(".data\n.balign 8, 0xff\n").is_err());
+    assert!(assemble(".data\n.balign 8, , 4\n").is_err());
+}
+
+/// `.balign` after unaligned data places every byte and symbol where `as` places them.
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn balign_lays_out_like_the_assembler() {
+    let listing = ".data\n    .byte 1\n.balign 8\n.globl _first\n_first:\n    .quad 2\n    .ascii \"abc\"\n.balign 16\n.globl _second\n_second:\n    .quad 3\n    .byte 4\n.balign 4\n.globl _third\n_third:\n    .long 5\n";
+    let dir = std::env::temp_dir().join(format!("elephc-inhouse-balign-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("data.s");
+    std::fs::write(&source, listing).unwrap();
+    let ours = dir.join("ours.o");
+    std::fs::write(&ours, assemble(listing).expect("the in-tree assembler handles the listing")).unwrap();
+    let theirs = dir.join("theirs.o");
+    let status = std::process::Command::new("as")
+        .args(["-arch", "arm64", "-o"])
+        .arg(&theirs)
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let dump = |object: &std::path::Path| {
+        let run = |args: &[&str]| {
+            let output = std::process::Command::new(args[0]).args(&args[1..]).arg(object).output().unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .filter(|line| !line.ends_with(".o:") && !line.contains(" ltmp"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let header = run(&["otool", "-l"]);
+        let data_align = header
+            .split("sectname __data")
+            .nth(1)
+            .and_then(|section| section.lines().find(|line| line.trim_start().starts_with("align ")))
+            .map(|line| line.trim().to_string())
+            .expect("a __data section");
+        (run(&["nm", "-gn"]), run(&["otool", "-s", "__DATA", "__data"]), data_align)
+    };
+    let (ours, theirs) = (dump(&ours), dump(&theirs));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(ours, theirs);
+}
