@@ -57,11 +57,8 @@ impl Checker {
     /// The caller side is not recorded here: `prepare_by_ref_variable_storage` derives it per call
     /// site from the callee's effective storage, which is what makes an argument's own slot box.
     ///
-    /// CLOSURES are deliberately out of scope. A closure's key is its SPAN inside an enclosing
-    /// body (`nested_loop_storage_scope`), which nothing here can reconstruct without walking
-    /// expressions in the same order the checker later does; a `function (&$x) { … }` that widens
-    /// its parameter therefore keeps today's hard error rather than getting a decision the two
-    /// sides might disagree about.
+    /// Closures and arrow functions are scanned too, under the span-derived scope key both sides
+    /// give their body (`ref_param_closures`).
     pub(crate) fn scan_widened_ref_params(
         &mut self,
         program: &Program,
@@ -104,12 +101,16 @@ impl Checker {
                 self.collect_widened_ref_params(&key, &params, &method.body, &mut widened);
             }
         }
+        let closures = self.by_ref_closure_bodies(program, classes);
+        for closure in &closures {
+            self.collect_widened_ref_params(&closure.scope, &closure.params, closure.body, &mut widened);
+        }
         self.widen_dynamic_target_scalar_ref_params(program, classes, &mut widened);
         let after_stores = widened.len();
         self.widen_overflowing_int_ref_params(program, classes, &mut widened);
         let after_overflow = widened.len();
         let (escaping, property_bound, boxed_properties) =
-            self.propagate_widened_ref_params(program, classes, &mut widened);
+            self.propagate_widened_ref_params(program, classes, &closures, &mut widened);
         for (class, property) in boxed_properties {
             self.box_reference_shared_property(&class, &property);
         }
@@ -308,6 +309,7 @@ impl Checker {
         &self,
         program: &Program,
         classes: &[FlattenedClass],
+        closures: &[super::ref_param_closures::ClosureBody<'_>],
         widened: &mut Vec<(String, String)>,
     ) -> (
         crate::fast_hash::FastSet<(String, String)>,
@@ -397,6 +399,19 @@ impl Checker {
                 });
             }
         }
+        for closure in closures {
+            for (param, type_expr, by_ref) in &closure.params {
+                if *by_ref {
+                    note_boxed(&closure.scope, param, type_expr.as_ref());
+                }
+            }
+            bodies.push(RefBody {
+                scope: closure.scope.clone(),
+                class: closure.class.clone(),
+                params: closure.params.iter().map(|(name, _, by_ref)| (name.clone(), *by_ref)).collect(),
+                body: std::borrow::Cow::Borrowed(closure.body),
+            });
+        }
         let parents: HashMap<String, String> = classes
             .iter()
             .filter_map(|class| {
@@ -427,6 +442,9 @@ impl Checker {
         let mut functions_by_scope: HashMap<&str, Vec<&RefBody<'_>>> = HashMap::default();
         let mut methods_by_name: HashMap<String, Vec<&RefBody<'_>>> = HashMap::default();
         for body in &bodies {
+            if crate::types::is_closure_storage_scope(&body.scope) {
+                continue;
+            }
             match body.class.as_deref() {
                 None => functions_by_scope.entry(body.scope.as_str()).or_default().push(body),
                 Some(_) => {
@@ -1521,6 +1539,14 @@ impl Checker {
     ) -> PhpType {
         match callee_scope {
             Some(scope) => self.widened_ref_param_env_type(scope, param, declared),
+            // An unnamed callee (a callable value) may be any body whose parameter of this name
+            // was widened: the signature inferred for the value still says the declared type.
+            // A boxed argument is accepted by a raw parameter too, so boxing errs safely.
+            None if declared_is_raw_scalar(declared)
+                && self.widened_ref_params.iter().any(|(_, widened)| widened == param) =>
+            {
+                PhpType::Mixed
+            }
             None => declared.clone(),
         }
     }

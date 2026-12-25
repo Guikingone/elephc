@@ -1781,7 +1781,7 @@ impl Checker {
                     // own body stores something that type cannot hold. The callee's cell IS this
                     // slot, so a widening there has to reach the caller before the slot is typed.
                     let widened = self.effective_ref_param_type(
-                        callee_scope,
+                        callee_scope.or(internal_callable.then_some("")),
                         signature
                             .params
                             .get(binding_index)
@@ -1789,6 +1789,15 @@ impl Checker {
                             .unwrap_or(""),
                         declared_expected,
                     );
+                    if callee_scope.is_none()
+                        && widened != *declared_expected
+                        && std::env::var_os("ELEPHC_TRACE_REF_WIDEN").is_some()
+                    {
+                        eprintln!(
+                            "[ref-widen-unknown-callee] {} ${name} line {}",
+                            self.current_loop_storage_scope, argument.span.line
+                        );
+                    }
                     // …but ONLY for an argument the declaration would accept. Binding a rejected
                     // one to the widened `mixed` here hands `require_bound_param_arg_type` a
                     // gradual `actual` a moment later, and `mixed` satisfies every scalar — so

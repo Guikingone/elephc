@@ -1959,6 +1959,23 @@ fn property_init_body(class_info: &ClassInfo, include: impl Fn(usize) -> bool) -
         .collect()
 }
 
+/// Gives a by-reference parameter the checker widened (`ref_param_widening`) its boxed signature
+/// type, so a caller of the closure hands it the same cell the body opens.
+fn widen_closure_ref_params(
+    ctx: &LoweringContext<'_, '_>,
+    loop_storage_scope: &str,
+    signature: &mut FunctionSig,
+) {
+    for (index, (name, ty)) in signature.params.iter_mut().enumerate() {
+        let key = (loop_storage_scope.to_string(), name.clone());
+        if signature.ref_params.get(index).copied().unwrap_or(false)
+            && ctx.by_ref_local_storage_types.get(&key) == Some(&PhpType::Mixed)
+        {
+            *ty = PhpType::Mixed;
+        }
+    }
+}
+
 /// Lowers one closure literal into an EIR function plus any nested closure functions.
 pub(crate) fn lower_closure_function(
     parent: &mut LoweringContext<'_, '_>,
@@ -1991,6 +2008,7 @@ pub(crate) fn lower_closure_function(
     );
     parent.closure_signature_scope = None;
     signature.by_ref_return = by_ref_return;
+    widen_closure_ref_params(parent, &loop_storage_scope, &mut signature);
     lower_closure_function_with_signature(
         parent,
         name,
@@ -2062,6 +2080,7 @@ pub(crate) fn lower_closure_function_with_context(
             }
         }
     }
+    widen_closure_ref_params(parent, &loop_storage_scope, &mut signature);
     lower_closure_function_with_signature(
         parent,
         name,

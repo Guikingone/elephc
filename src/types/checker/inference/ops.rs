@@ -705,6 +705,11 @@ impl Checker {
             variadic.clone().filter(|_| variadic_by_ref),
         );
         self.current_loop_storage_scope = loop_storage_scope;
+        for (name, _, _, by_ref) in params {
+            if *by_ref && self.ref_param_is_widened(&self.current_loop_storage_scope, name) {
+                closure_sig.env.insert(name.clone(), PhpType::Mixed);
+            }
+        }
         // The storage this closure's frame ALREADY holds on entry: its by-VALUE captures, each
         // with the type it arrives with, read from the ENCLOSING environment. Deliberately not
         // `closure_sig.env`, which `prepare_closure_signature_context_with_param_hints` builds by
