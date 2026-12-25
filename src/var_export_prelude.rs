@@ -32,7 +32,7 @@ use crate::parser::ast::{BinOp, CastType, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     e_array, e_binop, e_bool, e_call, e_cast, e_int, e_method_call, e_null,
     e_post_inc, e_str, e_ternary, e_var, function, internal_declarations, s_array_push, s_assign,
-    s_continue, s_echo, s_expr, s_for, s_foreach, s_if, s_return, t_mixed,
+    s_array_assign, s_continue, s_echo, s_expr, s_for, s_foreach, s_if, s_return, t_mixed,
 };
 
 mod detect;
@@ -224,6 +224,20 @@ fn decl_fn_elephc_var_export_str() -> Stmt {
                                 ),
                             ]),
                             s_return(e_binop(e_str("\\"), BinOp::Concat, e_var("class"))),
+                        ],
+                        vec![],
+                        None,
+                    ),
+                    // An incomplete object's retained keys are serialize's mangled ones; foreach
+                    // spells them bare, which is how PHP exports them.
+                    s_if(
+                        e_binop(e_var("class"), BinOp::StrictEq, e_str("__PHP_Incomplete_Class")),
+                        vec![
+                            s_assign("bare", e_array(vec![])),
+                            s_foreach(e_var("value"), Some("k"), "v", vec![
+                                s_array_assign("bare", e_var("k"), e_var("v")),
+                            ]),
+                            s_assign("value", e_cast(CastType::Object, e_var("bare"))),
                         ],
                         vec![],
                         None,

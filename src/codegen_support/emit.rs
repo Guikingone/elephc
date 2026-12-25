@@ -1464,6 +1464,19 @@ impl Emitter {
         }
     }
 
+    /// Emits a raw syscall whose result is consumed as a value, so that a failure is negative.
+    ///
+    /// Linux already answers `-errno`. Darwin answers the positive `errno` and reports the
+    /// failure only in the carry flag, so a caller testing the sign took an interrupted
+    /// `select` for four ready descriptors and a failed `write` for thirty-two bytes written.
+    /// On Darwin the result is replaced with -1.
+    pub fn syscall_value(&mut self, macos_num: u32) {
+        self.syscall(macos_num);
+        if self.platform == Platform::MacOS {
+            self.instruction("csinv x0, x0, xzr, cc");                          // Darwin failure (carry set): answer -1, not the errno
+        }
+    }
+
     // ── Platform-aware C symbol call ─────────────────────────────────
 
     /// Emit `bl _func` (macOS) or `bl func` (Linux) for C library calls.

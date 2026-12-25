@@ -73,7 +73,7 @@ pub fn emit_ftp(emitter: &mut Emitter) {
     emitter.label("__rt_ftp_sr_plain_read");
     abi::emit_symbol_address(emitter, "x1", "_ftp_resp_buf");
     emitter.instruction("mov x2, #4096");                                       // response buffer capacity
-    emitter.syscall(3);                                                         // plain read syscall
+    emitter.syscall_value(3);                                                   // plain read syscall
 
     emitter.label("__rt_ftp_sr_done");
     emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore frame pointer and return address

@@ -728,7 +728,7 @@ pub(crate) fn lower_get_object_vars(
     super::ensure_arg_count(inst, "get_object_vars", 1)?;
     let value = expect_operand(inst, 0)?;
     let scope_class_id = lexical_object_vars_scope_class_id(ctx);
-    emit_object_hash_projection(ctx, value, false, scope_class_id)?;
+    emit_object_hash_projection(ctx, value, false, scope_class_id, "__rt_object_to_hash")?;
     // The helper hands back a raw hash. A call the checker could only type `mixed` (a by-ref
     // closure parameter that captures its own closure, as Symfony's `UrlGenerator::doGenerate()`
     // `$caster` does) stores into a Mixed slot, which read that pointer as a box: `count()` said
@@ -761,7 +761,7 @@ pub(crate) fn lower_object_foreach_projection(
 ) -> Result<()> {
     let value = expect_operand(inst, 0)?;
     let scope_class_id = lexical_object_vars_scope_class_id(ctx);
-    emit_object_hash_projection(ctx, value, false, scope_class_id)?;
+    emit_object_hash_projection(ctx, value, false, scope_class_id, "__rt_object_to_foreach_hash")?;
     store_if_result(ctx, inst)
 }
 
@@ -771,7 +771,7 @@ pub(crate) fn lower_object_array_cast(
     inst: &Instruction,
 ) -> Result<()> {
     let value = expect_operand(inst, 0)?;
-    emit_object_hash_projection(ctx, value, true, -1)?;
+    emit_object_hash_projection(ctx, value, true, -1, "__rt_object_to_hash")?;
     store_if_result(ctx, inst)
 }
 
@@ -781,6 +781,7 @@ fn emit_object_hash_projection(
     value: ValueId,
     cast_mode: bool,
     scope_class_id: i64,
+    helper: &str,
 ) -> Result<()> {
     let source_ty = ctx.raw_value_php_type(value)?.codegen_repr();
     ctx.load_value_to_result(value)?;
@@ -826,7 +827,7 @@ fn emit_object_hash_projection(
             abi::emit_load_int_immediate(ctx.emitter, "rcx", scope_class_id);
         }
     }
-    abi::emit_call_label(ctx.emitter, "__rt_object_to_hash");
+    abi::emit_call_label(ctx.emitter, helper);
     Ok(())
 }
 
@@ -836,7 +837,7 @@ pub(crate) fn emit_mangled_object_vars(
     inst: &Instruction,
 ) -> Result<()> {
     let value = expect_operand(inst, 0)?;
-    emit_object_hash_projection(ctx, value, true, -1)?;
+    emit_object_hash_projection(ctx, value, true, -1, "__rt_object_to_hash")?;
     Ok(())
 }
 

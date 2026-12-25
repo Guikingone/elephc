@@ -55,7 +55,7 @@ where
     emitter.instruction("add x1, x1, x9");                                      // write ptr = buf + offset
     emitter.instruction(&format!("mov x2, #{}", FILTER_BUF_SIZE));              // total slurp buffer capacity
     emitter.instruction("sub x2, x2, x9");                                      // remaining capacity
-    emitter.syscall(3); // read
+    emitter.syscall_value(3);                                                   // read
     emitter.instruction("cmp x0, #0");                                          // did read return EOF or an error?
     emitter.instruction(&format!("b.le {}", slurp_done));                       // EOF or error
     emitter.instruction("ldr x9, [sp, #8]");                                    // reload compressed-byte count
@@ -108,7 +108,7 @@ where
     emitter.instruction("ldr x1, [sp, #16]");                                   // decompressed output buffer
     emitter.instruction("add x1, x1, x9");                                      // src = buf + offset
     emitter.instruction("sub x2, x10, x9");                                     // remaining bytes
-    emitter.syscall(4); // write
+    emitter.syscall_value(4);                                                   // write
     emitter.instruction("cmp x0, #0");                                          // did write make progress?
     emitter.instruction(&format!("b.le {}", write_done));                       // bail on error or short write
     emitter.instruction("ldr x9, [sp, #40]");                                   // reload write offset
