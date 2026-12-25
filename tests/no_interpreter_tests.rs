@@ -3535,6 +3535,8 @@ function probe(string $base, string $out, string $name): void {
     var_dump(include $out . '/' . $name);
 }
 function run(string $base, int $run): void {
+    // A program that reads frames records their arguments, in the twin too.
+    debug_backtrace();
     $out = $base . '/fresh' . $run;
     @mkdir($out);
     probe($base, $out, 'routes.php');
