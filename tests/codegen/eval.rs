@@ -37052,3 +37052,35 @@ echo (new DocCtorItem("a"))->value, (new DocCtorItem(3))->value;
     );
     assert_eq!(out, "a3");
 }
+
+/// Verifies a refused or throwing write through a reference releases the written value exactly
+/// once: a destructor of the old value, and an `offsetSet()` that keeps the value, both throw
+/// after the store already took its own reference.
+#[test]
+fn test_eval_write_that_throws_after_storing_releases_its_value_once() {
+    let _eval = with_eval();
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+$code = $argc > 9 ? $argv[1] : <<<'FRAG'
+class D { public function __construct(public string $n) {} public function __destruct() { if ($this->n !== 'quiet') { throw new Exception('dtor-' . $this->n); } } }
+class S { public static $p; public int $t = 1; public $u; public static int $st = 1; }
+class H { private array $log = []; public string $h = 'a' { set { $this->h = $value; throw new Exception('hook-' . $value); } } }
+class A implements ArrayAccess { public array $d = []; public function offsetExists($o): bool { return isset($this->d[$o]); } public function offsetGet($o): mixed { return $this->d[$o] ?? null; } public function offsetSet($o, $v): void { $this->d[$o] = $v; throw new Exception('set-' . $v); } public function offsetUnset($o): void {} }
+function arr() { $x = [new D('arr')]; $r = &$x[0]; try { $r = 'n' . 'ew'; } catch (Exception $e) { echo $e->getMessage(), '|'; } echo $x[0], '|'; }
+function var_() { $x = new D('var'); $r = &$x; try { $r = 'n' . 'ew'; } catch (Exception $e) { echo $e->getMessage(), '|'; } echo $x, '|'; }
+function prop() { $o = new S; $o->u = new D('prop'); $r = &$o->u; try { $r = 'n' . 'ew'; } catch (Exception $e) { echo $e->getMessage(), '|'; } echo $o->u, '|'; }
+function sta() { S::$p = new D('stat'); $r = &S::$p; try { $r = 'n' . 'ew'; } catch (Exception $e) { echo $e->getMessage(), '|'; } echo S::$p, '|'; }
+function aaset() { $o = new S; $o->u = new A; $k = 'k'; try { $o->u[$k] = 'v' . 'v'; } catch (Exception $e) { echo $e->getMessage(), '|'; } echo $o->u->d['k'], '|'; }
+foreach (['arr','var_','prop','sta','aaset'] as $f) { $f(); echo "
+"; }
+FRAG;
+eval($code);
+"#,
+    );
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        "dtor-arr|new|\ndtor-var|new|\ndtor-prop|new|\ndtor-stat|new|\nset-vv|vv|\n"
+    );
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
