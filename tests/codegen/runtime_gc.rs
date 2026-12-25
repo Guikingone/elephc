@@ -30,6 +30,8 @@ mod print_r_capture;
 mod owned_tostring;
 #[path = "runtime_gc/borrowed_string_reads.rs"]
 mod borrowed_string_reads;
+#[path = "runtime_gc/file_put_contents_owners.rs"]
+mod file_put_contents_owners;
 mod shared_property_reads;
 mod foreach_hash_scalars;
 mod global_return_owners;

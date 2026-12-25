@@ -165,6 +165,7 @@ pub(super) fn lower_file_put_contents_arm64(
     ctx: &mut FunctionContext<'_>,
     path: ValueId,
     data: ValueId,
+    staged: bool,
     flags: Option<ValueId>,
     helper: &str,
 ) -> Result<()> {
@@ -176,7 +177,9 @@ pub(super) fn lower_file_put_contents_arm64(
     }
     load_string_to_result(ctx, path, "file_put_contents filename")?;
     abi::emit_push_reg_pair(ctx.emitter, "x1", "x2");
-    load_string_to_result(ctx, data, "file_put_contents data")?;
+    // A staged string lies under the path pair and the flags pushed above.
+    let depth = 16 + 16 * usize::from(flags.is_some());
+    load_data_string(ctx, data, staged.then_some(depth))?;
     ctx.emitter.instruction("mov x3, x1");                                      // pass the data pointer in the runtime helper's second string slot
     ctx.emitter.instruction("mov x4, x2");                                      // pass the data length in the runtime helper's second string slot
     abi::emit_pop_reg_pair(ctx.emitter, "x1", "x2");
@@ -192,6 +195,7 @@ pub(super) fn lower_file_put_contents_x86_64(
     ctx: &mut FunctionContext<'_>,
     path: ValueId,
     data: ValueId,
+    staged: bool,
     flags: Option<ValueId>,
     helper: &str,
 ) -> Result<()> {
@@ -203,7 +207,9 @@ pub(super) fn lower_file_put_contents_x86_64(
     }
     load_string_to_result(ctx, path, "file_put_contents filename")?;
     abi::emit_push_reg_pair(ctx.emitter, "rax", "rdx");
-    load_string_to_result(ctx, data, "file_put_contents data")?;
+    // A staged string lies under the path pair and the flags pushed above.
+    let depth = 16 + 16 * usize::from(flags.is_some());
+    load_data_string(ctx, data, staged.then_some(depth))?;
     ctx.emitter.instruction("mov rdi, rax");                                    // pass the data pointer while the filename remains on the temporary stack
     ctx.emitter.instruction("mov rsi, rdx");                                    // pass the data length while the filename remains on the temporary stack
     abi::emit_pop_reg_pair(ctx.emitter, "rax", "rdx");

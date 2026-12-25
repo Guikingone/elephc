@@ -11,8 +11,18 @@
 //! - Anything outside the grammar is refused, and the include then fails as for a missing file.
 
 mod parse;
+mod revalidate;
+mod template;
+
+pub use template::{encode_table, match_table, Template};
 
 pub use parse::Scalar;
+pub use revalidate::{digest, read_if_changed, reads};
+
+/// Whether `source` is a file that only returns a literal the reader accepts.
+pub fn is_data_source(source: &[u8]) -> bool {
+    source.len() as u64 <= MAX_BYTES && parse::serialize_return(source).is_some()
+}
 
 use std::cell::RefCell;
 use std::io::Read;
@@ -26,6 +36,12 @@ thread_local! { static ANSWER: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
 /// The serialized value of the data file at `path`, or `None` when it is not a readable regular
 /// file under `root` (empty: unconfined) holding one literal `return`.
 pub fn read(path: &[u8], root: &[u8]) -> Option<Vec<u8>> {
+    parse::serialize_return(&source(path, root)?)
+}
+
+/// The content of the regular file at `path`, under `root` (empty: unconfined) and within
+/// `MAX_BYTES`.
+fn source(path: &[u8], root: &[u8]) -> Option<Vec<u8>> {
     use std::os::unix::ffi::OsStrExt;
     let real = std::fs::canonicalize(std::ffi::OsStr::from_bytes(path)).ok()?;
     if !root.is_empty() && !real.starts_with(Path::new(std::ffi::OsStr::from_bytes(root))) {
@@ -40,7 +56,7 @@ pub fn read(path: &[u8], root: &[u8]) -> Option<Vec<u8>> {
     if source.len() as u64 > MAX_BYTES {
         return None;
     }
-    parse::serialize_return(&source)
+    Some(source)
 }
 
 /// Reads the one scalar literal that starts at byte `offset` of `source`, after any white space
@@ -73,6 +89,36 @@ pub unsafe extern "C" fn elephc_datafile_read(
         )
     });
     let Ok(Some(text)) = answer else { return std::ptr::null() };
+    ANSWER.with(|slot| {
+        *slot.borrow_mut() = text;
+        let slot = slot.borrow();
+        *out_len = slot.len();
+        slot.as_ptr()
+    })
+}
+
+/// C entry for a compiled data file: null while the file holds the bytes it was built from (or
+/// is absent). Otherwise a pointer to the new serialized value with its length in `out_len`, the
+/// length being zero when the new content is refused.
+///
+/// # Safety
+/// `path` must be readable for `path_len`, `digest` for 32 bytes, and `out_len` writable.
+#[no_mangle]
+pub unsafe extern "C" fn elephc_datafile_changed(
+    path: *const u8,
+    path_len: usize,
+    size: u64,
+    digest: *const [u8; 32],
+    out_len: *mut usize,
+) -> *const u8 {
+    let answer = std::panic::catch_unwind(|| {
+        read_if_changed(std::slice::from_raw_parts(path, path_len), size, &*digest)
+    });
+    let text = match answer {
+        Ok(None) => return std::ptr::null(),
+        Ok(Some(text)) => text.unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
     ANSWER.with(|slot| {
         *slot.borrow_mut() = text;
         let slot = slot.borrow();

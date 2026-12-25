@@ -355,6 +355,7 @@ fn introduces_a_label(line: &str) -> bool {
     line.is_empty()
         || line.starts_with(".align")
         || line.starts_with(".p2align")
+        || line.starts_with(".balign")
         || line.starts_with(".globl")
         || line.starts_with(".private_extern")
         || line.starts_with(';')
@@ -500,7 +501,7 @@ fn slice_input<'a>(plan: &ListingPlan<'a>, slice: usize) -> [&'a str; 2] {
             Sect::Data | Sect::NumSite => ".data\n",
         });
         let opening = body.lines().map(str::trim_ascii).find(|line| !line.is_empty()).unwrap_or("");
-        if !opening.starts_with(".align") && !opening.starts_with(".p2align") {
+        if !opening.starts_with(".align") && !opening.starts_with(".p2align") && !opening.starts_with(".balign") {
             prologue.push_str(match sect {
                 Sect::Text => ".p2align 2\n",
                 Sect::Data | Sect::NumSite => ".p2align 3\n",

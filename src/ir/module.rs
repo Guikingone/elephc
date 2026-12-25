@@ -255,6 +255,9 @@ pub struct Module {
     /// Files the build without the interpreter compiled as callable units (`opcache_compile_file()` in the preload
     /// script), so a runtime `include` of one calls compiled code instead of interpreting it.
     pub include_units: Vec<IncludeUnit>,
+    /// The encoded table of the unit variants a runtime include matches a changed file against
+    /// (`crate::include_templates`); empty without any.
+    pub include_templates: Vec<u8>,
     /// The build links no interpreter: a runtime `include`/`require` is
     /// answered from the compiled-source table (`__rt_compiled_include`) and never reaches the
     /// eval bridge.
@@ -340,6 +343,9 @@ pub struct Module {
     pub closures: SharedBodies,
     /// Entry remapping for explicit-scope binds whose source closure is selected at runtime.
     pub closure_scope_variants: Vec<ClosureScopeVariant>,
+    /// Family number of every closure entry that has per-scope variants (the original and each
+    /// variant map to the same number), naming the family's run-time scope table.
+    pub closure_scope_families: HashMap<String, u32>,
     pub fiber_wrappers: SharedBodies,
     pub callback_wrappers: SharedBodies,
     pub extern_callback_trampolines: SharedBodies,
@@ -691,6 +697,9 @@ pub enum CompiledIncludeKind {
 /// One compiled source and what a runtime include of its canonical path does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledInclude {
+    /// Length and SHA-256 of the source at the build, for a unit whose source only returns a
+    /// literal: an include that finds other bytes reads the file again.
+    pub data_stamp: Option<(u64, [u8; 32])>,
     pub canonical_path: std::path::PathBuf,
     pub kind: CompiledIncludeKind,
 }
@@ -751,6 +760,7 @@ impl Module {
             preincluded_sources: Default::default(),
             carried_unprimed_sources: Default::default(),
             include_units: Vec::new(),
+            include_templates: Vec::new(),
             no_interpreter: false,
             compiled_includes: None,
             deferred_class_loads: Default::default(),
@@ -780,6 +790,7 @@ impl Module {
             class_methods: SharedBodies::default(),
             closures: SharedBodies::default(),
             closure_scope_variants: Vec::new(),
+            closure_scope_families: HashMap::default(),
             fiber_wrappers: SharedBodies::default(),
             callback_wrappers: SharedBodies::default(),
             extern_callback_trampolines: SharedBodies::default(),

@@ -9,5 +9,6 @@ publish = false
 [lib]
 crate-type = ["staticlib", "rlib"]
 
-# No dependencies: a byte scanner over the file that needs only std.
+# A byte scanner over the file, and the digest that tells a rewritten data file from a copy.
 [dependencies]
+sha2 = "0.10"

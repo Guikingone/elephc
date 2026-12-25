@@ -40,19 +40,24 @@ use crate::types::PhpType;
 pub(in crate::codegen) const COMPILED_INCLUDE: &str = "__rt_compiled_include";
 const LOOKUP: &str = "__rt_compiled_include_lookup";
 const FAILED: &str = "__rt_include_failed";
+const REFUSED: &str = "__rt_include_refused";
 
 /// Include flag bits shared with `lower_dynamic_include`.
 pub(in crate::codegen) const FLAG_ONCE: i64 = 1;
 pub(in crate::codegen) const FLAG_REQUIRED: i64 = 2;
 pub(in crate::codegen) const FLAG_DISCARDED: i64 = 4;
 
-const FRAME: usize = 64;
+const FRAME: usize = 80;
 const PATH: usize = 8;
 const LEN: usize = 16;
 const FLAGS: usize = 24;
 const CANON: usize = 32;
 const CANON_LEN: usize = 40;
 const RECORD_SLOT: usize = 48;
+/// The include's flags as a data file's routine receives them.
+const SITE_FLAGS: usize = 56;
+/// Flag bit set on the include that first marked its file as included.
+const NEWLY_MARKED: u32 = 256;
 /// Bytes per table record: path pointer, path length, guard cell, info.
 const RECORD: usize = 32;
 
@@ -115,10 +120,154 @@ fn emit_declaration_activation(
     label
 }
 
+/// Whether an include of a compiled data file looks at the file again. php serves its cached
+/// copy without looking when opcache is on and `opcache.validate_timestamps` is `0`.
+fn revalidates_data_files() -> bool {
+    let config = crate::opcache::runtime_cache::runtime_cache_config(
+        crate::codegen::compile_php_version().version_id(),
+        crate::codegen_support::compile_is_web_sapi(),
+        &crate::codegen_support::ini_overrides(),
+    );
+    !config.enabled || config.validate_timestamps
+}
+
+/// Emits the routine a data file's record runs in place of its unit: a file holding the bytes it
+/// was built from, or absent, runs the unit; a changed one (`elephc_datafile_changed`) is answered as an unknown path
+/// is: by the include twin when a unit was compiled from its new bytes, else by the value read
+/// again. What both refuse never answers the build's old value: `require` stops the program,
+/// `include` warns, leaves a file it was the first to mark unmarked, and evaluates to `false`.
+fn emit_data_revalidation(
+    emitter: &mut Emitter,
+    index: usize,
+    (path, length): (&str, usize),
+    (size, digest): (u64, &str),
+    unit: &str,
+    fatal: &[(String, usize); 2],
+    twin: Option<&str>,
+    cell: &str,
+) -> String {
+    let label = format!("__rt_data_include_{index}");
+    let prefix = emitter.target.platform.local_label_prefix();
+    let unchanged = format!("{prefix}compiled_include_unchanged_{index}");
+    let refused = format!("{prefix}compiled_include_refused_{index}");
+    let arch = emitter.target.arch;
+    let args = match arch {
+        Arch::AArch64 => ["x0", "x1", "x2", "x3", "x4"],
+        Arch::X86_64 => ["rdi", "rsi", "rdx", "rcx", "r8"],
+    };
+    emitter.blank();
+    if arch == Arch::AArch64 { emitter.raw(".align 2"); }
+    emitter.label_global(&label);
+    abi::emit_frame_prologue(emitter, FRAME);
+    abi::store_at_offset(emitter, args[1], SITE_FLAGS);                         // the include's flags
+    abi::emit_symbol_address(emitter, args[0], path);
+    abi::store_at_offset(emitter, args[0], PATH);
+    abi::emit_load_int_immediate(emitter, args[1], length as i64);
+    abi::store_at_offset(emitter, args[1], LEN);
+    abi::emit_load_int_immediate(emitter, args[2], size as i64);
+    abi::emit_symbol_address(emitter, args[3], digest);
+    abi::emit_frame_slot_address(emitter, args[4], CANON_LEN);
+    emitter.bl_c("elephc_datafile_changed");                                    // null: the build's value stands
+    let new_length = match arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("cbz x0, {unchanged}"));               // unchanged or absent file
+            "x9"
+        }
+        Arch::X86_64 => {
+            emitter.instruction("test rax, rax");                               // unchanged or absent file
+            emitter.instruction(&format!("jz {unchanged}"));
+            "r9"
+        }
+    };
+    abi::store_at_offset(emitter, abi::int_result_reg(emitter), CANON);
+    if let Some(twin) = twin {
+        let not_mine = format!("{prefix}compiled_include_changed_{index}");
+        abi::emit_load_int_immediate(emitter, abi::int_result_reg(emitter), 0);
+        abi::store_at_offset(emitter, abi::int_result_reg(emitter), FLAGS); // the routine already resolved `_once`
+        emit_twin_dispatch(emitter, twin, &not_mine);
+    }
+    abi::load_at_offset(emitter, new_length, CANON_LEN);
+    match arch {
+        Arch::AArch64 => emitter.instruction(&format!("cbz x9, {refused}")),    // no literal any more
+        Arch::X86_64 => {
+            emitter.instruction("test r9, r9");                                 // no literal any more
+            emitter.instruction(&format!("jz {refused}"));
+        }
+    }
+    emit_unserialize_value(emitter);
+    abi::emit_frame_restore(emitter, FRAME);
+    abi::emit_return(emitter);
+    emitter.label(&refused);
+    // `require` stops the program. `include` warns and answers false, and a file this include
+    // was the first to mark is not included.
+    let required = format!("{prefix}compiled_include_required_{index}");
+    let unmarked = format!("{prefix}compiled_include_unmarked_{index}");
+    abi::load_at_offset(emitter, abi::int_result_reg(emitter), SITE_FLAGS);
+    match arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("tbnz x0, #1, {required}"));           // require?
+            emitter.instruction(&format!("tbz x0, #8, {unmarked}"));            // included before this include
+            abi::emit_store_zero_to_symbol(emitter, cell, 0);
+        }
+        Arch::X86_64 => {
+            emitter.instruction("test rax, 2");                                 // require?
+            emitter.instruction(&format!("jnz {required}"));
+            emitter.instruction(&format!("test rax, {NEWLY_MARKED}"));          // included before this include?
+            emitter.instruction(&format!("jz {unmarked}"));
+            abi::emit_store_zero_to_symbol(emitter, cell, 0);
+        }
+    }
+    emitter.label(&unmarked);
+    emit_refused_call(emitter, PATH, LEN, SITE_FLAGS);
+    abi::emit_frame_restore(emitter, FRAME);
+    abi::emit_return(emitter);
+    emitter.label(&required);
+    write_fatal(emitter, &fatal[0].0, fatal[0].1, abi::FatalPiece::Head);
+    write_fatal_path(emitter);
+    write_fatal(emitter, &fatal[1].0, fatal[1].1, abi::FatalPiece::Tail);
+    abi::emit_exit(emitter, 255);
+    emitter.label(&unchanged);
+    abi::emit_frame_restore(emitter, FRAME);
+    match arch {
+        Arch::AArch64 => {
+            emitter.instruction("mov x0, #0");                                  // null func_get_args collector
+            emitter.instruction(&format!("b {unit}"));                          // run the compiled unit
+        }
+        Arch::X86_64 => {
+            emitter.instruction("xor edi, edi");                                // null func_get_args collector
+            emitter.instruction(&format!("jmp {unit}"));                        // run the compiled unit
+        }
+    }
+    label
+}
+
+/// Unserializes the reader's answer saved at `CANON`/`CANON_LEN` into the result register.
+fn emit_unserialize_value(emitter: &mut Emitter) {
+    abi::emit_call_label(emitter, "__rt_unserialize_begin");
+    abi::emit_call_label(emitter, "__rt_unserialize_inherit_policy");
+    let (text, text_len) = abi::string_result_regs(emitter);
+    abi::load_at_offset(emitter, text, CANON);
+    abi::load_at_offset(emitter, text_len, CANON_LEN);
+    abi::emit_call_label(emitter, "__rt_unserialize_mixed");                    // an owned boxed value
+    abi::emit_call_label(emitter, "__rt_unserialize_end");
+}
+
 /// Emits the include table, its lookup, `__rt_compiled_include` and `__rt_include_failed`.
 pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data: &mut DataSection) {
     let Some(includes) = module.compiled_includes.as_ref() else { return };
     let activations = declaration_activation_cells(module);
+    let revalidate = revalidates_data_files();
+    let twin = module
+        .functions
+        .iter()
+        .any(|function| function.name == crate::include_twins::INCLUDE_TWIN_FUNCTION)
+        .then(|| crate::names::function_symbol(crate::include_twins::INCLUDE_TWIN_FUNCTION));
+    let changed = [
+        data.add_string(b"\nFatal error: Uncaught Error: Cannot include '"),
+        data.add_string(
+            b"': it changed since the build and no longer only returns a literal; rebuild the program\n",
+        ),
+    ];
     let mut words = Vec::new();
     let mut keys = Vec::new();
     let aliases = spelled_aliases(&program_literals(module), includes);
@@ -143,7 +292,17 @@ pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data
             },
             CompiledIncludeKind::NotCompiled => DataWord::U64(1),
             CompiledIncludeKind::Unit(function) => {
-                DataWord::Symbol(crate::names::function_symbol(function))
+                let unit = crate::names::function_symbol(function);
+                match include.data_stamp.filter(|_| revalidate) {
+                    Some((size, digest)) => {
+                        let (digest, _) = data.add_string(&digest);
+                        DataWord::Symbol(emit_data_revalidation(
+                            emitter, keys.len(), (path.as_str(), length), (size, &digest), &unit, &changed,
+                            twin.as_deref(), &cell,
+                        ))
+                    }
+                    None => DataWord::Symbol(unit),
+                }
             }
         };
         words.extend([
@@ -183,15 +342,23 @@ pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data
     let not_compiled_tail = data.add_string(
         b"': it is part of this build without the interpreter but its top level cannot be run from an include\n",
     );
-    let twin = module
+    let template = module
         .functions
         .iter()
-        .any(|function| function.name == crate::include_twins::INCLUDE_TWIN_FUNCTION)
-        .then(|| crate::names::function_symbol(crate::include_twins::INCLUDE_TWIN_FUNCTION));
+        .any(|function| function.name == crate::include_templates::INCLUDE_TEMPLATE_FUNCTION)
+        .then(|| TemplateGlue {
+            function: crate::names::function_symbol(crate::include_templates::INCLUDE_TEMPLATE_FUNCTION),
+            table: data.add_string(&module.include_templates),
+        });
+    let twin = twin.map(|function| TwinGlue { function, template });
     let root = crate::resolver::confinement::root_bytes();
     let root = data.add_string(&root);
-    emit_runtime_include(emitter, &root, &not_compiled_head, &not_compiled_tail, twin.as_deref());
+    emit_runtime_include(emitter, &root, &not_compiled_head, &not_compiled_tail, twin.as_ref());
     emit_include_failed(emitter, &first, &second, &middle, &tail);
+    let uncompiled = data.add_string(
+        b"): the file's content was not compiled into this program, rebuild it\n",
+    );
+    emit_include_refused(emitter, &first, &uncompiled);
 }
 
 /// The program's literal spellings of compiled files that are not their canonical path, each with
@@ -265,6 +432,18 @@ fn lexically_normalized(path: &str) -> Option<String> {
     Some(format!("/{}", parts.join("/")))
 }
 
+/// The include twin's symbol, and the variants of the units when the program has any.
+struct TwinGlue {
+    function: String,
+    template: Option<TemplateGlue>,
+}
+
+/// The dispatch function of the unit variants and the table a file is matched against.
+struct TemplateGlue {
+    function: String,
+    table: (String, usize),
+}
+
 /// Displays one piece of the no-interpreter include fatal where `display_errors` says.
 fn write_fatal(emitter: &mut Emitter, label: &str, length: usize, piece: abi::FatalPiece) {
     abi::emit_fatal_write_piece(emitter, label, length, piece);
@@ -293,7 +472,7 @@ fn emit_runtime_include(
     root: &(String, usize),
     not_compiled_head: &(String, usize),
     not_compiled_tail: &(String, usize),
-    twin: Option<&str>,
+    twin: Option<&TwinGlue>,
 ) {
     let prefix = emitter.target.platform.local_label_prefix();
     let l = |name: &str| format!("{prefix}compiled_include_{name}");
@@ -365,7 +544,10 @@ fn emit_runtime_include(
             emitter.instruction(&format!("cbnz x11, {run}"));                   // keep a compiler mark as it is
             emitter.instruction("mov x11, #1");                                 // included by this request
             emitter.instruction("str x11, [x10]");
+            emitter.instruction("orr x3, x3, #256");                            // NEWLY_MARKED: this include marked it
+            abi::store_at_offset(emitter, "x3", FLAGS);
             emitter.label(&run);
+            abi::load_at_offset(emitter, "x1", FLAGS);                          // a data file's routine reads them
             emitter.instruction("mov x0, #0");                                  // null func_get_args collector
             emitter.instruction("blr x12");                                     // x0 = the include's value
             abi::emit_frame_restore(emitter, FRAME);
@@ -445,7 +627,10 @@ fn emit_runtime_include(
             emitter.instruction("test r11, r11");
             emitter.instruction(&format!("jnz {run}"));                         // keep a compiler mark as it is
             emitter.instruction("mov QWORD PTR [r10], 1");                      // included by this request
+            emitter.instruction("or rcx, 256");                                 // NEWLY_MARKED: this include marked it
+            abi::store_at_offset(emitter, "rcx", FLAGS);
             emitter.label(&run);
+            abi::load_at_offset(emitter, "rsi", FLAGS);                         // a data file's routine reads them
             emitter.instruction("xor edi, edi");                                // null func_get_args collector
             emitter.instruction("call r8");                                     // rax = the include's value
             abi::emit_frame_restore(emitter, FRAME);
@@ -481,7 +666,7 @@ fn emit_runtime_include(
 ///
 /// With a twin the data reader also answers `_once` forms, because the twin keeps the record of
 /// what was included; without one nothing is kept and `_once` goes to `failed`.
-fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &str, twin: Option<&str>) {
+fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &str, twin: Option<&TwinGlue>) {
     let prefix = emitter.target.platform.local_label_prefix();
     let data = format!("{prefix}compiled_include_data");
     let refused = format!("{prefix}compiled_include_refused");
@@ -489,29 +674,11 @@ fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &
     let result = abi::int_result_reg(emitter);
     match twin {
         Some(twin) => {
-            emit_twin_call(emitter, twin, crate::include_twins::TWIN_PROBE);    // boxed bool: does a unit answer it?
-            match arch {
-                Arch::AArch64 => emitter.instruction("ldr x9, [x0, #8]"),       // the bool's payload
-                Arch::X86_64 => emitter.instruction("mov r9, QWORD PTR [rax + 8]"), // the bool's payload
+            let name = twin.function.as_str();
+            emit_twin_dispatch(emitter, name, &data);
+            if let Some(template) = &twin.template {
+                emit_template_include(emitter, root, name, template);
             }
-            let scratch = match arch {
-                Arch::AArch64 => "x9",
-                Arch::X86_64 => "r9",
-            };
-            abi::store_at_offset(emitter, scratch, RECORD_SLOT);
-            abi::emit_call_label(emitter, "__rt_decref_mixed");                 // release the probe's box
-            abi::load_at_offset(emitter, scratch, RECORD_SLOT);
-            match arch {
-                Arch::AArch64 => emitter.instruction(&format!("cbz x9, {data}")), // no unit has these bytes
-                Arch::X86_64 => {
-                    emitter.instruction("test r9, r9");                         // no unit has these bytes
-                    emitter.instruction(&format!("jz {data}"));
-                }
-            }
-            emit_twin_call(emitter, twin, 0);
-            abi::emit_frame_restore(emitter, FRAME);
-            abi::emit_return(emitter);
-            emitter.label(&data);
         }
         None => {
             abi::load_at_offset(emitter, result, FLAGS);
@@ -527,7 +694,7 @@ fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &
     emit_data_file_read(emitter, root, if twin.is_some() { &refused } else { failed });
     if let Some(twin) = twin {
         abi::store_at_offset(emitter, result, RECORD_SLOT);
-        emit_twin_call(emitter, twin, crate::include_twins::TWIN_RECORD);
+        emit_twin_call(emitter, &twin.function, crate::include_twins::TWIN_RECORD);
         abi::emit_call_label(emitter, "__rt_decref_mixed");                     // release its boxed true
         abi::load_at_offset(emitter, result, RECORD_SLOT);
     }
@@ -535,10 +702,166 @@ fn emit_foreign_include(emitter: &mut Emitter, root: &(String, usize), failed: &
     abi::emit_return(emitter);
     if let Some(twin) = twin {
         emitter.label(&refused);
-        emit_twin_call(emitter, twin, 0);                                       // throws: no unit has these bytes
+        let required = format!("{prefix}compiled_include_refused_required");
+        abi::load_at_offset(emitter, result, FLAGS);
+        match arch {
+            Arch::AArch64 => emitter.instruction(&format!("tbnz x0, #1, {required}")), // require?
+            Arch::X86_64 => {
+                emitter.instruction("test rax, 2");                             // require?
+                emitter.instruction(&format!("jnz {required}"));
+            }
+        }
+        emit_refused_call(emitter, PATH, LEN, FLAGS);                           // include: warning, then false
+        abi::emit_frame_restore(emitter, FRAME);
+        abi::emit_return(emitter);
+        emitter.label(&required);
+        emit_twin_call(emitter, &twin.function, 0);                             // throws: no unit has these bytes
         abi::emit_frame_restore(emitter, FRAME);
         abi::emit_return(emitter);
     }
+}
+
+/// Answers a file that matches a unit variant: the reader matches the bytes and takes the hole
+/// values from the one buffer it read, the twin records the path, and the dispatch function runs
+/// the variant with them. A file matching none falls through.
+fn emit_template_include(emitter: &mut Emitter, root: &(String, usize), twin: &str, template: &TemplateGlue) {
+    let prefix = emitter.target.platform.local_label_prefix();
+    let unmatched = format!("{prefix}compiled_include_unmatched");
+    let arch = emitter.target.arch;
+    let result = abi::int_result_reg(emitter);
+    let args = match arch {
+        Arch::AArch64 => ["x0", "x1", "x2", "x3", "x4", "x5", "x6"],
+        Arch::X86_64 => ["rdi", "rsi", "rdx", "rcx", "r8", "r9", ""],
+    };
+    if arch == Arch::X86_64 {
+        // The seventh argument travels on the stack, which stays 16-byte aligned.
+        abi::emit_frame_slot_address(emitter, "rax", CANON_LEN);
+        emitter.instruction("sub rsp, 8");                                      // keep the call aligned
+        emitter.instruction("push rax");                                        // seventh argument: out length
+    }
+    abi::load_at_offset(emitter, args[0], PATH);
+    abi::load_at_offset(emitter, args[1], LEN);
+    abi::emit_symbol_address(emitter, args[2], &root.0);
+    abi::emit_load_int_immediate(emitter, args[3], root.1 as i64);
+    abi::emit_symbol_address(emitter, args[4], &template.table.0);
+    abi::emit_load_int_immediate(emitter, args[5], template.table.1 as i64);
+    if arch == Arch::AArch64 {
+        abi::emit_frame_slot_address(emitter, args[6], CANON_LEN);
+    }
+    emitter.bl_c("elephc_datafile_match");                                      // serialized (id, values), or null
+    if arch == Arch::X86_64 {
+        emitter.instruction("add rsp, 16");                                     // drop the stacked argument
+    }
+    match arch {
+        Arch::AArch64 => emitter.instruction(&format!("cbz x0, {unmatched}")),  // no variant has these bytes
+        Arch::X86_64 => {
+            emitter.instruction("test rax, rax");                               // no variant has these bytes
+            emitter.instruction(&format!("jz {unmatched}"));
+        }
+    }
+    abi::store_at_offset(emitter, result, CANON);
+    emit_twin_call(emitter, twin, crate::include_twins::TWIN_RECORD);
+    abi::emit_call_label(emitter, "__rt_decref_mixed");                         // release its boxed true
+    // The match goes over as the reader's own text: the helper owns nothing a throw could strand.
+    abi::load_at_offset(emitter, args[0], PATH);
+    abi::load_at_offset(emitter, args[1], LEN);
+    abi::load_at_offset(emitter, args[2], CANON);
+    abi::load_at_offset(emitter, args[3], CANON_LEN);
+    match arch {
+        Arch::AArch64 => emitter.instruction("mov x4, #0"),                     // null func_get_args collector
+        Arch::X86_64 => emitter.instruction("xor r8d, r8d"),                    // null func_get_args collector
+    }
+    abi::emit_call_label(emitter, &template.function);                          // the file's boxed value
+    abi::emit_frame_restore(emitter, FRAME);
+    abi::emit_return(emitter);
+    emitter.label(&unmatched);
+}
+
+/// Asks the twin whether a unit has the bytes of the file named in the frame: if so runs it and
+/// returns its value from the routine; else continues at `not_mine`, which it places.
+fn emit_twin_dispatch(emitter: &mut Emitter, twin: &str, not_mine: &str) {
+    let arch = emitter.target.arch;
+    let scratch = match arch {
+        Arch::AArch64 => "x9",
+        Arch::X86_64 => "r9",
+    };
+    emit_twin_call(emitter, twin, crate::include_twins::TWIN_PROBE);            // boxed bool: does a unit answer it?
+    match arch {
+        Arch::AArch64 => emitter.instruction("ldr x9, [x0, #8]"),               // the bool's payload
+        Arch::X86_64 => emitter.instruction("mov r9, QWORD PTR [rax + 8]"),     // the bool's payload
+    }
+    abi::store_at_offset(emitter, scratch, RECORD_SLOT);
+    abi::emit_call_label(emitter, "__rt_decref_mixed");                         // release the probe's box
+    abi::load_at_offset(emitter, scratch, RECORD_SLOT);
+    match arch {
+        Arch::AArch64 => emitter.instruction(&format!("cbz x9, {not_mine}")),   // no unit has these bytes
+        Arch::X86_64 => {
+            emitter.instruction("test r9, r9");                                 // no unit has these bytes
+            emitter.instruction(&format!("jz {not_mine}"));
+        }
+    }
+    emit_twin_call(emitter, twin, 0);
+    abi::emit_frame_restore(emitter, FRAME);
+    abi::emit_return(emitter);
+    emitter.label(not_mine);
+}
+
+/// Calls `__rt_include_refused` with the path, length and flags saved at these frame slots.
+fn emit_refused_call(emitter: &mut Emitter, path: usize, length: usize, flags: usize) {
+    let regs = match emitter.target.arch {
+        Arch::AArch64 => ["x1", "x2", "x3"],
+        Arch::X86_64 => ["rax", "rdx", "rcx"],
+    };
+    for (reg, slot) in regs.into_iter().zip([path, length, flags]) {
+        abi::load_at_offset(emitter, reg, slot);
+    }
+    abi::emit_call_label(emitter, REFUSED);                                     // the boxed false
+}
+
+/// `__rt_include_refused`: an `include` of a file that exists but whose content nothing compiled
+/// answers. It warns through the program's error handler, honouring `@` and `error_reporting`,
+/// and evaluates to `false`. A handler that throws leaves through here with nothing owned.
+fn emit_include_refused(emitter: &mut Emitter, first: &str, tail: &(String, usize)) {
+    emitter.blank();
+    emitter.comment("--- runtime: include of content nothing compiled ---");
+    if emitter.target.arch == Arch::AArch64 { emitter.raw(".align 2"); }
+    emitter.label_global(REFUSED);
+    abi::emit_frame_prologue(emitter, FRAME);
+    let (path, length, flags, table, index, text, text_len) = match emitter.target.arch {
+        Arch::AArch64 => ("x1", "x2", "x3", "x10", "x9", "x1", "x2"),
+        Arch::X86_64 => ("rax", "rdx", "rcx", "r10", "rcx", "rdi", "rsi"),
+    };
+    abi::store_at_offset(emitter, path, PATH);
+    abi::store_at_offset(emitter, length, LEN);
+    abi::store_at_offset(emitter, flags, FLAGS);
+    abi::emit_symbol_address(emitter, table, first);
+    abi::load_at_offset(emitter, index, FLAGS);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("and x9, x9, #3");                              // construct = (required << 1) | once
+            emitter.instruction("add x10, x10, x9, lsl #4");                    // 16 bytes per {pointer, length} entry
+            emitter.instruction("ldr x1, [x10]");                               // "Warning: include(" and friends
+            emitter.instruction("ldr x2, [x10, #8]");
+        }
+        Arch::X86_64 => {
+            emitter.instruction("and rcx, 3");                                  // construct = (required << 1) | once
+            emitter.instruction("shl rcx, 4");                                  // 16 bytes per {pointer, length} entry
+            emitter.instruction("add r10, rcx");
+            emitter.instruction("mov rdi, QWORD PTR [r10]");                    // "Warning: include(" and friends
+            emitter.instruction("mov rsi, QWORD PTR [r10 + 8]");
+        }
+    }
+    abi::emit_call_label(emitter, "__rt_diag_warning_fragment");
+    abi::load_at_offset(emitter, text, PATH);
+    abi::load_at_offset(emitter, text_len, LEN);
+    abi::emit_call_label(emitter, "__rt_diag_warning_fragment");                // the path as written
+    abi::emit_symbol_address(emitter, text, &tail.0);
+    abi::emit_load_int_immediate(emitter, text_len, tail.1 as i64);
+    abi::emit_call_label(emitter, "__rt_diag_warning");                         // complete the warning line
+    abi::emit_load_int_immediate(emitter, abi::int_result_reg(emitter), 0);     // the include evaluates to false
+    emit_box_current_value_as_mixed(emitter, &PhpType::Bool);
+    abi::emit_frame_restore(emitter, FRAME);
+    abi::emit_return(emitter);
 }
 
 /// Calls the include twin with the path and flags saved in the frame, plus `extra` flag bits.
@@ -587,13 +910,7 @@ fn emit_data_file_read(emitter: &mut Emitter, root: &(String, usize), refused: &
         }
     }
     abi::store_at_offset(emitter, abi::int_result_reg(emitter), CANON);
-    abi::emit_call_label(emitter, "__rt_unserialize_begin");
-    abi::emit_call_label(emitter, "__rt_unserialize_inherit_policy");
-    let (text, text_len) = abi::string_result_regs(emitter);
-    abi::load_at_offset(emitter, text, CANON);
-    abi::load_at_offset(emitter, text_len, CANON_LEN);
-    abi::emit_call_label(emitter, "__rt_unserialize_mixed");                    // an owned boxed value
-    abi::emit_call_label(emitter, "__rt_unserialize_end");
+    emit_unserialize_value(emitter);
 }
 
 /// `__rt_include_failed`: php's failed-open for a path nothing compiled answers.
@@ -709,6 +1026,7 @@ mod tests {
         let canonical = std::fs::canonicalize(dir.join("vendor/poly/bootstrap.php")).unwrap();
         let root = canonical.parent().unwrap().parent().unwrap().display().to_string();
         let includes = vec![crate::ir::CompiledInclude {
+            data_stamp: None,
             canonical_path: canonical.clone(),
             kind: CompiledIncludeKind::Declarations,
         }];
@@ -741,11 +1059,43 @@ mod tests {
             assert!(reader < parsed, "{name}: the file is read before its value is rebuilt");
 
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
-            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
+            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some(&TwinGlue { function: "_fn_twin".to_string(), template: None }));
             let assembly = emitter.output();
             let twin = assembly.find("_fn_twin").unwrap_or_else(|| panic!("{name}: an unknown existing file asks the twin"));
             let reader = assembly.find("elephc_datafile_read").unwrap_or_else(|| panic!("{name}: data reader"));
             assert!(twin < reader, "{name}: the reader only answers what no unit can run");
+        }
+    }
+
+    /// A file the twin's bytes do not answer is matched against the unit variants before the data
+    /// reader, and the variant runs with a cleared collector. On x86_64 the seventh argument is
+    /// stacked with the stack kept 16-byte aligned.
+    #[test]
+    fn a_changed_file_is_matched_before_the_data_reader() {
+        for (name, clear, call) in [
+            ("macos-aarch64", "mov x4, #0", "bl _fn_template"),
+            ("linux-aarch64", "mov x4, #0", "bl _fn_template"),
+            ("linux-x86_64", "xor r8d, r8d", "call _fn_template"),
+        ] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            let glue = TwinGlue {
+                function: "_fn_twin".to_string(),
+                template: Some(TemplateGlue { function: "_fn_template".to_string(), table: ("_table".to_string(), 3) }),
+            };
+            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some(&glue));
+            let assembly = emitter.output();
+            let matched = assembly.find("elephc_datafile_match").unwrap_or_else(|| panic!("{name}: matcher"));
+            let reader = assembly.find("elephc_datafile_read").unwrap_or_else(|| panic!("{name}: data reader"));
+            assert!(assembly.find("_fn_twin").unwrap() < matched && matched < reader, "{name}: order");
+            let at = assembly.find(call).unwrap_or_else(|| panic!("{name}: variant call"));
+            let cleared = assembly[..at].rfind(clear).unwrap_or_else(|| panic!("{name}: collector cleared"));
+            assert!(assembly[cleared..at].lines().count() <= 2, "{name}: cleared right before the call");
+            if name == "linux-x86_64" {
+                let call_at = assembly[..reader].rfind("elephc_datafile_match").unwrap();
+                let before = &assembly[..call_at];
+                assert!(before.rfind("sub rsp, 8").is_some_and(|at| before[at..].contains("push rax")), "{name}: stacked argument");
+                assert!(assembly[call_at..].contains("add rsp, 16"), "{name}: stack restored");
+            }
         }
     }
 
@@ -760,7 +1110,7 @@ mod tests {
             ("linux-x86_64", "xor ecx, ecx", "call _fn_twin"),
         ] {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
-            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
+            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some(&TwinGlue { function: "_fn_twin".to_string(), template: None }));
             let assembly = emitter.output();
             let calls = assembly.match_indices(call).map(|(at, _)| at).collect::<Vec<_>>();
             assert_eq!(calls.len(), 4, "{name}: probe, run, record and refusal");
@@ -768,6 +1118,28 @@ mod tests {
                 let cleared = assembly[..at].rfind(clear).unwrap_or_else(|| panic!("{name}: collector cleared"));
                 assert!(assembly[cleared..at].lines().count() <= 2, "{name}: cleared right before the call");
             }
+        }
+    }
+
+    /// A data file's record compares the file with the build's stamp before it runs the unit; a
+    /// changed one asks the twin first and is read again only when no unit has its bytes.
+    #[test]
+    fn data_file_records_look_at_the_file_before_running_the_unit() {
+        for name in ["macos-aarch64", "linux-aarch64", "linux-x86_64"] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            let fatal = [("_h".to_string(), 1), ("_t".to_string(), 1)];
+            let stamp = (10, "_digest");
+            emit_data_revalidation(&mut emitter, 7, ("_p", 2), stamp, "_fn_unit", &fatal, Some("_fn_twin"), "_cell");
+            let assembly = emitter.output();
+            let check = assembly.find("elephc_datafile_changed").unwrap_or_else(|| panic!("{name}: check"));
+            let unit = assembly.rfind("_fn_unit").unwrap_or_else(|| panic!("{name}: unit"));
+            assert!(check < unit, "{name}: the file is looked at before the unit runs");
+            let twin = assembly.find("_fn_twin").unwrap_or_else(|| panic!("{name}: a changed file asks the twin"));
+            let reread = assembly.find("__rt_unserialize_mixed").unwrap_or_else(|| panic!("{name}: reread"));
+            assert!(twin < reread, "{name}: the reader only answers what no unit can run");
+            let same = assembly.find("compiled_include_unchanged_7").unwrap_or_else(|| panic!("{name}: same"));
+            assert!(same < twin, "{name}: unchanged bytes leave for the unit without asking the twin");
+            assert!(assembly.contains("__rt_include_refused"), "{name}: a refused `include` warns");
         }
     }
 }

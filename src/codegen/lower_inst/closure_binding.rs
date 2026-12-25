@@ -50,17 +50,6 @@ fn lower_scoped_bind(
     scope: Option<u32>,
     object_scope: Option<ValueId>,
 ) -> Result<()> {
-    let variants = ctx.module.closure_scope_variants.iter()
-        .filter(|variant| object_scope.is_some() || variant.scope_class_id == scope)
-        .cloned().collect::<Vec<_>>();
-    let mut headers = Vec::new();
-    for variant in variants {
-        let function = ctx.module.closures.iter()
-            .find(|function| function.name == variant.function_name)
-            .ok_or_else(|| CodegenIrError::invalid_module("missing scoped closure function"))?;
-        let header = core_closures::emit_static_closure_descriptor(ctx, function, variant.capture_count);
-        headers.push((variant.scope_class_id, variant.source_names, header, ctx.next_label("closure_scope_match")));
-    }
     // -- save the selected PHP operands before dispatch overwrites result and scratch registers --
     abi::emit_reserve_temporary_stack(ctx.emitter, 64);
     let result = abi::int_result_reg(ctx.emitter);
@@ -83,45 +72,22 @@ fn lower_scoped_bind(
         abi::emit_load_int_immediate(ctx.emitter, result, scope.map(i64::from).unwrap_or(-1));
         abi::emit_store_to_sp(ctx.emitter, result, 24);
     }
-    let entry = abi::secondary_scratch_reg(ctx.emitter);
-    let candidate = abi::tertiary_scratch_reg(ctx.emitter);
-    let selected = ctx.next_label("closure_scope_selected");
-    for (class, sources, _, matched) in &headers {
-        let next_scope = ctx.next_label("closure_scope_next");
-        if object_scope.is_some() {
-            let matches_scope = ctx.next_label("closure_scope_class");
-            abi::emit_load_temporary_stack_slot(ctx.emitter, result, 24);
-            abi::emit_load_int_immediate(ctx.emitter, entry, class.map(i64::from).unwrap_or(-1));
-            ctx.emitter.instruction(&format!("cmp {result}, {entry}"));         // object scopes use the actual runtime class rather than the declared base
-            abi::emit_branch_if_equal_wide(ctx.emitter, &matches_scope);
-            abi::emit_jump(ctx.emitter, &next_scope);
-            ctx.emitter.label(&matches_scope);
-        }
-        abi::emit_load_temporary_stack_slot(ctx.emitter, candidate, 0);
-        callable_descriptor::emit_load_entry_from_descriptor(ctx.emitter, entry, candidate);
-        for source in sources {
-            abi::emit_symbol_address(ctx.emitter, candidate, &function_symbol(source));
-            ctx.emitter.instruction(&format!("cmp {entry}, {candidate}"));      // compare physical native entries without assuming callable identity
-            abi::emit_branch_if_equal_wide(ctx.emitter, matched);
-        }
-        ctx.emitter.label(&next_scope);
-    }
-    // -- a closure no variant serves (a static one, one with only `use` captures, or one whose
-    // scope rides in the hidden scope capture) is bound plainly and stamped at run time below --
+    // -- look the variant up in the closure family's table; one call whatever the program size --
     let plain = ctx.next_label("closure_scope_plain_bind");
     let finish = ctx.next_label("closure_scope_bound");
-    abi::emit_jump(ctx.emitter, &plain);
-    for (_, _, header, matched) in &headers {
-        ctx.emitter.label(matched);
-        abi::emit_symbol_address(ctx.emitter, result, header);
-        abi::emit_jump(ctx.emitter, &selected);
-    }
-    ctx.emitter.label(&selected);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), 0);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1), 24);
+    abi::emit_call_label(ctx.emitter, "__rt_closure_scope_variant");
     abi::emit_store_to_sp(ctx.emitter, result, 32);
+    // -- a closure no variant serves (a static one, one with only `use` captures, or one whose
+    // scope rides in the hidden scope capture) is bound plainly and stamped at run time below --
+    abi::emit_branch_if_int_result_zero(ctx.emitter, &plain);
     abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), 0);
     abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1), 8);
     abi::emit_call_label(ctx.emitter, "__rt_closure_bind");
     // -- retain the runtime helper's capture owners and replace only immutable entry metadata --
+    let entry = abi::secondary_scratch_reg(ctx.emitter);
+    let candidate = abi::tertiary_scratch_reg(ctx.emitter);
     abi::emit_load_temporary_stack_slot(ctx.emitter, candidate, 32);
     for offset in (0..callable_descriptor::CALLABLE_DESC_STATIC_SIZE).step_by(8) {
         abi::emit_load_from_address(ctx.emitter, entry, candidate, offset);

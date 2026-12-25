@@ -730,6 +730,11 @@ fn listing_enabled() -> bool {
     !matches!(std::env::var("ELEPHC_ASM_LISTING").as_deref(), Ok("0") | Ok("off"))
 }
 
+/// Says why the in-tree self-cut path gave a listing up to the analysed split.
+fn listing_fallback(reason: &str) {
+    eprintln!("note: in-tree self-cut assembly not used ({reason}); using the analysed split");
+}
+
 /// Assembles `source` into slice objects with the in-tree assembler cutting and joining it
 /// itself (`inhouse::listing`), or `None` to fall back to the analysed split.
 ///
@@ -745,7 +750,10 @@ fn assemble_listing_inhouse(
     let started = std::time::Instant::now();
     let budget = slice_cap() - 2 * inhouse::listing::CUT_SEARCH_BYTES;
     let parts = jobs.max(source.len().div_ceil(budget));
-    let plan = inhouse::listing::plan_listing(source, parts)?;
+    let Some(plan) = inhouse::listing::plan_listing(source, parts) else {
+        listing_fallback("no legal cut");
+        return None;
+    };
     let count = plan.slices();
     let objects: Vec<PathBuf> = (0..count).map(slice_obj).collect();
     let keys: Option<Vec<asm_cache::SliceKey>> = asm_cache::is_enabled().then(|| {
@@ -770,15 +778,11 @@ fn assemble_listing_inhouse(
         match outcome {
             Ok(Ok(slice)) => slices.push(slice),
             Ok(Err(inhouse::Unsupported(reason))) => {
-                if trace_enabled() {
-                    eprintln!("asm-trace listing fallback, slice {index}: {reason}");
-                }
+                listing_fallback(&format!("slice {index}: {reason}"));
                 return None;
             }
             Err(_) => {
-                if trace_enabled() {
-                    eprintln!("asm-trace listing fallback, slice {index} panicked");
-                }
+                listing_fallback(&format!("slice {index} panicked"));
                 return None;
             }
         }
@@ -797,9 +801,7 @@ fn assemble_listing_inhouse(
     let (joined, summary) = match inhouse::listing::join_slices(&plan, slices) {
         Ok(joined) => joined,
         Err(inhouse::Unsupported(reason)) => {
-            if trace_enabled() {
-                eprintln!("asm-trace listing fallback, join: {reason}");
-            }
+            listing_fallback(&format!("join: {reason}"));
             return None;
         }
     };
@@ -817,9 +819,7 @@ fn assemble_listing_inhouse(
     crate::mem_stats::mark("asm: slices written");
     for (index, outcome) in written.into_iter().enumerate() {
         if !matches!(outcome, Ok(Ok(()))) {
-            if trace_enabled() {
-                eprintln!("asm-trace listing fallback, writing slice {index} failed");
-            }
+            listing_fallback(&format!("writing slice {index} failed"));
             for path in &objects {
                 let _ = std::fs::remove_file(path);
             }

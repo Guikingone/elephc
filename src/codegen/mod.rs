@@ -108,6 +108,7 @@ mod shared_mixed_callable;
 mod shared_mixed_string;
 mod shared_null_method_trace;
 mod shared_static_throw;
+pub(super) mod closure_scope_tables;
 mod shared_type_error_given;
 mod shared_eval_status;
 mod shared_reflection;

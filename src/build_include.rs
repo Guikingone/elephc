@@ -240,7 +240,7 @@ pub(crate) fn units(
 }
 
 /// The fully qualified names of the class-likes a file declares, each once.
-fn declared_class_likes(program: &[Stmt]) -> Vec<String> {
+pub(crate) fn declared_class_likes(program: &[Stmt]) -> Vec<String> {
     let mut names = Vec::new();
     collect_class_likes(program, "", &mut names);
     names.sort();
