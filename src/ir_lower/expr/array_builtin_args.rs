@@ -1362,8 +1362,12 @@ fn lower_planned_builtin_call_args(
                 sig.declared_params.fill(false);
                 // The builtin reads the original value (a dynamic flag must reach its own type
                 // check): a declared scalar parameter type would convert it at the call.
+                // `proc_terminate()`/`proc_nice()` hand every operand to a prelude helper that
+                // applies php-src's strict and coercive checks, so an `int` slot here would
+                // cast a `mixed` `'15'` into a signal that is sent.
+                let boxed = crate::builtins::proc::callable_takes_boxed_operands(&canonical);
                 for (_, ty) in &mut sig.params {
-                    if *ty == PhpType::Bool {
+                    if boxed || *ty == PhpType::Bool {
                         *ty = PhpType::Mixed;
                     }
                 }
