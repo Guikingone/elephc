@@ -7,8 +7,9 @@
 //! - `crate::pipeline` before each splice of include-unit functions into the program.
 //!
 //! Key details:
-//! - The key is (class-like name, canonical file of the declaration), so two different files that
-//!   declare one name stay two declarations and php's refusal stays.
+//! - The key is (class-like name, canonical file, line, column) of the declaration: two different
+//!   files that declare one name stay two declarations and php's refusal stays, and so do two
+//!   declarations of one name in one file (the arms of an `if`).
 //! - The unit keeps every statement it runs; only the repeated declaration leaves it.
 
 use std::path::PathBuf;
@@ -34,17 +35,20 @@ pub(crate) fn drop_held_declarations(program: &[Stmt], units: &mut Program) {
     held.filter(units);
 }
 
+/// A declaration's name, file and position in it.
+type Key = (String, PathBuf, usize, usize);
+
 /// The class-likes the program holds, with the canonical path of each source file asked for.
 #[derive(Default)]
 struct Held {
-    declarations: FastSet<(String, PathBuf)>,
+    declarations: FastSet<Key>,
     paths: FastMap<String, PathBuf>,
 }
 
 impl Held {
-    /// The (name, file) key of a class-like declaration, `None` for any other statement or one
+    /// The (name, file, position) key of a class-like declaration, `None` for any other statement or one
     /// the compiler wrote itself.
-    fn key(&mut self, name: &str, span: Span) -> Option<(String, PathBuf)> {
+    fn key(&mut self, name: &str, span: Span) -> Option<Key> {
         let source = span.source_path()?;
         let path = self
             .paths
@@ -53,7 +57,8 @@ impl Held {
                 std::fs::canonicalize(source).unwrap_or_else(|_| PathBuf::from(source))
             })
             .clone();
-        Some((crate::names::php_symbol_key(name.trim_start_matches('\\')), path))
+        let name = crate::names::php_symbol_key(name.trim_start_matches('\\'));
+        Some((name, path, span.line as usize, span.col as usize))
     }
 
     /// Records `stmt` when it declares a class-like.
@@ -101,5 +106,40 @@ impl Held {
                 _ => true,
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Parses `source` as a physical file registered under source identity 0.
+    fn parse(source: &str) -> Program {
+        let tokens = crate::lexer::tokenize(source).unwrap();
+        crate::parser::parse(&tokens).unwrap()
+    }
+
+    /// The number of class declarations at any depth of `program`.
+    fn classes(program: &Program) -> usize {
+        let mut count = 0;
+        crate::parser::ast::visit::walk_nodes(program, &mut |node| {
+            if let crate::parser::ast::visit::Node::Stmt(stmt) = node {
+                count += usize::from(matches!(stmt.kind, StmtKind::ClassDecl { .. }));
+            }
+        });
+        count
+    }
+
+    /// A unit keeps both declarations a file makes of one name in two arms, and loses both once
+    /// the program holds that file.
+    #[test]
+    fn test_two_declarations_of_one_file_are_not_repeats_of_each_other() {
+        Span::register_source_path(0, "/nowhere/v.php");
+        let source = "<?php if ($x) { class V {} } else { class V { public $a; } }";
+        let mut units = parse(source);
+        drop_held_declarations(&[], &mut units);
+        assert_eq!(classes(&units), 2);
+        drop_held_declarations(&parse(source), &mut units);
+        assert_eq!(classes(&units), 0);
     }
 }
