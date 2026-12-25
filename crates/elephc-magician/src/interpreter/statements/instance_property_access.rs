@@ -254,6 +254,27 @@ fn eval_quiet_uninitialized_property_null(
     values.null().map(Some)
 }
 
+/// Reads any property of an incomplete object as php does: a warning, then null.
+fn eval_incomplete_property_read(
+    object: RuntimeCellHandle,
+    context: &mut ElephcEvalContext,
+    values: &mut impl RuntimeValueOps,
+) -> Result<RuntimeCellHandle, EvalStatus> {
+    let marker = values.property_get(object, "__PHP_Incomplete_Class_Name")?;
+    let class_name = String::from_utf8_lossy(&values.string_bytes(marker)?).into_owned();
+    let origin = context.current_function().map_or_else(
+        || String::from("Unknown"),
+        |name| format!("{name}()"),
+    );
+    values.warning(&format!(
+        "{origin}: The script tried to access a property on an incomplete object. Please \
+         ensure that the class definition \"{class_name}\" of the object you are trying to \
+         operate on was loaded _before_ unserialize() gets called or provide an autoloader to \
+         load the class definition"
+    ))?;
+    values.null()
+}
+
 /// Reads one object property while enforcing eval-declared member visibility.
 pub(in crate::interpreter) fn eval_property_get_result(
     object: RuntimeCellHandle,
@@ -301,6 +322,9 @@ pub(super) fn eval_property_read_result(
         values, object, property_name, if quiet { elephc_builtin_contract::ObjectProperty::WriteSelect }
             else { elephc_builtin_contract::ObjectProperty::Get }, None,
     )? { return Ok(value); }
+    if context.is_incomplete_object(identity) {
+        return eval_incomplete_property_read(object, context, values);
+    }
     let Some(class) = context.dynamic_object_class(identity) else {
         let class_name = eval_runtime_object_class_name(object, values)?;
         if let Some(storage_property_name) =

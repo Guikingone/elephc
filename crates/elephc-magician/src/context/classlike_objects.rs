@@ -9,6 +9,9 @@
 
 use super::*;
 
+/// The class php gives an unserialized object whose own class it cannot or may not load.
+const INCOMPLETE_CLASS: &str = "__PHP_Incomplete_Class";
+
 impl ElephcEvalContext {
     /// Defines an eval-declared interface, failing if this context already has the name.
     pub fn define_interface(&mut self, interface: EvalInterface) -> bool {
@@ -667,8 +670,35 @@ impl ElephcEvalContext {
         }
     }
 
+    /// Records that one object stands for `__PHP_Incomplete_Class`: `get_class()` answers that
+    /// name and a property read warns and yields null.
+    pub fn register_incomplete_object(&mut self, identity: u64) {
+        self.register_dynamic_object(identity, INCOMPLETE_CLASS);
+    }
+
+    /// Returns whether an object was registered by [`Self::register_incomplete_object`], here or
+    /// in the context that owns it.
+    pub fn is_incomplete_object(&self, identity: u64) -> bool {
+        let matches = |key: &String| key.eq_ignore_ascii_case(INCOMPLETE_CLASS);
+        if let Some(key) = self.dynamic_objects.get(&identity) {
+            return matches(key);
+        }
+        #[cfg(not(test))]
+        {
+            let owner = crate::ffi::dynamic_destructors::dynamic_object_owner_context(identity);
+            if let Some(owner) = owner.and_then(|owner| unsafe { owner.as_ref() }) {
+                return owner.abi_version() == ABI_VERSION
+                    && owner.dynamic_objects.get(&identity).is_some_and(matches);
+            }
+        }
+        false
+    }
+
     /// Returns the PHP-visible eval class name associated with one dynamic object identity.
     pub fn dynamic_object_class_name(&self, identity: u64) -> Option<String> {
+        if self.is_incomplete_object(identity) {
+            return Some(String::from(INCOMPLETE_CLASS));
+        }
         if self.closure_objects.contains_key(&identity) {
             return Some(String::from("Closure"));
         }

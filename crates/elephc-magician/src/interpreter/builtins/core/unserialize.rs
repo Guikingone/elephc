@@ -959,7 +959,7 @@ fn eval_unserialize_parse_custom_object(
         values
             .warning("Class __PHP_Incomplete_Class has no unserializer")
             .map_err(failed)?;
-        return eval_unserialize_incomplete_class(&class_name, Vec::new(), values).map_err(failed);
+        return eval_unserialize_incomplete_class(&class_name, Vec::new(), context, values).map_err(failed);
     }
     let object = match context.class(&class_name).cloned() {
         Some(class) => {
@@ -1111,7 +1111,7 @@ fn eval_unserialize_allocate_object(
         .unwrap_or(false);
     }
     if !class_is_known || !allowed_classes.allows(class_name) {
-        let object = eval_unserialize_incomplete_object(class_name, values)?;
+        let object = eval_unserialize_incomplete_object(class_name, context, values)?;
         return Ok((object, EvalUnserializeTarget::Incomplete));
     }
     if let Some(class) = context.class(class_name).cloned() {
@@ -1316,16 +1316,14 @@ fn eval_unserialize_declared_property_name(name: &str) -> &str {
 fn eval_unserialize_incomplete_class(
     class_name: &str,
     payload: Vec<(String, RuntimeCellHandle)>,
+    context: &mut ElephcEvalContext,
     values: &mut impl RuntimeValueOps,
 ) -> Result<RuntimeCellHandle, EvalStatus> {
-    // The interpreter has no working `__PHP_Incomplete_Class` object of its own: the checker
-    // now declares the name, so `values.new_object("__PHP_Incomplete_Class")` succeeds, but it
-    // builds an object with no property surface (writes are refused or dropped, and its handle
-    // prints as a raw address), and the whole unserialize failed. A `stdClass` carries the
-    // `__PHP_Incomplete_Class_Name` marker and every payload property instead. Known divergence:
-    // `get_class()` answers `stdClass` and re-serializing does not restore the original class
-    // name; giving eval php's real stand-in object is a separate ticket.
-    let object = eval_unserialize_incomplete_object(class_name, values)?;
+    // The interpreter cannot write properties through the native `__PHP_Incomplete_Class`
+    // object, so a `stdClass` carries the marker and payload, and the context records that it
+    // stands for the incomplete class. Known divergence (elephc-mfm1): `var_dump()`,
+    // `serialize()` and property writes still see the `stdClass`.
+    let object = eval_unserialize_incomplete_object(class_name, context, values)?;
     for (name, value) in payload {
         values.property_set(object, &name, value)?;
     }
@@ -1336,10 +1334,12 @@ fn eval_unserialize_incomplete_class(
 /// with its class-name marker and no payload yet.
 fn eval_unserialize_incomplete_object(
     class_name: &str,
+    context: &mut ElephcEvalContext,
     values: &mut impl RuntimeValueOps,
 ) -> Result<RuntimeCellHandle, EvalStatus> {
     let object = values.new_object("stdClass")?;
     let marker_name = values.string(class_name)?;
     values.property_set(object, "__PHP_Incomplete_Class_Name", marker_name)?;
+    context.register_incomplete_object(values.object_identity(object)?);
     Ok(object)
 }
