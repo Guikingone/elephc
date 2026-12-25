@@ -989,3 +989,27 @@ echo $a[10], $a[-7], count($a), "\n";
         "integer:10=a\ninteger:-7=b\nstring:-0=c\nstring:-=d\nstring:=e\nstring:007=f\ninteger:0=g\nstring:x1=h\nstring:1x=i\nstring:9223372036854775808=j\nstring:nested={\"5\":[\"k\",\"l\"],\"m\":\"n\"}\na!b?11\n"
     );
 }
+
+/// Keys of every scalar type, and the values of an associative `$keys`, convert as php converts them.
+#[test]
+fn test_array_fill_keys_converts_every_key_type_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+function dump(array $r): void {
+    foreach ($r as $k => $v) { echo gettype($k)[0], ":", $k, "=", var_export($v, true), ";"; }
+    echo "\n";
+}
+$n = $argc;
+foreach ([[1, 2, $n + 4], [1.5, 2.0, $n + 0.5], [true, $argc > 0], [null], [1, 1.5, true, null, "7", "07", "a", -3 * $n], ["x", "8"]] as $keys) {
+    dump(array_fill_keys($keys, $n));
+}
+dump(array_fill_keys([1, 2, $n + 4], "x"));
+dump(array_fill_keys([true, false], true));
+dump(array_fill_keys([2.5 * $n], null));
+dump(array_fill_keys([\T_WHITESPACE, \T_OPEN_TAG], true));
+dump(array_fill_keys(["a" => 3, "b" => "4"], 0));
+dump(array_fill_keys(["a" => "u", "b" => "v"], 1));
+"#,
+    );
+    assert_eq!(out, "i:1=1;i:2=1;i:5=1;\ns:1.5=1;i:2=1;\ni:1=1;\ns:=1;\ni:1=1;s:1.5=1;s:=1;i:7=1;s:07=1;s:a=1;i:-3=1;\ns:x=1;i:8=1;\ni:1='x';i:2='x';i:5='x';\ni:1=true;s:=true;\ns:2.5=NULL;\ni:397=true;i:394=true;\ni:3=0;i:4=0;\ns:u=1;s:v=1;\n");
+}

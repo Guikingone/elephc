@@ -2703,6 +2703,15 @@ impl Checker {
                 magic_return_ty = Some(effective_sig.return_type.clone());
                 magic_original_args = Some(args.to_vec());
             } else {
+                // `static::m()` in a class with no subclass calls this class: php's run-time
+                // `Error`, not a refusal.
+                let missing_on_called_class = matches!(receiver, StaticReceiver::Static)
+                    && crate::no_interpreter::is_enabled()
+                    && !class_info.methods.contains_key(&method_key)
+                    && !class_info.methods.contains_key("__call")
+                    && !self.classes.keys().any(|other| {
+                        other != class_name && self.is_subclass_of(other, class_name)
+                    });
                 // The class is in the compiled world and declares neither the method nor
                 // `__callStatic()`: php's `Error` when the call runs.
                 // A generic method called STATICALLY (`C::id(42)`). The generic-class attempt at
@@ -2714,6 +2723,26 @@ impl Checker {
                     self.infer_generic_method_call(class_name, method, args, expr, env)?
                 {
                     return Ok(inferred);
+                }
+                if missing_on_called_class {
+                    for arg in args {
+                        self.infer_type(arg, env)?;
+                    }
+                    crate::types::checker::record_throw_access_site(
+                        &mut self.throw_access_sites,
+                        self.current_loop_storage_scope.clone(),
+                        expr.span,
+                        crate::types::ThrowAccessInfo {
+                            span: expr.span,
+                            kind: crate::types::ThrowAccessKind::UndefinedMethod {
+                                message: format!(
+                                    "Call to undefined method {}::{}()",
+                                    class_name, method
+                                ),
+                            },
+                        },
+                    );
+                    return Ok(PhpType::Mixed);
                 }
                 return Err(CompileError::new(
                     expr.span,

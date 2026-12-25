@@ -333,6 +333,62 @@ const FOLDED_ARRAY_BUILTINS: &[&str] = &[
     "array_intersect_assoc",
 ];
 
+/// The key-aware and user-comparator set operations, whose arrays come first and whose one or two
+/// comparators come last, with the number of comparators each takes.
+const COMPARATOR_SET_BUILTINS: &[(&str, usize)] = &[
+    ("array_diff_ukey", 1),
+    ("array_intersect_ukey", 1),
+    ("array_diff_uassoc", 1),
+    ("array_intersect_uassoc", 1),
+    ("array_udiff_assoc", 1),
+    ("array_uintersect_assoc", 1),
+    ("array_udiff_uassoc", 2),
+    ("array_uintersect_uassoc", 2),
+];
+
+/// The body of the wrapper of a comparator set operation. Their lowering takes two arrays and the
+/// comparators, so with a tail (more arrays, the comparators now at its end) the operation is
+/// applied left to right, one further array at a time, under the same comparators.
+fn comparator_set_body(name: &str, fixed: &[Expr], rest: &str, comparators: usize) -> Vec<Stmt> {
+    use crate::synthetic_class::{
+        e_array, e_binop, e_call, e_int, e_var, s_array_push, s_assign, s_foreach, s_if, s_return,
+    };
+    let mut body = vec![s_if(
+        e_binop(
+            e_call("count", vec![e_var(rest)]),
+            crate::parser::ast::BinOp::StrictEq,
+            e_int(0),
+        ),
+        vec![s_return(e_call(name, fixed.to_vec()))],
+        vec![],
+        None,
+    )];
+    body.push(s_assign("__elephc_operands", e_array(fixed[1..].to_vec())));
+    body.push(s_foreach(
+        e_var(rest),
+        None,
+        "__elephc_item",
+        vec![s_array_push("__elephc_operands", e_var("__elephc_item"))],
+    ));
+    // Popped from the end: the last comparator first.
+    let held: Vec<String> =
+        (0..comparators).map(|index| format!("__elephc_cmp{index}")).collect();
+    for name in held.iter().rev() {
+        body.push(s_assign(name, e_call("array_pop", vec![e_var("__elephc_operands")])));
+    }
+    let mut step = vec![e_var("__elephc_acc"), e_var("__elephc_next")];
+    step.extend(held.iter().map(|name| e_var(name)));
+    body.push(s_assign("__elephc_acc", fixed[0].clone()));
+    body.push(s_foreach(
+        e_var("__elephc_operands"),
+        None,
+        "__elephc_next",
+        vec![s_assign("__elephc_acc", e_call(name, step))],
+    ));
+    body.push(s_return(e_var("__elephc_acc")));
+    body
+}
+
 /// The body of the wrapper of a variadic builtin: the builtin called with the fixed operands and
 /// the whole variadic tail, whatever its length.
 ///
@@ -342,6 +398,9 @@ const FOLDED_ARRAY_BUILTINS: &[&str] = &[
 fn count_dispatch_body(name: &str, fixed: &[Expr], rest: &str, span: Span) -> Vec<Stmt> {
     use crate::synthetic_class::s_return;
     let variable = |param: &str| Expr::new(ExprKind::Variable(param.to_string()), span);
+    if let Some((_, comparators)) = COMPARATOR_SET_BUILTINS.iter().find(|(set, _)| *set == name) {
+        return comparator_set_body(name, fixed, rest, *comparators);
+    }
     // The two-operand array builtins combine left to right, one operand at a time, which is
     // what php defines for any number of them.
     if FOLDED_ARRAY_BUILTINS.contains(&name) && fixed.len() == 1 {
