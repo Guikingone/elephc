@@ -100,10 +100,10 @@ echo $b - $a, "|", $c - $b, "|", $d - $c, "|", live() - $d, "\n";
     );
     assert_eq!(
         out,
-        "array_udiff_assoc(): Argument #3 must be a valid callback\n\
-         array_udiff_uassoc(): Argument #3 must be a valid callback\n\
-         array_udiff_uassoc(): Argument #4 must be a valid callback\n\
-         array_udiff_uassoc(): Argument #3 must be a valid callback\n\
+        "array_udiff_assoc(): Argument #3 must be a valid callback, no array or string given\n\
+         array_udiff_uassoc(): Argument #3 must be a valid callback, no array or string given\n\
+         array_udiff_uassoc(): Argument #4 must be a valid callback, no array or string given\n\
+         array_udiff_uassoc(): Argument #3 must be a valid callback, no array or string given\n\
          {\"a\":1}\n\
          0|0|0|0\n"
     );
