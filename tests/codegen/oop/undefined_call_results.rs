@@ -46,3 +46,20 @@ foreach (['ret','arg','assign','tern','mat','sret','stat','sarg','stern','smat',
     );
     assert_eq!(out, "string(3) \"obj\"\nError: Call to undefined method S::createIt()\nstring(2) \"no\"\nError: Call to undefined method S::createIt()\nstring(3) \"obj\"\nError: Call to undefined method S::createIt()\nstring(3) \"obj\"\nError: Call to undefined method S::createIt()\nstring(3) \"obj\"\nError: Call to undefined method S::createIt()\nstring(3) \"obj\"\nError: Call to undefined method S::makeIt()\nstring(3) \"obj\"\nError: Call to undefined method S::makeIt()\nstring(2) \"no\"\nError: Call to undefined method S::makeIt()\nstring(3) \"obj\"\nError: Call to undefined method S::makeIt()\nstring(3) \"obj\"\nError: Call to undefined method S::makeIt()\nstring(3) \"obj\"\nError: Call to undefined function no_such_function_at_all()\nint(1)\nError: Call to undefined method S::createIt()\nstring(1) \"s\"\nError: Call to undefined method S::createIt()\narray(0) {\n}\nError: Call to undefined method S::createIt()\nfloat(1.5)\nError: Call to undefined method S::makeIt()\nbool(true)\nError: Call to undefined method S::createIt()\n");
 }
+
+/// `static::m()` on a class with `__callStatic` keeps calling it, from a static and from an
+/// instance method, although the class has no subclass and no `m()`.
+#[test]
+fn test_static_call_to_a_missing_method_keeps_call_static() {
+    let out = compile_and_run(
+        r#"<?php
+class Fwd {
+    public static function __callStatic(string $n, array $a): string { return "static:$n:" . count($a); }
+    public static function go(): string { return static::nope(1, 2); }
+    public function inst(): string { return static::other(3); }
+}
+echo Fwd::go(), "\n", (new Fwd)->inst(), "\n";
+"#,
+    );
+    assert_eq!(out, "static:nope:2\nstatic:other:1\n");
+}
