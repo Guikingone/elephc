@@ -1588,6 +1588,65 @@ pub fn preload_script_directories(script: &Path, defines: &HashSet<String>) -> V
     directories
 }
 
+/// The files a preload script requires behind `if (file_exists(…))` that are not there at build
+/// time, followed through the preload scripts it requires.
+///
+/// Such a guard is decided while building, so the requirement is dropped without a word and the
+/// build later refuses whatever it would have covered: a framework's cache that is not warmed.
+pub fn missing_preload_requirements(script: &Path, defines: &HashSet<String>) -> Vec<PathBuf> {
+    let mut missing = Vec::new();
+    let mut seen = HashSet::default();
+    let mut pending = vec![script.to_path_buf()];
+    while let Some(script) = pending.pop() {
+        let Ok(script) = crate::source::canonical(&script) else {
+            continue;
+        };
+        if !seen.insert(script.clone()) {
+            continue;
+        }
+        let Some(program) = parse_physical_file(&script, defines) else {
+            continue;
+        };
+        collect_missing_guarded(&program, &mut missing);
+        for include in include_statements(&decide_file_exists(program)) {
+            if let StmtKind::Include { path, .. } = &include.kind {
+                if let Some(target) = fold_literal_path(path).map(PathBuf::from) {
+                    if target.is_absolute() && nested_preload_script(&target, defines).is_some() {
+                        pending.push(target);
+                    }
+                }
+            }
+        }
+    }
+    missing
+}
+
+/// Adds to `missing` each absent file that a `file_exists` test decided false keeps out.
+fn collect_missing_guarded(program: &[Stmt], missing: &mut Vec<PathBuf>) {
+    for stmt in program {
+        match &stmt.kind {
+            StmtKind::NamespaceBlock { body, .. } | StmtKind::Synthetic(body) => {
+                collect_missing_guarded(body, missing)
+            }
+            StmtKind::If { condition, then_body, .. }
+                if constant_file_test(condition) == Some(false) =>
+            {
+                for include in include_statements(then_body) {
+                    let StmtKind::Include { path, .. } = &include.kind else {
+                        continue;
+                    };
+                    if let Some(target) = fold_literal_path(path).map(PathBuf::from) {
+                        if target.is_absolute() && !target.exists() && !missing.contains(&target) {
+                            missing.push(target);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Resolves the `opcache.preload` directive to a path.
 ///
 /// A relative directive is resolved against the entry file's directory: php resolves a relative
