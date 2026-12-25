@@ -26,7 +26,7 @@ use std::path::Path;
 use crate::parser::ast::{BinOp, Expr, ExprKind, Program, Stmt, StmtKind};
 use crate::synthetic_class::{
     e_binop, e_bool, e_call, e_closure_call, e_const, e_int, e_not, e_null,
-    e_static_prop, e_var, s_assign, s_expr, s_if, s_try,
+    e_var, s_assign, s_expr, s_if, s_try,
 };
 
 use crate::prelude_prune::usage;
@@ -185,9 +185,10 @@ fn request_is_observable(program: &[Stmt], usage: &usage::Usage) -> bool {
 ///
 /// `finally` first drains the `register_shutdown_function()` registry — PHP runs those callbacks
 /// after the script body on the success AND the exception path — and then closes an active
-/// session, which is what makes `session_write_close()` run on the exception path too.
-/// `__ElephcSessionState::$shutdown` is the latch a `session_write_close()` in user code clears
-/// so it does not run twice.
+/// session, which is what makes `session_write_close()` run on the exception path too. As
+/// PHP's request shutdown, this closes whatever `$register_shutdown` said to
+/// `session_set_save_handler()`: the flag only registers an earlier close. A session left open
+/// keeps its file lock in an idle worker, and the next request of that visitor waits on it.
 ///
 /// It is NOT the only place in a request that qualifies, and believing that was a hole: a handler
 /// that calls `exit()` never reaches this `finally` at all — `lower_exit`'s `--web` arm jumps
@@ -274,13 +275,9 @@ fn request_end() -> Vec<Stmt> {
         s_expr(e_call(&format!("\\{}", crate::names::SHUTDOWN_RUN_FUNCTION), vec![])),
         s_if(
             e_binop(
-                e_binop(
-                    e_call("\\elephc_web_session_get_status", vec![]),
-                    BinOp::StrictEq,
-                    e_const("\\PHP_SESSION_ACTIVE"),
-                ),
-                BinOp::And,
-                e_static_prop("\\__ElephcSessionState", "shutdown"),
+                e_call("\\elephc_web_session_get_status", vec![]),
+                BinOp::StrictEq,
+                e_const("\\PHP_SESSION_ACTIVE"),
             ),
             vec![s_expr(e_call("\\session_write_close", vec![]))],
             vec![],

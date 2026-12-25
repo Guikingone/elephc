@@ -506,6 +506,90 @@ echo ($started ? 'started' : 'failed'), ':', session_status();
     );
 }
 
+/// Request shutdown writes and unlocks an active session even when the handler was registered with
+/// `register_shutdown` false, as the Symfony session storage does, whichever way the request ends.
+/// The session stayed open in the idle worker, which held the file lock the visitor's next request
+/// waited on, and nothing was written. Each end must hand its value to the next request.
+#[test]
+fn session_is_written_at_every_request_end_without_register_shutdown() {
+    let dir = make_test_dir("session_no_register_shutdown");
+    let src = r#"<?php
+function run(): void {
+    session_set_save_handler(new SessionHandler(), false);
+    session_start();
+    $_SESSION['n'] = ($_SESSION['n'] ?? 0) + 1;
+    $end = $_GET['end'] ?? 'normal';
+    // An error page starts the session a second time, before anything is sent.
+    if ($end === 'restart') { http_response_code(404); session_write_close(); session_start(); $_SESSION['n']++; }
+    echo 'n=' . $_SESSION['n'];
+    if ($end === 'exit') { exit; }
+    if ($end === 'throw') { throw new RuntimeException('boom'); }
+    if ($end === 'fatal') { no_such_function(); }
+}
+run();
+"#;
+    let bin = compile_web(&dir, src, "noregister");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&bin, &addr, "2");
+    for (end, next) in [("normal", "n=2"), ("exit", "n=2"), ("throw", "n=2"), ("fatal", "n=2"), ("restart", "n=3")] {
+        let first = http_get(&addr, &format!("/?end={end}"));
+        let sid = extract_phpsessid(&first).expect("first request sets the session cookie");
+        let cookie = format!("PHPSESSID={sid}");
+        let second = http_request(&addr, "GET", "/", &[("Cookie", &cookie)], "");
+        assert!(second.ends_with(next), "after {end}: {second:?}");
+    }
+}
+
+/// With either `register_shutdown` value the handler writes then closes exactly once per request,
+/// also with a registered shutdown function. A `write()` that throws at request end must still
+/// release the lock for the visitor's next request. The order relative to that function is not
+/// asserted: elephc closes before it runs, unlike php (elephc-6bv4).
+#[test]
+fn session_request_end_writes_once_and_releases_after_a_throwing_write() {
+    let dir = make_test_dir("session_end_order");
+    let log = dir.join("order.log");
+    let src = r#"<?php
+class Logged extends SessionHandler {
+    public function write(string $id, string $data): bool {
+        file_put_contents('__LOG__', 'write,', FILE_APPEND);
+        if (isset($_GET['boom'])) { throw new RuntimeException('write failure'); }
+        return parent::write($id, $data);
+    }
+    public function close(): bool {
+        file_put_contents('__LOG__', 'close,', FILE_APPEND);
+        return parent::close();
+    }
+}
+session_set_save_handler(new Logged(), isset($_GET['reg']));
+session_start();
+$_SESSION['n'] = ($_SESSION['n'] ?? 0) + 1;
+register_shutdown_function(function (): void {
+    file_put_contents('__LOG__', 'fn' . session_status() . ',', FILE_APPEND);
+});
+echo 'n=' . $_SESSION['n'];
+"#
+    .replace("__LOG__", &log.to_string_lossy());
+    let bin = compile_web(&dir, &src, "app");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{}", port);
+    let _child = spawn_server(&bin, &addr, "2");
+    let sid = extract_phpsessid(&http_get(&addr, "/")).expect("first request sets the session cookie");
+    let cookie = format!("PHPSESSID={sid}");
+    for path in ["/", "/?reg=1", "/?boom=1", "/", "/"] {
+        let _ = fs::remove_file(&log);
+        let response = http_request(&addr, "GET", path, &[("Cookie", &cookie)], "");
+        assert!(response.contains("n="), "{path}: {response:?}");
+        // The request end runs after the response is produced; give the worker time to finish it.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let logged = fs::read_to_string(&log).unwrap_or_default();
+        if !path.contains("boom") {
+            assert_eq!(logged.matches("write,close,").count(), 1, "{path}: {logged}");
+            assert_eq!(logged.matches("write,").count(), 1, "{path}: {logged}");
+            assert_eq!(logged.matches("fn").count(), 1, "{path}: {logged}");
+        }
+    }
+}
+
 /// Verifies that `session_start()` activates a session and `session_status()`
 /// returns `PHP_SESSION_ACTIVE` (2) under `--web`.
 #[test]
@@ -1891,8 +1975,12 @@ echo 'body-after';
         "the handler must not disturb the response body: {resp:?}"
     );
     assert!(
-        !resp.contains("absent-two"),
+        !resp.contains(r#"HANDLER[2]:Undefined array key "absent-two""#),
         "a diagnostic raised after restore_error_handler() must not reach the handler: {resp:?}"
+    );
+    assert!(
+        resp.contains(r#"Undefined array key "absent-two" in "#) && resp.contains("on line 9\n"),
+        "without a handler the warning is displayed, as php does: {resp:?}"
     );
 
     let logged = fs::read_to_string(&stderr_file).unwrap_or_default();
@@ -1901,9 +1989,8 @@ echo 'body-after';
         "a handler returning true suppresses the default display entirely: {logged:?}"
     );
     assert!(
-        logged.contains(r#"Warning: Undefined array key "absent-two" in "#)
-            && logged.contains("on line 9"),
-        "once the handler is restored the diagnostic is displayed with php's file and line: {logged:?}"
+        !logged.contains("absent-two"),
+        "`php -n -S` shows the warning in the response and logs nothing: {logged:?}"
     );
 }
 

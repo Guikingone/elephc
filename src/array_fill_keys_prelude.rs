@@ -8,7 +8,7 @@
 //! - `crate::ir_lower::expr::compat_preludes`, which routes a call whose keys are gradual to it.
 //!
 //! Key details:
-//! - The native lowering reads int or string keys; gradual keys -- Doctrine's
+//! - The native lowering reads string keys only; int, float, bool, null and gradual keys (Doctrine's
 //!   `ObjectHydrator::onClear()` fills `array_keys($this->identifierMap)` -- were refused at code
 //!   generation ("array_fill_keys key element PHP type Mixed"), which interpreted the hydrator.
 //! - php keeps an int key and converts every other key to a string (`1.5` is `"1.5"`, `true` is

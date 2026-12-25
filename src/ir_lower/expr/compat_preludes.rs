@@ -290,20 +290,20 @@ pub(super) fn lower_backend_gap_builtin_shape(
             expr,
         ));
     }
-    // `array_fill_keys()` over keys known only at run time goes to `crate::array_fill_keys_prelude`:
-    // the native lowering reads int or string keys. The helper's own body never calls it.
+    // `array_fill_keys()` over keys that are not statically strings goes to
+    // `crate::array_fill_keys_prelude`: the native lowering reads string keys only. The helper's
+    // own body never calls it.
     if builtin == "array_fill_keys"
         && args.len() == 2
         && !args.iter().any(is_spread_arg)
         && !args.iter().any(|arg| matches!(arg.kind, ExprKind::NamedArg { .. }))
         && match materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr() {
-            PhpType::Array(element) => {
-                matches!(element.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
-            }
-            PhpType::AssocArray { value, .. } => {
-                matches!(value.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
-            }
-            PhpType::Mixed | PhpType::Union(_) => true,
+            PhpType::Array(element) => !matches!(
+                element.codegen_repr(),
+                PhpType::Str | PhpType::Void | PhpType::Never
+            ),
+            // The native lowering walks a list; an associative `$keys` goes to the helper.
+            PhpType::AssocArray { .. } | PhpType::Mixed | PhpType::Union(_) => true,
             _ => false,
         }
     {
