@@ -3703,13 +3703,15 @@ mod duplicate_helper_tests {
     }
 }
 
-/// Saves, at the entry of a prelude function or an outlined property-write helper, the call site
-/// its caller published.
+/// Saves, at the entry of an outlined property-write helper, the call site its caller published.
 ///
-/// Its instructions have compiler-built spans and publish no site, so a diagnostic they
+/// The helper's instructions have compiler-built spans and publish no site, so a diagnostic they
 /// raise names the caller's statement; `publish_call_site` puts this saved site back after user
 /// code (`__get`, `offsetSet()`, an error handler) has published its own.
 fn save_erased_write_site(ctx: &mut FunctionContext<'_>) -> Result<()> {
+    if !ctx.function.name.starts_with(crate::names::ERASED_WRITE_HELPER_PREFIX) {
+        return Ok(());
+    }
     let Some(slot) = ctx.local_slot_by_name(crate::names::ERASED_WRITE_SITE_LOCAL) else {
         return Ok(());
     };
