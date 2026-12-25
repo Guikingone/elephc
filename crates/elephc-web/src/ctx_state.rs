@@ -31,6 +31,8 @@ thread_local! {
     /// The boot default-timezone identifier (the generated code saves it at the snapshot), one
     /// per serving thread: its pointer is handed to the generated code, which no other thread's
     /// save may free.
+    /// The generated `_web_ctx_snapshotted` flag is still process-wide: a second serving thread
+    /// would skip the snapshot and read an empty cell until that flag moves into the context.
     static BOOT_TZ: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
