@@ -1767,7 +1767,22 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // resolves natively at run time. `--with-eval` runs any include in the interpreter instead.
     let mut computed_include_sites: Vec<(String, Vec<PathBuf>)> = Vec::new();
     let mut computed_include_unbounded: Vec<(String, String)> = Vec::new();
+    let mut missing_preload: Vec<PathBuf> = Vec::new();
     if crate::no_interpreter::is_enabled() {
+        missing_preload = ini_overrides
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case("opcache.preload"))
+            .filter_map(|(_, directive)| crate::opcache_preload_sources::resolve_preload_path(directive, parent))
+            .flat_map(|path| crate::opcache_preload_sources::missing_preload_requirements(&path, &defines))
+            .collect();
+        for path in &missing_preload {
+            crate::progress::clear();
+            println!(
+                "warning: the opcache.preload script requires {}, which does not exist: nothing from \
+                 it is compiled. Warm the application's cache before building.",
+                path.display()
+            );
+        }
         // The directories of every `opcache.preload` script, and of the preload scripts it
         // requires: their files are the framework's generated code, answered from the preload's
         // units, not the project's own includes.
@@ -3139,6 +3154,13 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             );
             for reason in &reasons {
                 println!("  - {reason}");
+            }
+            for path in &missing_preload {
+                println!(
+                    "hint: {}, which the opcache.preload script requires, does not exist; warm the \
+                     application's cache, then build again",
+                    path.display()
+                );
             }
             println!("hint: {}", crate::no_interpreter::ENABLE_EVAL_HINT);
             process::exit(1);

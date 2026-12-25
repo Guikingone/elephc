@@ -4149,6 +4149,33 @@ function run(string $base): void {
     }
 }
 
+/// A preload script that requires a generated file which is not there is named: the guard is
+/// decided at build time, so without it the refusal only says the include cannot be bounded.
+#[test]
+fn no_interpreter_names_a_missing_preload_requirement() {
+    let dir = make_test_dir("missing_preload");
+    fs::create_dir_all(dir.join("config")).unwrap();
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::write(
+        dir.join("config/preload.php"),
+        "<?php\nif (file_exists(dirname(__DIR__).'/cache/App.preload.php')) {\n    require dirname(__DIR__).'/cache/App.preload.php';\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("main.php"), "<?php\nrequire $argv[1];\n").unwrap();
+    fs::write(dir.join("elephc.toml"), "[ini]\n\"opcache.preload\" = \"config/preload.php\"\n").unwrap();
+    let refused = compile(&dir, &[]);
+    assert!(!refused.status.success());
+    let output = text(&refused.stdout);
+    let missing = dir.canonicalize().unwrap().join("cache/App.preload.php").display().to_string();
+    assert!(output.contains(&format!("warning: the opcache.preload script requires {missing}, which does not exist")), "{output}");
+    assert!(output.contains(&format!("hint: {missing}, which the opcache.preload script requires, does not exist")), "{output}");
+
+    // With the file there, neither line is printed.
+    fs::write(dir.join("cache/App.preload.php"), "<?php\n").unwrap();
+    let refused = compile(&dir, &[]);
+    assert!(!text(&refused.stdout).contains("does not exist"), "{}", text(&refused.stdout));
+}
+
 /// One `GET` of `query` from the web program at `address`, once it listens: the response body.
 fn web_get(address: &str, query: &str) -> String {
     use std::io::{Read, Write};
