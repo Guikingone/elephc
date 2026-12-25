@@ -14,7 +14,8 @@
 //! - otherwise `info` is the address of a unit function (`__elephc_include_unit_*`) holding the
 //!   file's top level, whose return value is the include's value.
 //!
-//! A path the table does not know is php's failed-open: two warnings and `false`, or for `require`
+//! A path the table does not know may name a data file written after the build (a file that only
+//! returns a literal), which a plain include reads; otherwise it is php's failed-open: two warnings and `false`, or for `require`
 //! the stream warning and a NULL result, for which the include site throws php's catchable `Error`.
 //!
 //! Register contracts (a leaf of the include sites, not a C ABI):
@@ -187,7 +188,9 @@ pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data
         .iter()
         .any(|function| function.name == crate::include_twins::INCLUDE_TWIN_FUNCTION)
         .then(|| crate::names::function_symbol(crate::include_twins::INCLUDE_TWIN_FUNCTION));
-    emit_runtime_include(emitter, &not_compiled_head, &not_compiled_tail, twin.as_deref());
+    let root = crate::resolver::confinement::root_bytes();
+    let root = data.add_string(&root);
+    emit_runtime_include(emitter, &root, &not_compiled_head, &not_compiled_tail, twin.as_deref());
     emit_include_failed(emitter, &first, &second, &middle, &tail);
 }
 
@@ -287,6 +290,7 @@ fn write_fatal_path(emitter: &mut Emitter) {
 /// (`crate::include_twins`); without it such a file fails to open like a missing one.
 fn emit_runtime_include(
     emitter: &mut Emitter,
+    root: &(String, usize),
     not_compiled_head: &(String, usize),
     not_compiled_tail: &(String, usize),
     twin: Option<&str>,
@@ -302,7 +306,7 @@ fn emit_runtime_include(
     // twentieth of a compiled Symfony request (php's realpath cache saves it the same walk). Only a
     // path the table does not spell (`..`, relative, a symlink) is canonicalized first.
     let record = l("record");
-    let foreign = if twin.is_some() { l("foreign") } else { unknown.clone() };
+    let (foreign, not_data) = (l("foreign"), l("not_data"));
     emitter.blank();
     emitter.comment("--- runtime: no-interpreter include ---");
     if emitter.target.arch == Arch::AArch64 { emitter.raw(".align 2"); }
@@ -371,8 +375,12 @@ fn emit_runtime_include(
             emit_box_current_value_as_mixed(emitter, &PhpType::Bool);
             abi::emit_frame_restore(emitter, FRAME);
             abi::emit_return(emitter);
+            emitter.label(&foreign);
+            abi::load_at_offset(emitter, "x3", FLAGS);
+            emitter.instruction(&format!("tbnz x3, #0, {not_data}"));           // `_once` keeps no record of data files
+            emit_data_file_include(emitter, root, &not_data);
+            emitter.label(&not_data);
             if let Some(twin) = twin {
-                emitter.label(&foreign);
                 abi::load_at_offset(emitter, "x0", PATH);
                 abi::load_at_offset(emitter, "x1", LEN);
                 abi::load_at_offset(emitter, "x2", FLAGS);
@@ -458,8 +466,13 @@ fn emit_runtime_include(
             emit_box_current_value_as_mixed(emitter, &PhpType::Bool);
             abi::emit_frame_restore(emitter, FRAME);
             abi::emit_return(emitter);
+            emitter.label(&foreign);
+            abi::load_at_offset(emitter, "rcx", FLAGS);
+            emitter.instruction("test rcx, 1");                                 // `_once` keeps no record of data files
+            emitter.instruction(&format!("jnz {not_data}"));
+            emit_data_file_include(emitter, root, &not_data);
+            emitter.label(&not_data);
             if let Some(twin) = twin {
-                emitter.label(&foreign);
                 abi::load_at_offset(emitter, "rdi", PATH);
                 abi::load_at_offset(emitter, "rsi", LEN);
                 abi::load_at_offset(emitter, "rdx", FLAGS);
@@ -482,6 +495,42 @@ fn emit_runtime_include(
     write_fatal_path(emitter);
     write_fatal(emitter, &not_compiled_tail.0, not_compiled_tail.1, abi::FatalPiece::Tail);
     abi::emit_exit(emitter, 255);
+}
+
+/// A path no compiled file answers: a file that only returns a literal is read by
+/// `elephc_datafile_read` and its value returned by the routine; anything else goes to `failed`.
+///
+/// The reader answers `serialize()` text made of data tags only, so `unserialize` creates no
+/// object and runs no code. Nothing is kept between two includes.
+fn emit_data_file_include(emitter: &mut Emitter, root: &(String, usize), failed: &str) {
+    let arch = emitter.target.arch;
+    let (path, length, root_ptr, root_len, out) = match arch {
+        Arch::AArch64 => ("x0", "x1", "x2", "x3", "x4"),
+        Arch::X86_64 => ("rdi", "rsi", "rdx", "rcx", "r8"),
+    };
+    abi::load_at_offset(emitter, path, PATH);
+    abi::load_at_offset(emitter, length, LEN);
+    abi::emit_symbol_address(emitter, root_ptr, &root.0);
+    abi::emit_load_int_immediate(emitter, root_len, root.1 as i64);
+    abi::emit_frame_slot_address(emitter, out, CANON_LEN);
+    emitter.bl_c("elephc_datafile_read");                                       // the serialized value, or null
+    match arch {
+        Arch::AArch64 => emitter.instruction(&format!("cbz x0, {failed}")),     // not a readable literal file
+        Arch::X86_64 => {
+            emitter.instruction("test rax, rax");                               // not a readable literal file
+            emitter.instruction(&format!("jz {failed}"));
+        }
+    }
+    abi::store_at_offset(emitter, abi::int_result_reg(emitter), CANON);
+    abi::emit_call_label(emitter, "__rt_unserialize_begin");
+    abi::emit_call_label(emitter, "__rt_unserialize_inherit_policy");
+    let (text, text_len) = abi::string_result_regs(emitter);
+    abi::load_at_offset(emitter, text, CANON);
+    abi::load_at_offset(emitter, text_len, CANON_LEN);
+    abi::emit_call_label(emitter, "__rt_unserialize_mixed");                    // an owned boxed value
+    abi::emit_call_label(emitter, "__rt_unserialize_end");
+    abi::emit_frame_restore(emitter, FRAME);
+    abi::emit_return(emitter);
 }
 
 /// `__rt_include_failed`: php's failed-open for a path nothing compiled answers.
@@ -618,15 +667,18 @@ mod tests {
     fn compiled_include_tries_the_spelled_path_before_realpath() {
         for name in ["macos-aarch64", "linux-aarch64", "linux-x86_64"] {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
-            emit_runtime_include(&mut emitter, &("_h".to_string(), 1), &("_t".to_string(), 1), None);
+            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), None);
             let assembly = emitter.output();
             let lookup = assembly.find(LOOKUP).unwrap_or_else(|| panic!("{name}: lookup call"));
             let realpath = assembly.find("__rt_realpath").unwrap_or_else(|| panic!("{name}: realpath call"));
             assert!(lookup < realpath, "{name}: the spelled path is looked up before realpath()");
             assert_eq!(assembly.matches(LOOKUP).count(), 2, "{name}: one lookup as spelled, one canonical");
+            let reader = assembly.find("elephc_datafile_read").unwrap_or_else(|| panic!("{name}: data reader"));
+            let parsed = assembly.find("__rt_unserialize_mixed").unwrap_or_else(|| panic!("{name}: data value"));
+            assert!(reader < parsed, "{name}: the file is read before its value is rebuilt");
 
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
-            emit_runtime_include(&mut emitter, &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
+            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
             assert!(emitter.output().contains("_fn_twin"), "{name}: an unknown existing file asks the twin");
         }
     }

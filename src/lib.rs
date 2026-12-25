@@ -11,6 +11,7 @@
 pub use elephc_chopper::syntax::{compiler_stack, lexer, names, parser, span};
 pub mod include_twins;
 mod build_include;
+mod unit_declarations;
 pub mod no_interpreter;
 mod reflection_table;
 mod mapped_file;
@@ -67,6 +68,7 @@ mod stream_select_prelude;
 mod min_max_prelude;
 mod spread_prelude;
 mod count_recursive_prelude;
+pub mod unhandled_match_prelude;
 mod numeric_string_arg_prelude;
 mod array_fill_keys_prelude;
 mod preg_array_prelude;

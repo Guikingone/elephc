@@ -47,25 +47,30 @@ pub(super) fn lower_reflection_method_invoke_call(
         };
         return Some(lower_first_class_callable(ctx, &target, expr));
     }
-    let Some((object_arg, forwarded_args)) = (match method_key.as_str() {
+    let reflected = reflection_method_callee(ctx, &class_name, &reflected_method);
+    if let (Some((callee, sig, is_static)), "invokeargs") = (&reflected, method_key.as_str()) {
+        if let [object, list] = args {
+            let receiver = (!is_static).then_some(object);
+            super::argument_count_errors::guard_reflected_argument_list(
+                ctx, callee, sig, receiver, list, expr.span,
+            );
+        }
+    }
+    // An argument array known only at run time, or a method this world does not know, is
+    // forwarded by the method body's `call_user_func_array`.
+    let (object_arg, forwarded_args) = match method_key.as_str() {
         "invoke" => reflection_method_invoke_args(args),
         "invokeargs" => reflection_method_invoke_args_array(ctx, args),
-        _ => return None,
-    }) else {
-        return Some(lower_reflection_method_invoke_unsupported(
-            ctx,
-            &method_key,
-            expr,
-        ));
-    };
-    let Some(target_kind) = reflection_method_target_kind(ctx, &class_name, &reflected_method)
-    else {
-        return Some(lower_reflection_method_invoke_unsupported(
-            ctx,
-            &method_key,
-            expr,
-        ));
-    };
+        _ => None,
+    }?;
+    let target_kind = reflection_method_target_kind(ctx, &class_name, &reflected_method)?;
+    if let Some((callee, sig, _)) = &reflected {
+        if let Some(thrown) = super::argument_count_errors::reject_short_reflected_invoke(
+            ctx, callee, sig, Some(&object_arg), &forwarded_args, expr,
+        ) {
+            return Some(thrown);
+        }
+    }
     // php binds a reflected method by its DECLARING class, so a private method of an ancestor
     // runs on a descendant receiver. A direct `MethodCall` resolves the name on the receiver's
     // own class and found nothing ("method call to unknown method AppK::secret"); the shell
@@ -100,6 +105,20 @@ pub(super) fn lower_reflection_method_invoke_call(
             ))
         }
     }
+}
+
+/// The name PHP reports for a reflected method, its signature and whether it is static.
+fn reflection_method_callee(
+    ctx: &LoweringContext<'_, '_>,
+    class_name: &str,
+    method: &str,
+) -> Option<(String, FunctionSig, bool)> {
+    let info = ctx.classes.get(class_name.trim_start_matches('\\'))?;
+    let key = php_symbol_key(method);
+    let is_static = info.static_methods.contains_key(&key);
+    let sig = info.methods.get(&key).or_else(|| info.static_methods.get(&key))?.clone();
+    let callee = super::scalar_param_guards::method_guard_description(ctx, class_name, method, is_static);
+    Some((callee, sig, is_static))
 }
 
 /// Returns whether a descendant of `class_name` redeclares the instance method `method`, so a
@@ -372,24 +391,4 @@ pub(super) fn reflection_method_target_kind(
 pub(super) enum ReflectionMethodTargetKind {
     Instance,
     Static,
-}
-
-/// Emits a runtime fatal for ReflectionMethod invocation forms not yet lowered.
-pub(super) fn lower_reflection_method_invoke_unsupported(
-    ctx: &mut LoweringContext<'_, '_>,
-    method_key: &str,
-    expr: &Expr,
-) -> LoweredValue {
-    let result = lower_boxed_null(ctx, expr);
-    let method_name = if method_key == "invokeargs" {
-        "invokeArgs"
-    } else {
-        "invoke"
-    };
-    let message = ctx.intern_string(&format!(
-        "Fatal error: unsupported ReflectionMethod::{}() target or argument forwarding\n",
-        method_name
-    ));
-    ctx.builder.terminate(Terminator::Fatal { message });
-    result
 }

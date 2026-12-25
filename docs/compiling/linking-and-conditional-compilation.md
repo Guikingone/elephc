@@ -295,6 +295,19 @@ the complete `--with-mbstring` capability. These flags do not
 install the packages. Composer dependencies are
 PHP source handled by the compile-time autoload pipeline and remain separate.
 
+### Data files included at run time
+
+A program built without the interpreter can still `include` or `require` a file
+written after the build, when the whole file is `<?php`, comments, an optional
+`declare(strict_types=1)` and one `return` of a literal: `null`, booleans,
+numbers, strings without interpolation, their concatenation, unary minus and
+arrays of these. The `elephc_datafile` bridge reads it; nothing in it is run. It
+is linked only into programs that have an include whose path is not fully known
+at build time, and it honours `--confine-includes`.
+
+Any other file fails to open, as a missing one does. `include_once`,
+`require_once` and `get_included_files()` do not cover these files.
+
 ### Where bridge archives are found
 
 **The archives have to travel with the compiler.** Copying just the `elephc`

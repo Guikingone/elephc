@@ -219,7 +219,7 @@ pub(super) fn lower_positional_spread_args_with_signature(
         );
     } else {
         emit_positional_spread_min_len_guard(
-            ctx, spread_value.value, required_len, args[spread_idx].span,
+            ctx, sig, spread_value.value, spread_idx, required_len, args[spread_idx].span,
         );
     }
 
@@ -935,10 +935,15 @@ pub(super) fn required_positional_spread_len(
         .unwrap_or(0)
 }
 
-/// Emits a fatal guard when a positional spread is shorter than required parameters.
+/// Throws `ArgumentCountError` when a positional spread is shorter than the required parameters.
+///
+/// The guard runs before any element is read, so nothing of the callee runs. The count the
+/// message reports is the plain arguments before the spread plus the spread's runtime length.
 pub(super) fn emit_positional_spread_min_len_guard(
     ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
     spread: crate::ir::ValueId,
+    spread_idx: usize,
     min_len: usize,
     span: crate::span::Span,
 ) {
@@ -956,18 +961,77 @@ pub(super) fn emit_positional_spread_min_len_guard(
         Some(span),
     );
     let ok = ctx.builder.create_named_block("call.spread.len.ok", Vec::new());
-    let fatal = ctx.builder.create_named_block("call.spread.len.fatal", Vec::new());
+    let short = ctx.builder.create_named_block("call.spread.len.short", Vec::new());
     ctx.builder.terminate(Terminator::CondBr {
         cond: has_required_args.value,
         then_target: ok,
         then_args: Vec::new(),
-        else_target: fatal,
+        else_target: short,
         else_args: Vec::new(),
     });
 
-    ctx.builder.position_at_end(fatal);
-    let message = ctx.intern_string("Fatal error: too few arguments for spread call\n");
-    ctx.builder.terminate(Terminator::Fatal { message });
+    ctx.builder.position_at_end(short);
+    // One exit per shorter length: PHP names the count passed and the line of the first missing
+    // parameter.
+    let callee = ctx.call_description.clone();
+    let internal = callee.as_deref().is_some_and(|name| {
+        name.split_once("::").is_some_and(|(class, _)| {
+            ctx.classes
+                .get(class.trim_start_matches('\\'))
+                .is_some_and(|info| info.is_internal)
+        })
+    });
+    let required = spread_idx + min_len;
+    let bound = if required < crate::types::call_args::regular_param_count(sig) {
+        "at least"
+    } else {
+        "exactly"
+    };
+    let file = ctx.source_path().unwrap_or("unknown").to_string();
+    let line = ctx.call_site_span.unwrap_or(span).line;
+    for offset in 0..min_len {
+        let passed = spread_idx + offset;
+        let next = ctx.builder.create_named_block("call.spread.len.longer", Vec::new());
+        if offset + 1 < min_len {
+            let bound_value = emit_i64_at_span(ctx, offset as i64, span);
+            let is_this = ctx.emit_value(
+                Op::ICmp,
+                vec![len.value, bound_value.value],
+                Some(Immediate::CmpPredicate(CmpPredicate::Sle)),
+                PhpType::Bool,
+                Op::ICmp.default_effects(),
+                Some(span),
+            );
+            let this = ctx.builder.create_named_block("call.spread.len.missing", Vec::new());
+            ctx.builder.terminate(Terminator::CondBr {
+                cond: is_this.value,
+                then_target: this,
+                then_args: Vec::new(),
+                else_target: next,
+                else_args: Vec::new(),
+            });
+            ctx.builder.position_at_end(this);
+        }
+        let message = match callee.as_deref().map(|name| name.trim_start_matches('\\')) {
+            Some(name) if internal => format!(
+                "{name}() expects {bound} {required} argument{}, {passed} given",
+                if required == 1 { "" } else { "s" },
+            ),
+            Some(name) => format!(
+                "Too few arguments to function {name}(), {passed} passed in {file} on line {line} and {bound} {required} expected",
+            ),
+            None => format!(
+                "Too few arguments for unpacked call, {passed} passed and {bound} {required} expected"
+            ),
+        };
+        let callee_site = (!internal).then(|| callee.clone()).flatten();
+        super::argument_count_errors::throw_argument_count_error(
+            ctx, callee_site.as_deref(), passed, message, span,
+        );
+        ctx.builder.position_at_end(next);
+    }
+    // The last split block is unreachable: every short length threw above.
+    ctx.builder.terminate(Terminator::Unreachable);
 
     ctx.builder.position_at_end(ok);
 }

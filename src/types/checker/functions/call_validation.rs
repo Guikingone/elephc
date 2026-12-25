@@ -1242,6 +1242,24 @@ impl Checker {
         }
     }
 
+    /// `require_compatible_arg_type()` for an argument a callback receives: in weak mode php
+    /// converts a `Stringable` object handed to a `string` parameter, so it is not refused.
+    fn require_callback_arg_type(
+        &self,
+        expected: &PhpType,
+        actual: &PhpType,
+        span: crate::span::Span,
+        context: &str,
+    ) -> Result<(), CompileError> {
+        if !self.strict_types
+            && *expected == PhpType::Str
+            && matches!(actual, PhpType::Object(name) if self.object_supports_weak_string_coercion(name))
+        {
+            return Ok(());
+        }
+        self.require_compatible_arg_type(expected, actual, span, context)
+    }
+
     /// Returns `Ok(())` if `actual` is compatible with `expected` (via `types_compatible` or
     /// `type_accepts`), otherwise returns a `CompileError` describing the type mismatch.
     pub(crate) fn require_compatible_arg_type(
@@ -2230,7 +2248,7 @@ impl Checker {
                                 .is_some_and(|boundary| boundary.array)
                         {
                             // The array check would read this signature, not the override's.
-                            self.require_compatible_arg_type(
+                            self.require_callback_arg_type(
                                 expected_ty,
                                 &actual_ty,
                                 arg.span,
@@ -2326,7 +2344,7 @@ impl Checker {
                                 crate::types::param_binding::ParamBinding::ObjectGuard
                             );
                             if !declared_value_param || !has_runtime_guard {
-                                self.require_compatible_arg_type(
+                                self.require_callback_arg_type(
                                     expected_ty,
                                     &actual_ty,
                                     arg.span,
@@ -2423,7 +2441,7 @@ impl Checker {
                             &format!("{} variadic parameter ${}", callee_desc, vname),
                             variadic_by_ref,
                         )?;
-                        self.require_compatible_arg_type(
+                        self.require_callback_arg_type(
                             expected_ty,
                             &actual_ty,
                             arg.span,

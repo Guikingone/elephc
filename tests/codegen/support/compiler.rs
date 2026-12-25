@@ -788,6 +788,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         }
     }
     let resolved = elephc::assert_prelude::inject_if_used(resolved, &mut prelude_inventory);
+    let resolved = elephc::unhandled_match_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::throwable_string_prelude::inject(resolved, &mut prelude_inventory);
     // Mirrors `pipeline::compile`: callable wrappers for the builtins a string literal names
     // (build without the interpreter only), forced as a group because lowering reaches them through a string.
@@ -930,6 +931,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     }
     // `assert($x)` is routed to its helper by lowering, as `pipeline::compile` roots it.
     empty_roots.insert(elephc::assert_prelude::ASSERT_ONE_ARG_NAME.to_string());
+    empty_roots.insert(elephc::unhandled_match_prelude::UNHANDLED_MATCH_MESSAGE.to_string());
     // Mirrors `pipeline::compile`: a generic instantiation is reachable by construction but no
     // call site NAMES it in the AST — lowering resolves that from the checker's answer — so the
     // pruner would otherwise drop every instantiation as unreferenced.
@@ -1034,6 +1036,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         // table, and whatever still needs the bridge fails the build with the reasons.
         if elephc::ir_lower::module_has_dynamic_include(&ir_module) {
             ir_module.compiled_includes = Some(elephc::no_interpreter::include_table(&ir_module));
+            check_result.required_libraries.push("elephc_datafile".to_string());
         }
         let mut reasons = elephc::ir_lower::no_interpreter_bridge_reasons(&ir_module);
         let eval_sites = elephc::no_interpreter::computed_eval_sites(&optimized);

@@ -218,7 +218,10 @@ function steps(): void {
 }
 steps();
 "#;
-    assert_everywhere(source, "Typed local $s expects string\nstring(1) \"9\"\nstring(1) \"b\"\n");
+    let expected = "Typed local $s expects string\nstring(1) \"9\"\n\
+        Deprecated: Increment on non-numeric string is deprecated, use str_increment() instead\n\
+        string(1) \"b\"\n";
+    assert_everywhere(source, expected);
 }
 
 /// An `int|float` value (a counter past `PHP_INT_MAX`) stored into a declared `int` binds its

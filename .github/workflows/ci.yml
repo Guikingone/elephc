@@ -61,6 +61,7 @@ env:
     -p elephc-zip
     -p elephc-tokenizer
     -p elephc-highlight
+    -p elephc-datafile
     -p elephc-ini
     -p elephc-filter
     -p elephc-magician

@@ -103,6 +103,7 @@ fn scan_runtime_referenced_class_names(module: &Module) -> HashSet<String> {
             names.insert(class_name);
         }
     }
+    names.extend(referenced_class_relation_class_names(module));
     for class_name in referenced_stream_registration_class_names(module) {
         if let Some(canonical) = canonical_module_class_name(module, &class_name) {
             names.insert(canonical);
@@ -264,14 +265,13 @@ pub(in crate::codegen) fn seed_runtime_throwable_class_names(module: &Module, na
     if module.class_infos.contains_key("AssertionError") {
         names.insert("AssertionError".to_string());
     }
-    // UnhandledMatchError has no id symbol: a match with no arm and no default ends in
-    // `Terminator::Fatal` (`ir_lower::expr::match_expr`), not a throw. Reference PHP throws a
-    // catchable `UnhandledMatchError` there, so this is a real gap; closing it will add an EIR
-    // reference, which is exactly what makes the class survive this gate.
-    // A program that names it still gets it — `throw new UnhandledMatchError(...)` is an EIR
-    // reference. Only eval can conjure one from a string with nothing to scan, and the eval
-    // constructor bridge emits helpers for the whole family (see
+    // A `match` without `default` throws UnhandledMatchError from `_spl_unhandled_match_error_class_id`.
+    // The checker registers it for such a program only. Eval can also conjure one from a string,
+    // for which the eval constructor bridge emits helpers for the whole family (see
     // `codegen::eval_constructor_helpers::BUILTIN_THROWABLE_CONSTRUCTOR_CLASSES`).
+    if module.class_infos.contains_key("UnhandledMatchError") {
+        names.insert("UnhandledMatchError".to_string());
+    }
     if module.required_runtime_features.eval_bridge {
         for class_name in crate::codegen::eval_constructor_helpers::BUILTIN_THROWABLE_CONSTRUCTOR_CLASSES {
             if module.class_infos.contains_key(*class_name) {

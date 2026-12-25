@@ -1357,6 +1357,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         &mut prelude_inventory,
     );
     let ast = crate::assert_prelude::inject_if_used(ast, &mut prelude_inventory);
+    let ast = crate::unhandled_match_prelude::inject_if_used(ast, &mut prelude_inventory);
     // PDO and mysqli, which php loads as extensions: Doctrine DBAL is autoloaded, so the early
     // gates saw only the entry program, and symfony/demo's `PDO::connect()` became a static call
     // to a class the build without the interpreter does not define. Both preludes carry `namespace`/`use`
@@ -1726,9 +1727,10 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         &defines,
         &preload_include_units,
     ) {
-        Ok((functions, units)) => {
+        Ok((mut functions, units)) => {
             // At the FRONT: the optimizer drops what follows a top-level `return`, and an entry
             // such as `bin/console` ends with one.
+            crate::unit_declarations::drop_held_declarations(&ast, &mut functions);
             ast.splice(0..0, functions);
             preload_include_units.extend(units);
         }
@@ -1746,7 +1748,9 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // names their path. Before the computed includes, so a site reaching them is answered.
     let listed_class_files = match crate::build_include::units(&build_include, &defines, &preload_include_units) {
         Ok(listed) => {
-            ast.splice(0..0, listed.functions);
+            let mut functions = listed.functions;
+            crate::unit_declarations::drop_held_declarations(&ast, &mut functions);
+            ast.splice(0..0, functions);
             preload_include_units.extend(listed.units);
             listed.class_files
         }
@@ -1784,7 +1788,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             &defines,
             &preload_include_units,
         ) {
-            Ok((functions, units)) => {
+            Ok((mut functions, units)) => {
+                crate::unit_declarations::drop_held_declarations(&ast, &mut functions);
                 ast.splice(0..0, functions);
                 preload_include_units.extend(units);
             }
@@ -2668,6 +2673,9 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // names the helper in the AST, so without a root the pruner removed it and the compiled binary
     // died with `Call to undefined function __elephc_assert_one_arg()`.
     exported_function_names.insert(crate::assert_prelude::ASSERT_ONE_ARG_NAME.to_string());
+    // The unhandled-match throw names its message helper from code generation only.
+    exported_function_names
+        .insert(crate::unhandled_match_prelude::UNHANDLED_MATCH_MESSAGE.to_string());
     // A promotable clone is reachable the same way: only lowering's redirect names it.
     exported_function_names.extend(crate::generics::promotable_clones::promotable_clone_roots(
         &check_result.requested_promotable_clones,
@@ -3026,6 +3034,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         // must not need the interpreter at all, and the build says why when it does.
         if ir_lower::module_has_dynamic_include(&ir_module) {
             ir_module.compiled_includes = Some(crate::no_interpreter::include_table(&ir_module));
+            // A path no compiled file answers may name a data file written after the build.
+            check_result.required_libraries.push("elephc_datafile".to_string());
         }
         let mut reasons = Vec::new();
         let refused_class_files: Vec<&PathBuf> = deferred_class_files

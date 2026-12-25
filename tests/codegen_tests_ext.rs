@@ -114,6 +114,7 @@ mod filter_var;
     mod autoload_preludes;
     mod autoload_files_functions;
     mod include_builtin_classes;
+    mod include_data_files;
     mod include_deferred_classes;
     mod autoload_runtime_faults;
     mod include_reflection;
