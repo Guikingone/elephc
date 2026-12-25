@@ -1399,6 +1399,7 @@ fn precompute_body_facts(module: &Module) {
     let _ = super::referenced_dynamic_object_new_class_names(module);
     let _ = super::referenced_class_name_lookup_builtin_names(module);
     let _ = super::referenced_stream_registration_class_names(module);
+    let _ = super::referenced_class_relation_class_names(module);
     let _ = super::referenced_scoped_constant_class_names(module);
     let _ = super::referenced_static_property_class_names(module);
     let _ = super::referenced_static_method_class_names(module);

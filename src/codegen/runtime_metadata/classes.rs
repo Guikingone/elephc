@@ -103,6 +103,7 @@ fn scan_runtime_referenced_class_names(module: &Module) -> HashSet<String> {
             names.insert(class_name);
         }
     }
+    names.extend(referenced_class_relation_class_names(module));
     for class_name in referenced_stream_registration_class_names(module) {
         if let Some(canonical) = canonical_module_class_name(module, &class_name) {
             names.insert(canonical);
