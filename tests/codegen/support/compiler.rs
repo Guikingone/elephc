@@ -48,14 +48,34 @@ fn require_no_interpreter() -> RequireNoInterpreterGuard {
     RequireNoInterpreterGuard(REQUIRE_NO_INTERPRETER.with(|flag| flag.replace(true)))
 }
 
-/// Whether the calling test asked for the interpreter (`with_eval`, `compile_and_run_with_eval`).
+/// Whether the calling test compiles with the interpreter: it asked for it (`with_eval`,
+/// `compile_and_run_with_eval`) or it belongs to a module whose subject is the interpreter, and
+/// it does not assert the default build's refusal.
 pub(crate) fn eval_requested() -> bool {
-    WITH_EVAL.with(Cell::get)
+    !REQUIRE_NO_INTERPRETER.with(Cell::get)
+        && (WITH_EVAL.with(Cell::get)
+            || std::thread::current().name().is_some_and(is_interpreter_test))
+}
+
+/// Whether `test`, libtest's thread name (`codegen::<module>::...::<name>`), has the interpreter
+/// as its subject: a module on the path is named after `eval()`, or it is one of the `eval()`
+/// cases of the property-modifier module.
+fn is_interpreter_test(test: &str) -> bool {
+    let (modules, name) = test.rsplit_once("::").unwrap_or(("", test));
+    let eval_module = modules.split("::").any(|module| {
+        module == "eval"
+            || module.starts_with("eval_")
+            || module.ends_with("_eval")
+            || module == "eval_bundles"
+    });
+    eval_module
+        || (modules.ends_with("oop::modifiers_and_properties") && name.contains("_eval_"))
 }
 
 /// Asks for the interpreter for every compile the calling test makes until the guard drops, the
 /// harness's `--with-eval`. A test whose fixtures need it (a computed `eval()`, an eval the
-/// compiler cannot lower natively) begins with `let _eval = with_eval();`. A fixture with a
+/// compiler cannot lower natively) begins with `let _eval = with_eval();`, except in a module
+/// named after `eval()`, which has it by default. A fixture with a
 /// computed `eval()` compiles with it anyway (see the pipeline's interpreter reasons).
 pub(crate) fn with_eval() -> WithEvalGuard {
     WITH_EVAL.with(|flag| flag.set(true));
@@ -91,7 +111,6 @@ pub(crate) fn compile_and_run_capture_with_eval(source: &str) -> ProgramOutput {
 ///
 /// The twin of an opted-in test: the same source, compiled as `elephc build` compiles it.
 pub(crate) fn assert_needs_eval_opt_in(source: &str) {
-    assert!(!eval_requested(), "the refusal is asserted on a default build");
     let _strict = require_no_interpreter();
     let refused = std::panic::catch_unwind(|| compile_and_run(source))
         .expect_err("a default build must refuse a fixture that needs the interpreter");
@@ -500,7 +519,7 @@ fn try_compile_source_to_asm_with_capabilities(
             with_regex,
             with_native_reference_validation,
             php_version,
-            !WITH_EVAL.with(Cell::get),
+            !eval_requested(),
         )
     })
 }
