@@ -93,20 +93,30 @@ A build that misses one stops before code generation and names every missing pac
 
 ### Build
 
-Symfony's own preload of the DI container is the only preload a build needs. Rebuild the cache,
-then compile from the app directory. With `elephc` on the `PATH`:
+Symfony's own `config/preload.php` is the only preload a build needs. Add the two settings php
+itself reads, and the directory of generated PHP files, to the `elephc.toml` of the app:
+
+```toml
+[ini]
+"opcache.enable_cli" = true
+"opcache.preload" = "config/preload.php"
+
+[build]
+include = ["var/cache/prod"]
+```
+
+Rebuild the cache, then compile from the app directory. With `elephc` on the `PATH`:
 
 ```sh
 cd examples/symfony-app
 export APP_ENV=prod APP_DEBUG=0
 php bin/console cache:clear
-elephc build --web --timings --php-version "$(php -r 'echo PHP_VERSION;')" \
-  --ini opcache.preload="$PWD/var/cache/prod/App_KernelProdContainer.preload.php" \
-  public/index.php
+elephc build --web --timings --php-version "$(php -r 'echo PHP_VERSION;')" public/index.php
 ```
 
 The binary is `public/index`. Run it from the app directory with the same `APP_ENV` and
-`APP_DEBUG`.
+`APP_DEBUG`. `var/cache/prod` must have been generated in that same directory: the cache holds
+absolute paths, so a cache copied from another checkout does not build a working binary.
 
 `php -S -t public` also serves the files of `public/` (the installed assets, for instance). The
 binary does so when the build asks for it, with `--web-static=public` or in `elephc.toml`:
@@ -119,19 +129,37 @@ static = "public"
 See [Static files](../../docs/beyond-php/web.md#static-files) for what differs from `php -S`; a
 front server such as nginx works as well.
 
-For `bin/console`, add `--ini opcache.enable_cli=1` (php ignores `opcache.preload` on the command
-line without it) and give the build both preloads, the `dev` one first and the `prod` one last.
-Clear both caches before every build: a stale container dump from another debug mode is compiled
-too.
+### Build the console
+
+The same `elephc.toml` builds `bin/console` for the `prod` environment:
+
+```sh
+export APP_ENV=prod APP_DEBUG=0
+php bin/console cache:clear
+elephc build --timings --php-version "$(php -r 'echo PHP_VERSION;')" --output-dir build bin/console
+./build/console about
+```
+
+`--output-dir` is required: without it the binary would overwrite the `bin/console` script, and the
+build refuses. The binary prints its own path where php prints
+`bin/console`, as both print the path they were started with.
+
+`cache:clear` does not work yet in the compiled console: the container it writes again is not one
+the build compiled. Clear the cache with php, then rebuild.
+
+For a console that answers both `dev` and `prod`, give the build both preloads on the command
+line, the `dev` one first and the `prod` one last. They replace the `opcache.preload` of
+`elephc.toml`, which holds a single one. Keep `var/cache/dev` out of `[build] include`: the two
+environments compile the same Twig templates to classes of the same name. Clear both caches
+before every build, because a stale container dump from another debug mode is compiled too.
 
 ```sh
 APP_ENV=dev APP_DEBUG=0 php bin/console cache:clear
 APP_ENV=prod APP_DEBUG=0 php bin/console cache:clear
 APP_ENV=prod APP_DEBUG=0 elephc build --timings --php-version "$(php -r 'echo PHP_VERSION;')" \
-  --ini opcache.enable_cli=1 \
   --ini opcache.preload="$PWD/var/cache/dev/App_KernelDevContainer.preload.php" \
   --ini opcache.preload="$PWD/var/cache/prod/App_KernelProdContainer.preload.php" \
-  bin/console
+  --output-dir build bin/console
 ```
 
 ## What is never committed

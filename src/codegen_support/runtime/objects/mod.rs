@@ -72,6 +72,8 @@ pub(crate) use object_not_array::{
     emit_throw_buffer_as_value, emit_throw_object_not_array, emit_throw_serialization_denied, emit_throw_unserialization_denied,
 };
 pub(crate) use mixed_array_set::emit_mixed_array_set;
+mod incomplete_view;
+pub(crate) use incomplete_view::emit_incomplete_view;
 pub(crate) use mixed_buffer_access::emit_mixed_buffer_access;
 pub(crate) use mixed_cell_autovivify::emit_mixed_cell_autovivify_array;
 pub(crate) use new_by_name::{

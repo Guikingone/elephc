@@ -2483,3 +2483,119 @@ $u = unserialize($s); echo $u[0]->b, $u[0] === $u[1] ? " same" : " diff", "\n";
         "O:8:\"stdClass\":2:{s:1:\"a\";i:1;s:1:\"b\";s:1:\"x\";}\nO:8:\"stdClass\":1:{s:1:\"k\";a:2:{i:0;i:1;i:1;i:2;}}\nO:8:\"stdClass\":1:{s:1:\"q\";i:1;}\nO:8:\"stdClass\":0:{}\na:2:{i:0;O:8:\"stdClass\":2:{s:1:\"a\";i:1;s:1:\"b\";s:1:\"x\";}i:1;r:2;}\nx same\n"
     );
 }
+
+/// An incomplete object keeps every property and shows it as PHP does: `foreach` and
+/// `var_export()` by bare name, `var_dump()` and `print_r()` with the visibility, and
+/// `json_encode()` with the public ones. Expected output comes from `php -n`.
+#[test]
+fn test_unserialize_incomplete_object_shows_its_properties_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+class R { private string $resource = 'x'; public int $n = 3; protected $p = [1]; }
+$u = unserialize(serialize(new R), ['allowed_classes' => false]);
+var_dump(get_object_vars($u) === (array) $u, count((array) $u));
+foreach ($u as $k => $v) { echo addcslashes($k, "\0"), "=", json_encode($v), ";"; } echo "\n";
+var_export($u); echo "\n"; var_export([$u]); echo "\n";
+var_dump($u, [$u]);
+print_r($u); echo "\n"; print_r([$u]);
+echo json_encode($u), "\n", json_encode([$u], JSON_PRETTY_PRINT), "\n";
+var_export(new stdClass); echo "\n";
+foreach ((object) ['a' => 1] as $k => $v) { echo "$k=$v\n"; }
+"#,
+    );
+    assert_eq!(
+        // var_export() ends an array key line with a space; `~` keeps it visible here.
+        out.replace("=> \n", "=>~\n"),
+        r#"bool(true)
+int(4)
+__PHP_Incomplete_Class_Name="R";resource="x";n=3;p=[1];
+\__PHP_Incomplete_Class::__set_state(array(
+   '__PHP_Incomplete_Class_Name' => 'R',
+   'resource' => 'x',
+   'n' => 3,
+   'p' =>~
+  array (
+    0 => 1,
+  ),
+))
+array (
+  0 =>~
+  \__PHP_Incomplete_Class::__set_state(array(
+     '__PHP_Incomplete_Class_Name' => 'R',
+     'resource' => 'x',
+     'n' => 3,
+     'p' =>~
+    array (
+      0 => 1,
+    ),
+  )),
+)
+object(__PHP_Incomplete_Class)#1 (4) {
+  ["__PHP_Incomplete_Class_Name"]=>
+  string(1) "R"
+  ["resource":"R":private]=>
+  string(1) "x"
+  ["n"]=>
+  int(3)
+  ["p":protected]=>
+  array(1) {
+    [0]=>
+    int(1)
+  }
+}
+array(1) {
+  [0]=>
+  object(__PHP_Incomplete_Class)#1 (4) {
+    ["__PHP_Incomplete_Class_Name"]=>
+    string(1) "R"
+    ["resource":"R":private]=>
+    string(1) "x"
+    ["n"]=>
+    int(3)
+    ["p":protected]=>
+    array(1) {
+      [0]=>
+      int(1)
+    }
+  }
+}
+__PHP_Incomplete_Class Object
+(
+    [__PHP_Incomplete_Class_Name] => R
+    [resource:R:private] => x
+    [n] => 3
+    [p:protected] => Array
+        (
+            [0] => 1
+        )
+
+)
+
+Array
+(
+    [0] => __PHP_Incomplete_Class Object
+        (
+            [__PHP_Incomplete_Class_Name] => R
+            [resource:R:private] => x
+            [n] => 3
+            [p:protected] => Array
+                (
+                    [0] => 1
+                )
+
+        )
+
+)
+{"__PHP_Incomplete_Class_Name":"R","n":3}
+[
+    {
+        "__PHP_Incomplete_Class_Name": "R",
+        "n": 3
+    }
+]
+(object) array(
+)
+a=1
+"#
+    );
+}

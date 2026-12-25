@@ -24,8 +24,9 @@
 //!   with PHP's single `int`-to-`float` widening.
 //! - User calls only (a `call_description` is set): builtins carry `declared_params: false`
 //!   and extern calls clear `call_description`, so neither is ever guarded. Methods of the
-//!   internal `ext/uri` prelude classes are skipped in coercive mode (PHP coerces `null` for
-//!   them) and checked without a "called in" suffix under `strict_types=1`.
+//!   internal `ext/uri` prelude classes are checked without a "called in" suffix; coercive
+//!   mode splits their `null` off first (`call_arg_coercion::internal_method_label`), which
+//!   takes php's deprecation instead of the refusal.
 //! - A method whose overrides (subclasses, implementors) declare a different parameter is not
 //!   checked: the guard only knows the receiver's static class, PHP binds the selected method.
 //! - `?T`, unions, `mixed` and a `T $p = null` default stay accepting `null`.
@@ -282,12 +283,6 @@ pub(super) fn guarded_scalar_param(
     source: GuardSource,
 ) -> Option<PhpType> {
     let description = ctx.call_description.as_deref()?;
-    // The `ext/uri` classes are internal in PHP: in coercive mode a `null` argument is coerced
-    // with a deprecation rather than refused, so their prelude methods keep the binding they
-    // had before this guard existed. `strict_types=1` checks them like any callee.
-    if is_internal_uri_callee(description) && !crate::source::current_strict_types() {
-        return None;
-    }
     let declared = crate::types::param_binding::runtime_scalar_guard_param(sig, index)?;
     if matches!(declared, PhpType::Union(_)) {
         // Scalar unions use the multi-member guard in call argument coercion, not the

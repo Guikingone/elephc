@@ -285,3 +285,98 @@ echo $n, " ", $c, "\n";
     assert_eq!(output.stdout, "1200 2400\n");
     assert!(output.stderr.contains("leak summary: clean"), "{}", output.stderr);
 }
+
+/// Verifies a `mixed` value of a wrong type bound to a builtin constructor's scalar parameter
+/// throws php's `TypeError` on every binding form (direct, `parent::__construct`, named and
+/// spread arguments) after every argument was evaluated, while null keeps php's deprecation
+/// and the zero. The value used to be cast (`Array to string conversion`) with no error.
+#[test]
+fn test_mixed_arguments_to_builtin_constructor_scalar_parameters_are_checked() {
+    let output = compile_and_run_with_heap_debug(
+        r#"<?php
+error_reporting(E_ALL & ~E_DEPRECATED);
+function box(mixed $v): mixed { return $v; }
+function side(): int { echo "side "; return 7; }
+class E extends Exception { function __construct($m = "", $c = 0) { parent::__construct($m, $c); } }
+function show(Closure $f): void {
+    try { $f(); echo "none\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+}
+show(fn() => new Exception(box([1])));
+show(fn() => new E(box([1])));
+show(fn() => new Exception(box(new stdClass()), side()));
+show(fn() => new ErrorException("m", 1, box([2]), side() . ".php"));
+show(fn() => new Exception(message: box([1]), code: side()));
+show(fn() => new Exception(code: box("x"), message: "m"));
+$args = [box([1]), 2];
+show(fn() => new Exception(...$args));
+$e = new Exception(box(null), box("5"));
+echo var_export($e->getMessage(), true), " ", $e->getCode(), "\n";
+$e = new E(box(12), box(null));
+echo $e->getMessage(), " ", $e->getCode(), "\n";
+"#,
+    );
+    assert!(output.success, "program failed: {}", output.stderr);
+    assert_eq!(output.stdout, r#"Exception::__construct(): Argument #1 ($message) must be of type string, array given
+Exception::__construct(): Argument #1 ($message) must be of type string, array given
+side Exception::__construct(): Argument #1 ($message) must be of type string, stdClass given
+side ErrorException::__construct(): Argument #3 ($severity) must be of type int, array given
+side Exception::__construct(): Argument #1 ($message) must be of type string, array given
+Exception::__construct(): Argument #2 ($code) must be of type int, string given
+Exception::__construct(): Argument #1 ($message) must be of type string, array given
+'' 5
+12 0
+"#);
+    assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
+}
+
+/// Verifies the same refusal for the constructors lowered outside the ordinary internal-method
+/// binding: the `ext/uri` classes and the Reflection owners, whose checker path skipped the
+/// runtime check for a `mixed` name. The Reflection parameter is named `$property` by php and
+/// `$property_name` here, a separate divergence the probe normalizes away.
+#[test]
+fn test_mixed_arguments_to_uri_and_reflection_constructors_are_checked() {
+    let out = compile_and_run(
+        r#"<?php
+class A { public $x = 1; const Y = 2; }
+function box(mixed $v): mixed { return $v; }
+function show(Closure $f): void {
+    try { echo $f(), "\n"; } catch (TypeError $e) { echo str_replace("_name)", ")", $e->getMessage()), "\n"; }
+}
+show(fn() => (new ReflectionProperty(A::class, box('x')))->getName());
+show(fn() => (new ReflectionProperty(A::class, box([1])))->getName());
+show(fn() => (new ReflectionClassConstant(A::class, box('Y')))->getValue());
+show(fn() => (new ReflectionClassConstant(A::class, box([1])))->getValue());
+show(fn() => (new Uri\Rfc3986\Uri(box('http://a.test/')))->getHost());
+show(fn() => (new Uri\Rfc3986\Uri(box([1])))->getHost());
+show(fn() => (new Uri\WhatWg\Url(box('http://b.test/')))->getAsciiHost());
+show(fn() => (new Uri\WhatWg\Url(box([1])))->getAsciiHost());
+"#,
+    );
+    assert_eq!(out, r#"x
+ReflectionProperty::__construct(): Argument #2 ($property) must be of type string, array given
+2
+ReflectionClassConstant::__construct(): Argument #2 ($constant) must be of type string, array given
+a.test
+Uri\Rfc3986\Uri::__construct(): Argument #1 ($uri) must be of type string, array given
+b.test
+Uri\WhatWg\Url::__construct(): Argument #1 ($uri) must be of type string, array given
+"#);
+}
+
+/// Verifies that under `strict_types=1` a `mixed` null bound to a builtin constructor's scalar
+/// parameter is refused like any other wrong type: the coercive-mode deprecation and zero do
+/// not apply.
+#[test]
+fn test_strict_types_mixed_null_to_builtin_constructor_scalar_parameters_is_refused() {
+    let out = compile_and_run(
+        r#"<?php
+declare(strict_types=1);
+function box(mixed $v): mixed { return $v; }
+try { new Exception(box(null)); echo "none\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+try { new Exception("m", box(null)); echo "none\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_eq!(out, r#"Exception::__construct(): Argument #1 ($message) must be of type string, null given
+Exception::__construct(): Argument #2 ($code) must be of type int, null given
+"#);
+}

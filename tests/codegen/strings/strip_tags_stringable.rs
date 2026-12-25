@@ -208,3 +208,17 @@ outsideClone($f, $value);
 "#);
     assert_eq!(out, "hook|caught");
 }
+
+/// An explicit `(string)` of an `instanceof`-narrowed `mixed` local whose `__toString()` throws
+/// releases the retained unbox the narrowed load made.
+#[test]
+fn test_narrowed_stringable_cast_that_throws_releases_the_operand() {
+    assert_stringable(r#"<?php
+class Allowed {
+    public function __toString(): string { throw new RuntimeException('cast'); }
+}
+function convert(mixed $value): string { return $value instanceof Allowed ? (string) $value : 'none'; }
+try { echo convert(new Allowed()); } catch (RuntimeException $error) { echo $error->getMessage(); }
+unset($error);
+"#, "cast");
+}

@@ -556,6 +556,10 @@ fn emit_twin_call(emitter: &mut Emitter, twin: &str, extra: i64) {
             Arch::X86_64 => emitter.instruction(&format!("or rdx, {extra}")),   // ask for another mode
         }
     }
+    match emitter.target.arch {
+        Arch::AArch64 => emitter.instruction("mov x3, #0"),                     // null func_get_args collector, as for a unit
+        Arch::X86_64 => emitter.instruction("xor ecx, ecx"),                    // null func_get_args collector, as for a unit
+    }
     abi::emit_call_label(emitter, twin);                                        // the function's boxed answer
 }
 
@@ -742,6 +746,28 @@ mod tests {
             let twin = assembly.find("_fn_twin").unwrap_or_else(|| panic!("{name}: an unknown existing file asks the twin"));
             let reader = assembly.find("elephc_datafile_read").unwrap_or_else(|| panic!("{name}: data reader"));
             assert!(twin < reader, "{name}: the reader only answers what no unit can run");
+        }
+    }
+
+    /// A program that records frame arguments gives every function a hidden collector parameter,
+    /// the twin included: the routine passes it null, as it does to a unit. Left unset, a throw in
+    /// the twin walked whatever the register held and ran off memory.
+    #[test]
+    fn the_twin_is_called_with_a_null_argument_collector() {
+        for (name, clear, call) in [
+            ("macos-aarch64", "mov x3, #0", "bl _fn_twin"),
+            ("linux-aarch64", "mov x3, #0", "bl _fn_twin"),
+            ("linux-x86_64", "xor ecx, ecx", "call _fn_twin"),
+        ] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
+            let assembly = emitter.output();
+            let calls = assembly.match_indices(call).map(|(at, _)| at).collect::<Vec<_>>();
+            assert_eq!(calls.len(), 4, "{name}: probe, run, record and refusal");
+            for at in calls {
+                let cleared = assembly[..at].rfind(clear).unwrap_or_else(|| panic!("{name}: collector cleared"));
+                assert!(assembly[cleared..at].lines().count() <= 2, "{name}: cleared right before the call");
+            }
         }
     }
 }

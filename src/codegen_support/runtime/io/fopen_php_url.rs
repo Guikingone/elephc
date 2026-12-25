@@ -56,8 +56,8 @@ struct PhpUrlKeyword {
 const KEYWORDS: [PhpUrlKeyword; 9] = [
     PhpUrlKeyword { symbol: "_php_url_kw_temp", len: 4, exact: false, target: "temp" },
     PhpUrlKeyword { symbol: "_php_url_kw_memory", len: 6, exact: true, target: "memory" },
-    PhpUrlKeyword { symbol: "_php_url_kw_output", len: 6, exact: true, target: "stdout" },
-    PhpUrlKeyword { symbol: "_php_url_kw_input", len: 5, exact: true, target: "stdin" },
+    PhpUrlKeyword { symbol: "_php_url_kw_output", len: 6, exact: true, target: "output" },
+    PhpUrlKeyword { symbol: "_php_url_kw_input", len: 5, exact: true, target: "input" },
     PhpUrlKeyword { symbol: "_php_url_kw_stdin", len: 5, exact: true, target: "stdin" },
     PhpUrlKeyword { symbol: "_php_url_kw_stdout", len: 6, exact: true, target: "stdout" },
     PhpUrlKeyword { symbol: "_php_url_kw_stderr", len: 6, exact: true, target: "stderr" },
@@ -117,15 +117,33 @@ pub fn emit_fopen_php_url(emitter: &mut Emitter) {
     emitter.instruction("b __rt_fopen_php_url_ret");                            // share the common epilogue
 
     // -- standard streams: duplicate the process descriptor --
-    emitter.label("__rt_fopen_php_url_stdin");
-    emitter.instruction("mov x0, #0");                                          // php://stdin and php://input read descriptor 0
+    emitter.label("__rt_fopen_php_url_input");
+    emitter.instruction("mov x0, #0");                                          // php://input reads descriptor 0
     emitter.instruction("b __rt_fopen_php_url_dup");                            // open an owned duplicate
-    emitter.label("__rt_fopen_php_url_stdout");
-    emitter.instruction("mov x0, #1");                                          // php://stdout and php://output write descriptor 1
+    emitter.label("__rt_fopen_php_url_output");
+    emitter.instruction("mov x0, #1");                                          // php://output writes descriptor 1
     emitter.instruction("b __rt_fopen_php_url_dup");                            // open an owned duplicate
-    emitter.label("__rt_fopen_php_url_stderr");
-    emitter.instruction("mov x0, #2");                                          // php://stderr writes descriptor 2
-    emitter.instruction("b __rt_fopen_php_url_dup");                            // open an owned duplicate
+    for (label, fd) in [("stdin", 0), ("stdout", 1), ("stderr", 2)] {
+        emitter.label(&format!("__rt_fopen_php_url_{label}"));
+        emitter.instruction(&format!("mov x0, #{fd}"));                         // the standard descriptor
+        emitter.instruction("b __rt_fopen_php_url_std");                        // duplicate it and remember which it is
+    }
+
+    // -- an owned duplicate of a standard stream, stamped for stream_get_meta_data() --
+    emitter.label("__rt_fopen_php_url_std");
+    emitter.instruction("orr x9, x0, #0x10");                                   // stamp: standard-stream duplicate of this descriptor
+    emitter.instruction("str x9, [sp, #48]");                                   // keep the stamp across dup()
+    emitter.bl_c("dup");                                                        // x0 = owned duplicate descriptor (-1 on failure)
+    emitter.instruction("sxtw x0, w0");                                         // preserve a negative C int failure
+    emitter.instruction("cmp x0, #0");                                          // did the duplicate open?
+    emitter.instruction("b.lt __rt_fopen_php_url_ret");                         // failure returns -1 unchanged
+    fd_tables::emit_fd_slot_grow_address(emitter, FdTable::PhpWrapperFds, "x0", "x9");
+    emitter.instruction("mov w10, #1");                                         // php:// wrapper marker value
+    emitter.instruction("strb w10, [x9]");                                      // _php_wrapper_fds[fd] = 1
+    fd_tables::emit_fd_slot_grow_address(emitter, FdTable::StreamOrigin, "x0", "x9");
+    emitter.instruction("ldr x10, [sp, #48]");                                  // reload the stamp
+    emitter.instruction("strb w10, [x9]");                                      // _stream_origin[fd] = which standard stream
+    emitter.instruction("b __rt_fopen_php_url_ret");                            // return the duplicate
 
     // -- php://fd/N: parse N like php-src's ZEND_STRTOL(start, &end, 10) --
     emitter.label("__rt_fopen_php_url_fd");
@@ -395,15 +413,33 @@ fn emit_fopen_php_url_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jmp __rt_fopen_php_url_ret_x86");                      // share the common epilogue
 
     // -- standard streams: duplicate the process descriptor --
-    emitter.label("__rt_fopen_php_url_stdin_x86");
-    emitter.instruction("xor eax, eax");                                        // php://stdin and php://input read descriptor 0
+    emitter.label("__rt_fopen_php_url_input_x86");
+    emitter.instruction("xor eax, eax");                                        // php://input reads descriptor 0
     emitter.instruction("jmp __rt_fopen_php_url_dup_x86");                      // open an owned duplicate
-    emitter.label("__rt_fopen_php_url_stdout_x86");
-    emitter.instruction("mov eax, 1");                                          // php://stdout and php://output write descriptor 1
+    emitter.label("__rt_fopen_php_url_output_x86");
+    emitter.instruction("mov eax, 1");                                          // php://output writes descriptor 1
     emitter.instruction("jmp __rt_fopen_php_url_dup_x86");                      // open an owned duplicate
-    emitter.label("__rt_fopen_php_url_stderr_x86");
-    emitter.instruction("mov eax, 2");                                          // php://stderr writes descriptor 2
-    emitter.instruction("jmp __rt_fopen_php_url_dup_x86");                      // open an owned duplicate
+    for (label, fd) in [("stdin", 0), ("stdout", 1), ("stderr", 2)] {
+        emitter.label(&format!("__rt_fopen_php_url_{label}_x86"));
+        emitter.instruction(&format!("mov edi, {fd}"));                         // the standard descriptor
+        emitter.instruction("jmp __rt_fopen_php_url_std_x86");                  // duplicate it and remember which it is
+    }
+
+    // -- an owned duplicate of a standard stream, stamped for stream_get_meta_data() --
+    emitter.label("__rt_fopen_php_url_std_x86");
+    emitter.instruction("mov eax, edi");                                        // copy the descriptor
+    emitter.instruction("or eax, 0x10");                                        // stamp: standard-stream duplicate of this descriptor
+    emitter.instruction("mov QWORD PTR [rbp - 56], rax");                       // keep the stamp across dup()
+    emitter.instruction("call dup");                                            // eax = owned duplicate descriptor (-1 on failure)
+    emitter.instruction("movsxd rax, eax");                                     // preserve a negative C int failure
+    emitter.instruction("test rax, rax");                                       // did the duplicate open?
+    emitter.instruction("js __rt_fopen_php_url_ret_x86");                       // failure returns -1 unchanged
+    fd_tables::emit_fd_slot_grow_address(emitter, FdTable::PhpWrapperFds, "rax", "r9");
+    emitter.instruction("mov BYTE PTR [r9], 1");                                // _php_wrapper_fds[fd] = 1
+    fd_tables::emit_fd_slot_grow_address(emitter, FdTable::StreamOrigin, "rax", "r10");
+    emitter.instruction("mov r9, QWORD PTR [rbp - 56]");                        // reload the stamp
+    emitter.instruction("mov BYTE PTR [r10], r9b");                             // _stream_origin[fd] = which standard stream
+    emitter.instruction("jmp __rt_fopen_php_url_ret_x86");                      // return the duplicate
 
     // -- php://fd/N: parse N like php-src's ZEND_STRTOL(start, &end, 10) --
     emitter.label("__rt_fopen_php_url_fd_x86");

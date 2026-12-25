@@ -1373,8 +1373,10 @@ fn coerce_scalar_arg_to_param_storage_at_call(
         }
     }
     // A boxed value that may hold null at the same parameter splits on the tag: null takes the
-    // deprecation and the zero, every other value the ordinary conversion below.
+    // deprecation and the zero, every other value the ordinary conversion below. Under
+    // `strict_types=1` there is no split: php refuses the null like any other wrong type.
     if !by_reference
+        && !ctx.php_strict_types
         && sig.declared_params.get(index).copied().unwrap_or(false)
         && matches!(param_ty, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)
         && matches!(
@@ -1383,9 +1385,16 @@ fn coerce_scalar_arg_to_param_storage_at_call(
         )
         && !INTERNAL_NULL_SPLIT.with(std::cell::Cell::get)
     {
-        if let Some(label) = internal_method_label(ctx) {
+        // A check deferred past the remaining arguments splits there instead: converting the
+        // box here would leave that later check a plain scalar, so it would accept anything.
+        let check_deferred = !by_reference
+            && super::scalar_param_guards::deferred_guard_source(ctx, arg).is_some_and(|source| {
+                super::scalar_param_guards::guarded_scalar_param(ctx, sig, index, value.value, source)
+                    .is_some()
+            });
+        if let Some(label) = internal_method_label(ctx).filter(|_| !check_deferred) {
             return bind_boxed_null_to_internal_scalar_param(
-                ctx, sig, index, param_ty, &label, value, arg,
+                ctx, sig, index, param_ty, &label, value, None, arg,
             );
         }
     }
@@ -2609,7 +2618,9 @@ fn internal_method_label(ctx: &LoweringContext<'_, '_>) -> Option<String> {
         .unwrap_or_else(|| class.to_string());
     ctx.classes
         .get(declaring.as_str())
-        .is_some_and(|declaring_info| declaring_info.is_internal)
+        .is_some_and(|declaring_info| {
+            declaring_info.is_internal || crate::uri_prelude::is_internal_uri_class(&declaring)
+        })
         .then(|| format!("{}::{}", declaring, method))
 }
 
@@ -2621,7 +2632,8 @@ thread_local! {
 
 /// Binds a boxed value to an internal method's non-nullable scalar parameter: a null takes php's
 /// 8.1 deprecation and the type's zero (as a literal null does), any other value the ordinary
-/// coercion of that parameter.
+/// coercion of that parameter. `deferred` is the source of a scalar check postponed until every
+/// argument was evaluated: it runs on the non-null arm, before the conversion.
 fn bind_boxed_null_to_internal_scalar_param(
     ctx: &mut LoweringContext<'_, '_>,
     sig: &FunctionSig,
@@ -2629,6 +2641,7 @@ fn bind_boxed_null_to_internal_scalar_param(
     param_ty: &PhpType,
     label: &str,
     value: LoweredValue,
+    deferred: Option<super::scalar_param_guards::GuardSource>,
     arg: &Expr,
 ) -> LoweredValue {
     let span = Some(arg.span);
@@ -2666,9 +2679,24 @@ fn bind_boxed_null_to_internal_scalar_param(
 
     ctx.builder.position_at_end(scalar_block);
     ctx.restore_initialized_slots(split_initialized.clone());
-    INTERNAL_NULL_SPLIT.with(|flag| flag.set(true));
-    let bound = coerce_scalar_arg_to_param_storage(ctx, sig, index, value, arg);
-    INTERNAL_NULL_SPLIT.with(|flag| flag.set(false));
+    let bound = match deferred {
+        // The postponed check yields the bound `int`/`float` itself; `string` and `bool` are
+        // converted from the value it accepted. `arg` is only a position here, so the
+        // argument-time coercion (which reads its shape) does not apply.
+        Some(source) => super::scalar_param_guards::guard_scalar_param(
+            ctx, sig, index, value, source, source_span, false, &[],
+        )
+        .unwrap_or_else(|| match param_ty {
+            PhpType::Str => coerce_to_string_at_span(ctx, value, span),
+            _ => apply_scalar_param_cast(ctx, CastType::Bool, value, param_ty, span),
+        }),
+        None => {
+            INTERNAL_NULL_SPLIT.with(|flag| flag.set(true));
+            let bound = coerce_scalar_arg_to_param_storage(ctx, sig, index, value, arg);
+            INTERNAL_NULL_SPLIT.with(|flag| flag.set(false));
+            bound
+        }
+    };
     store_value_into_temp(ctx, &temp_name, param_ty.clone(), bound, source_span);
     let scalar_initialized = ctx.initialized_slots_snapshot();
     branch_to(ctx, merge_block);
@@ -3299,6 +3327,10 @@ fn param_error_text(
 ) -> (String, String) {
     let param_name = &sig.params[index].0;
     let callable = ctx.call_description.as_deref().unwrap_or("call").to_string();
+    // `ArrayObject` takes `object|array`, but php's refusal of anything else names `array`.
+    let array_object = callable.eq_ignore_ascii_case("ArrayObject::__construct") && index == 0;
+    let php_array = PhpType::php_array();
+    let declared = if array_object { &php_array } else { declared };
     // A reserved `__elephc_*` helper stands in for a builtin: php's error names the builtin and
     // its parameter and carries no userland call site.
     if let Some((builtin, Some(param))) = reserved_helper_builtin(&callable, index) {
@@ -4946,6 +4978,23 @@ pub(super) fn coerce_operands_to_params_with_checks(
         if let Some(source) = needs_guard[index] {
             emit_property_type_guards_before(ctx, index);
             let lowered = lowered_value_from_id(ctx, value);
+            // An internal method takes php's null deprecation where a user one refuses null.
+            let internal_scalar = matches!(
+                declared_param_ty,
+                PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool
+            )
+            .then(|| internal_method_label(ctx).filter(|_| !ctx.php_strict_types))
+            .flatten();
+            if let Some(label) = internal_scalar {
+                let outer_trace = ctx.binding_trace.take();
+                let bound = bind_boxed_null_to_internal_scalar_param(
+                    ctx, sig, index, declared_param_ty, &label, lowered, Some(source),
+                    &Expr::new(ExprKind::Null, guard_span),
+                );
+                ctx.binding_trace = outer_trace;
+                operands[index] = root_evaluated_call_argument(ctx, bound, Span::dummy()).value;
+                continue;
+            }
             // A refusal raised from the callee's frame lists every argument the call passed.
             let outer_trace = ctx.binding_trace.take();
             if limit >= 1 {

@@ -163,7 +163,7 @@ pub fn emit_fwrite(emitter: &mut Emitter) {
     emitter.instruction("blr x9");                                              // x0 = bytes written or -1
     emitter.instruction("b __rt_fwrite_return");                                // continue at target label
     emitter.label("__rt_fwrite_syscall");
-    emitter.syscall(4);
+    emitter.syscall_value(4);
     emitter.label("__rt_fwrite_return");
     emitter.instruction("str x0, [sp, #16]");                                   // preserve the byte count or failure across output retirement
     emitter.instruction("ldr x0, [sp, #24]");                                   // load the independent user-filter output owner

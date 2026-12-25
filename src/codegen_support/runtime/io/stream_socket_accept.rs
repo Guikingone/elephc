@@ -116,7 +116,7 @@ pub fn emit_stream_socket_accept(emitter: &mut Emitter) {
     emitter.instruction("mov x3, #0");                                          // no exceptfds
     emitter.instruction("add x4, sp, #184");                                    // pointer to the timeout struct
     emitter.instruction("mov x5, #0");                                          // signal mask pointer (NULL); ignored by macOS select
-    emitter.syscall(93);
+    emitter.syscall_value(93);
     emitter.instruction("cmp x0, #0");                                          // did select fail or time out?
     emitter.instruction("b.le __rt_ssa_fail_clear");                            // 0 = timeout, <0 = error → report failure
 

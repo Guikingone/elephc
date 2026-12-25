@@ -105,10 +105,10 @@ pub(super) fn any_by_reference(
 }
 
 /// Declares the selection alias (and the write-back flag a property place owes) of every queried
-/// argument, and records it on the callback so the invocation retires it. Runs before the call
+/// argument, and records it in `aliases` so the invocation retires it. Runs before the call
 /// branches on the modes: the exceptional edge reads the flags on both paths.
 pub(super) fn declare_selections(
-    ctx: &mut LoweringContext<'_, '_>, callback: &mut RootedDescriptorCallback,
+    ctx: &mut LoweringContext<'_, '_>, aliases: &mut Vec<SelectionAlias>,
     args: &[Expr], modes: Vec<Option<LoweredValue>>,
 ) -> Vec<Option<SelectionArgument>> {
     modes.into_iter().zip(args).map(|(mode, arg)| mode.map(|by_reference| {
@@ -123,7 +123,7 @@ pub(super) fn declare_selections(
             SelectionWriteBack { place: place.clone(), flag }
         });
         let flag = write_back.as_ref().map(|wb| wb.flag.clone());
-        callback.selection_aliases.push(SelectionAlias {
+        aliases.push(SelectionAlias {
             alias: alias.clone(), span: arg.span, write_back, by_reference,
         });
         SelectionArgument { by_reference, alias, flag }
@@ -175,7 +175,7 @@ pub(super) fn note_selection_cell_live(ctx: &mut LoweringContext<'_, '_>, alias:
 
 /// Converts the typed local array an element argument (`$a[0]`, `$a[0][1]`) belongs to to boxed
 /// element storage, as a direct by-reference call does before it takes the element's address.
-fn widen_element_root_local(ctx: &mut LoweringContext<'_, '_>, arg: &Expr) {
+pub(super) fn widen_element_root_local(ctx: &mut LoweringContext<'_, '_>, arg: &Expr) {
     let mut place = arg;
     while let ExprKind::NamedArg { value, .. } = &place.kind { place = value; }
     if !matches!(place.kind, ExprKind::ArrayAccess { .. }) { return; }

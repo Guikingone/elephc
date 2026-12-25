@@ -322,7 +322,8 @@ return get_parent_class();"#,
         values.output,
         "EvalNoArgClassBase:EvalNoArgClassParent:EvalNoArgClassBase:EvalNoArgClassParent:EvalNoArgClassChild:EvalNoArgClassBase:Error:get_class() without arguments must be called from within a class:"
     );
-    assert_eq!(values.get(result), FakeValue::String(String::new()));
+    // `get_parent_class()` outside a class returns `false` in php.
+    assert_eq!(values.get(result), FakeValue::Bool(false));
 }
 /// Verifies eval `get_parent_class()` reads object and class-string parents by callable.
 #[test]

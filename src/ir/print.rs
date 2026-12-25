@@ -317,6 +317,13 @@ fn print_immediate(out: &mut String, data: &DataPool, immediate: &Immediate) {
             if let crate::ir::RuntimeCallTarget::ReferencePropertyCoerce { class_id, slot, is_static } = target {
                 let _ = write!(out, " class={class_id} slot={slot} static={is_static}");
             }
+            if let crate::ir::RuntimeCallTarget::ConstructorParameterIsByRef { position, name, kept } = target {
+                match name {
+                    Some(name) => { let _ = write!(out, " name=data#{}", name.as_raw()); }
+                    None => { let _ = write!(out, " position={position}"); }
+                }
+                if *kept { let _ = write!(out, " kept"); }
+            }
             if let crate::ir::RuntimeCallTarget::ProfiledFunction { target, strict_types, arguments, .. } = target {
                 if *arguments == crate::ir::RuntimeArgumentLayout::IndexedArray {
                     let _ = write!(out, " arguments=indexed-array");

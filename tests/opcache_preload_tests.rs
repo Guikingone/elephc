@@ -180,6 +180,11 @@ fn run_binary_with_env(bin: &Path, name: &str, value: &str) -> String {
 /// their own program rather than `PROBE`, because what they check is what the ENTRY script can
 /// see — not what `opcache_get_status()` reports about it.
 fn compile_source(dir: &Path, stem: &str, source: &str, ini: &[String]) -> PathBuf {
+    compile_source_with(dir, stem, source, ini, &[])
+}
+
+/// [`compile_source`] with extra compiler flags before the `--ini` assignments.
+fn compile_source_with(dir: &Path, stem: &str, source: &str, ini: &[String], flags: &[&str]) -> PathBuf {
     let php = dir.join(format!("{}.php", stem));
     fs::write(&php, source).unwrap();
     let mut cmd = Command::new(elephc_bin());
@@ -188,6 +193,7 @@ fn compile_source(dir: &Path, stem: &str, source: &str, ini: &[String]) -> PathB
     cmd.env("ELEPHC_RUNTIME_CACHE_DIR", crate::shared_runtime_cache_dir());
     cmd.current_dir(dir);
     cmd.arg(&php);
+    cmd.args(flags);
     for assignment in ini {
         cmd.arg("--ini").arg(assignment);
     }
@@ -786,6 +792,8 @@ echo json_encode(load("$dir/other.php")), "\n";
     cmd.env("XDG_CACHE_HOME", dir.join("cache-root"));
     cmd.current_dir(&dir);
     cmd.arg(dir.join("main.php"));
+    // The program includes paths only known at run time, which needs the interpreter.
+    cmd.arg("--with-eval");
     cmd.arg("--ini").arg("opcache.enable_cli=1");
     cmd.arg("--ini").arg(format!("opcache.preload={}", dir.join("preload.php").display()));
     let output = cmd.output().expect("failed to spawn elephc");
@@ -878,6 +886,8 @@ echo eval('return "e";'), "\n";
     cmd.env("XDG_CACHE_HOME", dir.join("cache-root"));
     cmd.current_dir(&dir);
     cmd.arg(dir.join("main.php"));
+    // The program includes paths only known at run time, which needs the interpreter.
+    cmd.arg("--with-eval");
     cmd.arg("--ini").arg("opcache.enable_cli=1");
     cmd.arg("--ini").arg(format!("opcache.preload={}", dir.join("preload.php").display()));
     let output = cmd.output().expect("failed to spawn elephc");
@@ -1122,19 +1132,14 @@ fn assert_preload_script_class_list_is_compiled(with_require: bool) {
     assert_eq!(run_binary(&dir.join("user")), "matched\n");
 }
 
-/// A class file the preload names only through the `$classes[]` string list stays compiler-included
-/// when a generated service factory reaches it through `include_once`.
+/// A class file the preload names only through the `$classes[]` string list is not loaded by the
+/// preload, so the `include_once` of a generated service factory runs it, once, as php does.
 ///
-/// Symfony's dumped container factories `include_once` the service class file. When that class is
-/// named by the preload's `$classes[]` list (in a file the preload script requires, as Symfony's
-/// preload does), the compiler takes its declarations from the preload graph; the file must then
-/// be marked compiler-included so the interpreter skips the factory's `include_once`. Without the
-/// mark the include executed the file through eval, and the class it declared shadowed the AOT
-/// class in the interpreter: the dev container then reflected `HelloController::home` as
-/// non-public and every route returned 500. The top-level marker here shows whether the runtime
-/// include ran; the reflection line shows the class remains usable and public.
+/// MEASURED with `php -n -d opcache.enable_cli=1 -d opcache.preload=preload.php`: the preload
+/// script only builds an array of names, the file's top-level `X` is printed by the runtime
+/// include, and the class is then usable and public.
 #[test]
-fn a_class_file_named_by_the_preload_list_is_not_reincluded_at_runtime() {
+fn a_class_file_the_preload_only_names_runs_at_its_first_include_once() {
     let dir = make_test_dir("opcache_preload_class_include_once");
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"Lib\\Ext\\":"src/"}}}"#).unwrap();
@@ -1164,7 +1169,7 @@ fn a_class_file_named_by_the_preload_list_is_not_reincluded_at_runtime() {
             format!("opcache.preload={}", preload.display()),
         ],
     );
-    assert_eq!(run_binary(&bin), "public:v\n");
+    assert_eq!(run_binary(&bin), "Xpublic:v\n");
 }
 
 /// A function declared after the class in a file the preload script names only as a class string
@@ -1190,7 +1195,7 @@ fn a_function_declared_in_a_class_file_named_by_the_preload_list_is_callable() {
     )
     .unwrap();
     fs::write(&lib, "<?php\nrequire __DIR__ . '/classes.php';\n").unwrap();
-    let bin = compile_source(
+    let bin = compile_source_with(
         &dir,
         "user",
         r#"<?php
@@ -1205,6 +1210,8 @@ echo eval($argc > 0 ? $code : 'return "";');
             "opcache.enable_cli=1".to_string(),
             format!("opcache.preload={}", lib.display()),
         ],
+        // The eval of a computed string needs the interpreter.
+        &["--with-eval"],
     );
     assert_eq!(run_binary(&bin), "fn|yes|no|yes");
 }

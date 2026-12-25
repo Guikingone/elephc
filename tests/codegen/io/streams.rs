@@ -4020,9 +4020,10 @@ fn test_stream_socket_server_by_ref_error_outputs_are_declared() {
 $server = stream_socket_server("tcp://127.0.0.1:0", $errno, $errstr);
 echo is_resource($server) ? "ok" : "fail";
 echo ":", $errno === null && $errstr === null ? "unset" : "set";
+echo ":", var_export($errno, true), ":", var_export($errstr, true);
 "#,
     );
-    assert_eq!(out, "ok:unset");
+    assert_eq!(out, "ok:set:0:''");
 }
 
 /// Verifies compiled PHP output for stream socket client connects to server.
@@ -10268,4 +10269,87 @@ for ($k = 0; $k < 6; $k++) {
         "ab|ab|ab\nabcd|abcdef|abcdef\n[bcdefgh][cdefgh]8\n[bcd][cde]3\n[][]0\n[bcdefgh][cdefgh]8\n\
          [stream_get_contents(): Argument #2 ($length) must be greater than or equal to -1[V8\n[bcdefgh][cdefgh]8\n"
     );
+}
+
+/// A wait cut short by a signal answers false and leaves the sets alone, as PHP does. Darwin's
+/// failed `select` returned the errno, so it answered `int(4)` and a console prompt took the
+/// interruption for ready input and blocked on the read.
+#[test]
+fn test_stream_select_interrupted_by_a_signal_is_false() {
+    let out = compile_and_run(
+        r#"<?php
+pcntl_async_signals(true);
+pcntl_signal(SIGALRM, function () { echo "alarm\n"; });
+$pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+$read = [$pair[0]];
+$none = [];
+pcntl_alarm(1);
+var_dump(@stream_select($read, $none, $none, 5));
+echo count($read), "\n";
+"#,
+    );
+    assert_eq!(out, "alarm\nbool(false)\n1\n");
+}
+
+/// The interrupted wait also says why, with PHP's warning.
+#[test]
+fn test_stream_select_interrupted_by_a_signal_warns() {
+    let out = compile_and_run_capture(
+        r#"<?php
+pcntl_async_signals(true);
+pcntl_signal(SIGALRM, function () {});
+$pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+$read = [$pair[0]];
+$none = [];
+pcntl_alarm(1);
+var_dump(stream_select($read, $none, $none, 5));
+"#,
+    );
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert!(
+        out.stderr.contains("Warning: stream_select(): Unable to select [4]: Interrupted system call (max_fd="),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(out.stdout, "bool(false)\n");
+}
+
+/// A write the kernel refuses is false: Darwin answered the errno, here `int(9)`, as if nine
+/// bytes had been written.
+#[test]
+fn test_fwrite_refused_by_the_kernel_is_false() {
+    let out = compile_and_run(
+        r#"<?php
+file_put_contents('ro.txt', 'x');
+$h = fopen('ro.txt', 'r');
+var_dump(@fwrite($h, "0123456789ab"));
+"#,
+    );
+    assert_eq!(out, "bool(false)\n");
+}
+
+/// Verifies `stream_get_meta_data()` describes STDIN, STDOUT, STDERR and their `php://`
+/// duplicates as php does, and a plain file reopened on descriptor 0 as a plain file.
+/// Symfony's hidden prompt only checks for a pending Ctrl-C when STDIN's `uri` is
+/// `php://stdin`.
+#[test]
+fn test_stream_get_meta_data_describes_the_standard_streams() {
+    let out = compile_and_run(
+        r#"<?php
+foreach ([STDIN, STDOUT, STDERR] as $h) {
+    $m = stream_get_meta_data($h);
+    echo implode(' ', array_keys($m)), "\n";
+    echo $m['wrapper_type'], ' ', $m['stream_type'], ' ', $m['mode'], ' ', var_export($m['seekable'], true), ' ', $m['uri'], "\n";
+}
+foreach (['php://stdin' => 'r', 'php://stdout' => 'w', 'php://stderr' => 'w'] as $url => $mode) {
+    $m = stream_get_meta_data(fopen($url, $mode));
+    echo $m['wrapper_type'], ' ', $m['stream_type'], ' ', var_export($m['seekable'], true), ' ', $m['uri'], "\n";
+}
+file_put_contents('meta.txt', 'x');
+fclose(STDIN);
+$m = stream_get_meta_data(fopen('meta.txt', 'r'));
+echo $m['wrapper_type'], ' ', $m['stream_type'], ' ', var_export($m['seekable'], true), "\n";
+"#,
+    );
+    assert_eq!(out, "timed_out blocked eof wrapper_type stream_type mode unread_bytes seekable uri\nPHP STDIO rb false php://stdin\ntimed_out blocked eof wrapper_type stream_type mode unread_bytes seekable uri\nPHP STDIO wb false php://stdout\ntimed_out blocked eof wrapper_type stream_type mode unread_bytes seekable uri\nPHP STDIO wb false php://stderr\nPHP STDIO false php://stdin\nPHP STDIO false php://stdout\nPHP STDIO false php://stderr\nplainfile STDIO true\n");
 }

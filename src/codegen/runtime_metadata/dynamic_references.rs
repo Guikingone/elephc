@@ -256,6 +256,84 @@ fn scan_referenced_class_name_lookup_builtin_names(module: &Module) -> HashSet<S
     names
 }
 
+/// Memoized: answered from the module while its bodies are live, served from the memo after.
+pub(in crate::codegen) fn referenced_class_relation_class_names(module: &Module) -> HashSet<String> {
+    (*module.scan_memo("dynamic_references::referenced_class_relation_class_names", || scan_referenced_class_relation_class_names(module))).clone()
+}
+
+/// Returns the classes a class-NAME subject of `is_a()` / `is_subclass_of()` must resolve.
+///
+/// The runtime relation reads the compiled class table, so a class nothing else references
+/// would answer false. A literal target needs only the classes related to it; a runtime target
+/// needs every class a dynamic `instanceof` would.
+fn scan_referenced_class_relation_class_names(module: &Module) -> HashSet<String> {
+    let mut targets = HashSet::default();
+    let mut any_target = false;
+    for function in module.scan_bodies("runtime_metadata/dynamic_references.rs#5") {
+        for inst in &function.instructions {
+            let exact_allowed_by_default = match typed_builtin_target(inst) {
+                Some(crate::ir::RuntimeFnId::IsA) => false,
+                Some(crate::ir::RuntimeFnId::IsSubclassOf) => true,
+                _ => continue,
+            };
+            let (Some(subject), Some(target)) = (inst.operands.first(), inst.operands.get(1))
+            else {
+                continue;
+            };
+            let strings_allowed = match inst.operands.get(2) {
+                Some(flag) => !is_const_false(function, *flag),
+                None => exact_allowed_by_default,
+            };
+            let name_subject = function.value(*subject).is_some_and(|value| matches!(
+                value.php_type.codegen_repr(),
+                PhpType::Str | PhpType::Mixed | PhpType::Union(_)
+            ));
+            if !strings_allowed || !name_subject {
+                continue;
+            }
+            match const_string_value(module, function, *target) {
+                Some(target) => {
+                    targets.insert(php_symbol_key(target.trim_start_matches('\\')));
+                }
+                None => any_target = true,
+            }
+        }
+    }
+    if any_target {
+        return super::classes::dynamic_instanceof_class_names(module);
+    }
+    let mut names = HashSet::default();
+    if targets.is_empty() {
+        return names;
+    }
+    for name in super::classes::dynamic_instanceof_class_names(module) {
+        let mut current = Some(name.as_str());
+        while let Some(class_name) = current {
+            let Some(info) = module.class_infos.get(class_name) else {
+                break;
+            };
+            if targets.contains(&php_symbol_key(class_name))
+                || info.interfaces.iter().any(|interface| targets.contains(&php_symbol_key(interface)))
+            {
+                names.insert(name.clone());
+                break;
+            }
+            current = info.parent.as_deref();
+        }
+    }
+    names
+}
+
+/// Returns whether `value` is the constant `false`.
+fn is_const_false(function: &Function, value: crate::ir::ValueId) -> bool {
+    let Some(ValueDef::Instruction { inst, .. }) = function.value(value).map(|value| value.def.clone()) else {
+        return false;
+    };
+    function.instruction(inst).is_some_and(|inst| {
+        inst.op == Op::ConstBool && matches!(inst.immediate, Some(Immediate::Bool(false)))
+    })
+}
+
 /// Returns whether an instruction is a class-name lookup builtin call.
 pub(in crate::codegen) fn is_class_name_lookup_builtin(inst: &crate::ir::Instruction) -> bool {
     typed_builtin_target(inst).is_some_and(|target| target.is_class_name_lookup())

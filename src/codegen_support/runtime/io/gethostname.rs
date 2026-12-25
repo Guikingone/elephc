@@ -48,7 +48,7 @@ pub fn emit_gethostname(emitter: &mut Emitter) {
         emitter.instruction("add x3, sp, #8");                                  // &length
         emitter.instruction("mov x4, #0");                                      // newp = NULL
         emitter.instruction("mov x5, #0");                                      // newlen = 0
-        emitter.syscall(202);
+        emitter.syscall_value(202);
         emitter.instruction("cmn x0, #1");                                      // did sysctl fail (-1)?
         emitter.instruction("b.eq __rt_gethostname_fail");                      // report an empty name on failure
         emitter.instruction("ldr x2, [sp, #8]");                                // returned length, including the NUL

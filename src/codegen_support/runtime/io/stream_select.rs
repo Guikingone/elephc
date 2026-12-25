@@ -26,6 +26,7 @@ use crate::codegen_support::{emit::Emitter, platform::{Arch, Platform}};
 ///         x86_64  rdi/rsi/rdx = read/write/except arrays, rcx = seconds, r8 = microseconds
 /// Output: the count of ready descriptors, or -1 on failure
 pub fn emit_stream_select(emitter: &mut Emitter) {
+    super::stream_select_warning::emit_stream_select_failed(emitter);
     if emitter.target.arch == Arch::X86_64 {
         emit_stream_select_linux_x86_64(emitter);
         return;
@@ -73,6 +74,20 @@ pub fn emit_stream_select(emitter: &mut Emitter) {
     emitter.instruction("add x4, sp, #48");                                     // timeout struct pointer
     emitter.instruction("mov x5, #0");                                          // signal mask pointer (NULL); ignored by macOS select
     emitter.syscall(93);
+    if emitter.platform.needs_cmp_before_error_branch() {
+        emitter.instruction("cmp x0, #0");                                        // Linux answers -errno
+    }
+    emitter.instruction(&emitter.platform.branch_on_syscall_success("__rt_stream_select_waited")); // a ready count unless the wait failed
+    if linux {
+        emitter.instruction("neg x0, x0");                                      // errno of the refused wait
+    }
+    emitter.instruction("ldr x1, [sp, #24]");                                   // read bitmap, untouched by a failed call
+    emitter.instruction("ldr x9, [sp, #32]");                                   // write bitmap
+    emitter.instruction("orr x1, x1, x9");                                      // union of the descriptors waited on
+    emitter.instruction("ldr x9, [sp, #40]");                                   // except bitmap
+    emitter.instruction("orr x1, x1, x9");                                      // union of the descriptors waited on
+    emitter.instruction("bl __rt_stream_select_failed");                        // raise the warning and answer -1
+    emitter.label("__rt_stream_select_waited");
     emitter.instruction("str x0, [sp, #64]");                                   // save the ready descriptor count
 
     for (arr_off, fds_off, suffix) in [(0, 24, "r"), (8, 32, "w"), (16, 40, "e")] {
@@ -288,6 +303,15 @@ fn emit_stream_select_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("xor r9d, r9d");                                        // signal mask pointer (NULL)
     emitter.instruction("mov eax, 270");                                        // Linux x86_64 syscall 270 = pselect6
     emitter.instruction("syscall");                                             // wait for descriptor readiness
+    emitter.instruction("test rax, rax");                                       // did the wait fail?
+    emitter.instruction("jns __rt_stream_select_waited");                       // no: rax counts ready descriptors
+    emitter.instruction("neg rax");                                             // errno of the refused wait
+    emitter.instruction("mov rdi, rax");                                        // first argument: errno
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 32]");                       // read bitmap, untouched by a failed call
+    emitter.instruction("or rsi, QWORD PTR [rbp - 40]");                        // add the write bitmap
+    emitter.instruction("or rsi, QWORD PTR [rbp - 48]");                        // add the except bitmap
+    emitter.instruction("call __rt_stream_select_failed");                      // raise the warning and answer -1
+    emitter.label("__rt_stream_select_waited");
     emitter.instruction("mov QWORD PTR [rbp - 72], rax");                       // save the ready descriptor count
 
     for (arr_off, fds_off, suffix) in [(8, 32, "r"), (16, 40, "w"), (24, 48, "e")] {

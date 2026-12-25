@@ -249,6 +249,14 @@ pub(super) fn lower_scalar_cast_value(
         value
     };
     let source_type = ctx.builder.value_php_type(value.value);
+    // `__toString()` can throw, and an owned object operand (an `instanceof`-narrowed `mixed`
+    // local is a retained unbox) has no owner the unwinder sees: root it for the call.
+    if matches!(target, CastType::String)
+        && matches!(source_type.codegen_repr(), PhpType::Object(_))
+        && ctx.value_needs_release_after_use(value)
+    {
+        return crate::ir_lower::expr::coerce_to_string_at_span(ctx, value, Some(expr.span));
+    }
     let php_type = cast_php_type(target, &source_type);
     let result = ctx.emit_value(
         Op::Cast,

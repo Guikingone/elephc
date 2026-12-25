@@ -46,6 +46,34 @@ pub(super) fn patch_builtin_spl_storage_signatures(checker: &mut Checker) {
             }
         }
     }
+    // `ArrayIterator`'s `array` takes the same boxed contract (without objects, which its body
+    // does not wrap). `ArrayObject::getIterator()` hands it a hash, which otherwise specialized
+    // the parameter to a raw hash no runtime check guards: a `mixed` string reaching it raised
+    // the unboxing's `Value must be of type array` instead of the constructor's `TypeError`.
+    // Every class inheriting the constructor holds its own copy of the signature.
+    let construct_key = php_symbol_key("__construct");
+    for class_info in checker.classes.values_mut() {
+        if class_info
+            .method_impl_classes
+            .get(&construct_key)
+            .is_none_or(|class| class != "ArrayIterator")
+        {
+            continue;
+        }
+        if let Some((_, ty)) = class_info
+            .methods
+            .get_mut(&construct_key)
+            .and_then(|sig| sig.params.first_mut())
+        {
+            *ty = PhpType::Union(vec![
+                PhpType::Array(Box::new(PhpType::Mixed)),
+                PhpType::AssocArray {
+                    key: Box::new(PhpType::Mixed),
+                    value: Box::new(PhpType::Mixed),
+                },
+            ]);
+        }
+    }
     // These synthetic snapshot bodies return named entries, including inherited variants.
     // `SplObjectStorage::__serialize()` is not among them: it returns PHP's positional
     // `[[object, info, ...], members]` wire shape, which keeps its declared `array` type.

@@ -272,3 +272,25 @@ fn test_callable_static_store_without_previous_owner_only_publishes() {
         "no stack bracket is needed when there is no release call"
     );
 }
+
+/// A slot past the 12-bit scaled immediate is reached by advancing the address: the preload
+/// activation record of the Symfony Demo holds more than 4095 cells and failed to assemble.
+#[test]
+fn test_symbol_offsets_past_the_immediate_range_advance_the_address() {
+    let mut emitter = test_emitter();
+    emit_store_reg_to_symbol(&mut emitter, "x10", "_cells", 32760);
+    emit_load_symbol_to_reg(&mut emitter, "x10", "_cells", 33880);
+    emit_store_reg_to_symbol(&mut emitter, "x10", "_cells", 32768);
+    let asm = emitter.output();
+    assert!(asm.contains("str x10, [x9, #32760]"), "{asm}");
+    assert!(asm.contains("add x9, x9, #8, lsl #12\n") && asm.contains("add x9, x9, #1112\n"), "{asm}");
+    assert!(asm.contains("ldr x10, [x9]\n") && asm.contains("str x10, [x9]\n"), "{asm}");
+    assert!(!asm.contains("#33880") && !asm.contains("#32768"), "{asm}");
+
+    let mut emitter = test_emitter();
+    emit_store_imm_to_symbol(&mut emitter, "_cells", 32768, 1);
+    emit_load_extern_symbol_to_reg(&mut emitter, "w10", "_cells", 16384);
+    emit_load_symbol_to_reg(&mut emitter, "x10", "_cells", 260);
+    let asm = emitter.output();
+    assert!(!asm.contains("#32768]") && !asm.contains("#16384]") && !asm.contains("#260]"), "{asm}");
+}
