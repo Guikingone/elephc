@@ -75,13 +75,16 @@ fn test_new_defers_a_class_only_the_include_declares() {
 /// `loaded;Error: Class "NoSuchClassAnywhere" not found;done` and exits 0, because the Error is
 /// catchable. A deferral that answered "constructed" here would be worse than the refusal it
 /// replaces.
+// The call between the assignment and the include keeps the path computed: a straight-line path
+// is compiled as a literal include, and a computed one needs the interpreter.
 #[test]
 fn test_a_class_that_exists_nowhere_still_raises_phps_runtime_error() {
+    let _eval = with_eval();
     let out = compile_and_run_files(
         &[
             (
                 "main.php",
-                "<?php\n$name = \"piece\" . \".php\";\ninclude $name;\ntry {\n    $x = new NoSuchClassAnywhere();\n    echo \"constructed\";\n} catch (\\Throwable $e) {\n    echo get_class($e), \": \", $e->getMessage();\n}\necho \";done\";\n",
+                "<?php\n$name = \"piece\" . \".php\";\nclearstatcache();\ninclude $name;\ntry {\n    $x = new NoSuchClassAnywhere();\n    echo \"constructed\";\n} catch (\\Throwable $e) {\n    echo get_class($e), \": \", $e->getMessage();\n}\necho \";done\";\n",
             ),
             (
                 "piece.php",
