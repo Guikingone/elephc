@@ -689,9 +689,8 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
             if bare == "passthru" && args.len() == 2 {
                 record_name(usage, crate::exec_prelude::EXEC_FULL_NAME);
             }
-            // The long forms of `fputcsv()` (`$escape`, `$eol`) and `fgetcsv()` (`$enclosure`,
-            // `$escape`) are lowered to their prelude helpers; the native runtimes know only the
-            // default dialect.
+            // `fputcsv()` over fields that are not all strings, and the `$enclosure` / `$escape`
+            // forms of `fgetcsv()`, are lowered to their prelude adapters.
             if bare == "fputcsv" {
                 record_name(usage, crate::csv_prelude::FPUTCSV_FULL_NAME);
             }
@@ -700,9 +699,7 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
                 record_name(usage, helper);
             }
             if bare == "fgetcsv" && args.len() >= 4 {
-                record_name(usage, crate::csv_prelude::FGETCSV_FULL_NAME);
-                // Its first line is read through the length form of `fgets()`.
-                record_name(usage, crate::stream_args_prelude::FGETS_LENGTH_NAME);
+                record_name(usage, crate::csv_prelude::FGETCSV_BLANK_NAME);
             }
             // Every `stream_select()` call is lowered to its prelude helper, which accepts null,
             // hash and boxed arrays and keeps the ready entries' keys.
