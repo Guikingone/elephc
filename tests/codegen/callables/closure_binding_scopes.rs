@@ -295,3 +295,40 @@ echo $fn->call($box, $arr["k"], 0), var_export($arr["k"], true), "\n";
         out.stderr
     );
 }
+
+/// Every scope spelling a bind accepts picks the entry compiled for that class through the
+/// family's table: null, "static", names, objects, a child, a rebound closure, a class declared
+/// conditionally and private writes. Expected output is php's.
+#[test]
+fn test_runtime_closure_scope_table_follows_php() {
+    let out = compile_and_run(
+        r#"<?php
+class Vault { private string $secret = "vault"; public int $n = 1; }
+class Other { private string $secret = "other"; }
+class Child extends Vault {}
+function scope_of(int $i): mixed {
+    $list = [null, "static", "Vault", "Other", new Other(), "Child"];
+    return $list[$i];
+}
+$read = function () { try { return $this->secret; } catch (Error $e) { return "denied"; } };
+for ($i = 0; $i < 6; $i++) {
+    echo $i, " ", Closure::bind($read, new Vault(), scope_of($i + $argc - 1))(), "\n";
+}
+$first = Closure::bind($read, new Vault(), Vault::class);
+$second = Closure::bind($first, new Other(), scope_of($argc + 2));
+$third = Closure::bind($second, new Vault(), scope_of($argc + 1));
+echo $first(), " ", $second(), " ", $third(), "\n";
+if ($argc > 0) { class Late { private string $secret = "late"; } }
+$late = Closure::bind($read, new Late(), "La" . ($argc > 0 ? "te" : ""));
+echo $late(), "\n";
+$write = function (array $props, object $o) { foreach ($props as $k => $v) { $o->$k = $v; } };
+foreach (["Vault", "Child"] as $c) {
+    $o = new $c();
+    $w = Closure::bind($write, null, $c);
+    $w(["n" => 5], $o);
+    echo $c, " ", Closure::bind($read, $o, Vault::class)(), " ", $o->n, "\n";
+}
+"#,
+    );
+    assert_eq!(out, "0 denied\n1 denied\n2 vault\n3 denied\n4 denied\n5 denied\nvault other vault\nlate\nVault vault 5\nChild vault 5\n");
+}

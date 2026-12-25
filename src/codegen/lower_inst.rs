@@ -202,6 +202,7 @@ pub(in crate::codegen) use builtins::arrays::union_type_guard::emit_shared_type_
 pub(in crate::codegen) use objects::emit_pending_property_guard_helpers;
 pub(in crate::codegen) use builtins::eval::emit_shared_eval_registration_helper;
 pub(in crate::codegen) use objects::emit_reflection_class_table;
+pub(in crate::codegen) use core_closures::emit_static_closure_descriptor;
 pub(in crate::codegen) use objects::emit_dynamic_new_too_few_routine;
 pub(in crate::codegen) use builtins::eval::emit_shared_eval_status_fail_cells_body;
 pub(in crate::codegen) use conversions::{

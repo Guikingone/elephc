@@ -1302,3 +1302,29 @@ fn test_runtime_class_like_redeclaration_is_an_uncatchable_fatal_per_kind() {
         );
     }
 }
+
+/// A frame of a namespaced function declared in an included file shows the PHP name, not the
+/// include-variant symbol it is compiled under. The expected output is `php -n`'s.
+#[test]
+fn test_backtrace_names_a_namespaced_included_function_as_php_does() {
+    let out = compile_and_run_files(
+        &[
+            (
+                "piece.php",
+                r#"<?php
+namespace Probe\Deep;
+function name(): void { echo debug_backtrace()[0]['function'], "\n"; }
+"#,
+            ),
+            (
+                "main.php",
+                r#"<?php
+include __DIR__ . '/piece.php';
+\Probe\Deep\name();
+"#,
+            ),
+        ],
+        "main.php",
+    );
+    assert_eq!(out, "Probe\\Deep\\name\n");
+}

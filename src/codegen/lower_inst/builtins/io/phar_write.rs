@@ -58,11 +58,58 @@ pub(crate) fn lower_file_put_contents(
     };
     // `$flags` (FILE_APPEND / LOCK_EX); both helpers read it from x5 / r8.
     let flags = inst.operands.get(2).copied();
+    let staged = stage_boxed_data(ctx, data)?;
     match ctx.emitter.target.arch {
-        Arch::AArch64 => lower_file_put_contents_arm64(ctx, path, data, flags, helper)?,
-        Arch::X86_64 => lower_file_put_contents_x86_64(ctx, path, data, flags, helper)?,
+        Arch::AArch64 => lower_file_put_contents_arm64(ctx, path, data, staged, flags, helper)?,
+        Arch::X86_64 => lower_file_put_contents_x86_64(ctx, path, data, staged, flags, helper)?,
+    }
+    if staged {
+        release_staged_data(ctx);
     }
     store_byte_count_or_false(ctx, inst)
+}
+
+/// Casts a boxed `$data` before the other arguments are staged and keeps the string on the
+/// temporary stack, returning whether it did. The cast answers a copy the caller owns for a
+/// boxed string or object, so it has to be released once the bytes are written.
+fn stage_boxed_data(ctx: &mut FunctionContext<'_>, data: ValueId) -> Result<bool> {
+    let boxed = matches!(
+        ctx.value_php_type(data)?.codegen_repr(),
+        crate::types::PhpType::Mixed | crate::types::PhpType::Union(_)
+    );
+    if boxed {
+        load_string_to_result(ctx, data, "file_put_contents data")?;
+        let (pointer, length) = abi::string_result_regs(ctx.emitter);
+        abi::emit_push_reg_pair(ctx.emitter, pointer, length);
+    }
+    Ok(boxed)
+}
+
+/// Loads `$data` into the string result registers: the staged copy, `depth` bytes below the top
+/// of the temporary stack, when `stage_boxed_data` made one.
+pub(super) fn load_data_string(
+    ctx: &mut FunctionContext<'_>,
+    data: ValueId,
+    staged: Option<usize>,
+) -> Result<()> {
+    let Some(depth) = staged else {
+        return load_string_to_result(ctx, data, "file_put_contents data");
+    };
+    let (pointer, length) = abi::string_result_regs(ctx.emitter);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, pointer, depth);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, length, depth + 8);
+    Ok(())
+}
+
+/// Releases the staged `$data` string (scratch and literal bytes are ignored by the helper) and
+/// keeps the writer's byte count in the integer result register.
+fn release_staged_data(ctx: &mut FunctionContext<'_>) {
+    let result = abi::int_result_reg(ctx.emitter);
+    abi::emit_push_reg(ctx.emitter, result);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, result, 16);
+    abi::emit_call_label(ctx.emitter, "__rt_heap_free_safe");
+    abi::emit_pop_reg(ctx.emitter, result);
+    abi::emit_release_temporary_stack(ctx.emitter, 16);
 }
 
 /// Stores a `file_put_contents()` result: the helper's byte count, or php's `false` for the
@@ -120,6 +167,7 @@ pub(super) fn lower_literal_phar_file_put_contents(
     path: &str,
     data: ValueId,
 ) -> Result<()> {
+    let staged = stage_boxed_data(ctx, data)?;
     if !emit_phar_write_open_for_literal(ctx, path)? {
         match ctx.emitter.target.arch {
             Arch::AArch64 => {
@@ -129,12 +177,15 @@ pub(super) fn lower_literal_phar_file_put_contents(
                 ctx.emitter.instruction("mov rax, -1");                         // unresolved phar write target returns failure
             }
         }
+        if staged {
+            release_staged_data(ctx);
+        }
         return store_byte_count_or_false(ctx, inst);
     }
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             abi::emit_push_reg(ctx.emitter, "x0");
-            load_string_to_result(ctx, data, "file_put_contents phar data")?;
+            load_data_string(ctx, data, staged.then_some(16))?;
             abi::emit_pop_reg(ctx.emitter, "x0");
             abi::emit_push_reg(ctx.emitter, "x0");
             abi::emit_call_label(ctx.emitter, "__rt_phar_write_append");
@@ -146,7 +197,7 @@ pub(super) fn lower_literal_phar_file_put_contents(
         }
         Arch::X86_64 => {
             abi::emit_push_reg(ctx.emitter, "rax");
-            load_string_to_result(ctx, data, "file_put_contents phar data")?;
+            load_data_string(ctx, data, staged.then_some(16))?;
             ctx.emitter.instruction("mov rsi, rax");                            // pass the entry payload pointer to the phar writer
             abi::emit_pop_reg(ctx.emitter, "rdi");
             abi::emit_push_reg(ctx.emitter, "rdi");
@@ -156,6 +207,9 @@ pub(super) fn lower_literal_phar_file_put_contents(
             abi::emit_call_label(ctx.emitter, "__rt_phar_write_finalize");
             abi::emit_pop_reg(ctx.emitter, "rax");
         }
+    }
+    if staged {
+        release_staged_data(ctx);
     }
     store_byte_count_or_false(ctx, inst)
 }

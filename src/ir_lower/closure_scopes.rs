@@ -107,6 +107,11 @@ pub(super) fn specialize_module(module: &mut Module) {
             family.push(name.clone());
             variants.push((scope, name));
         }
+        if !variants.is_empty() {
+            for name in &family {
+                module.closure_scope_families.insert(name.clone(), index as u32);
+            }
+        }
         for (scope, name) in variants {
             module.closure_scope_variants.push(ClosureScopeVariant {
                 scope_class_id: scope,

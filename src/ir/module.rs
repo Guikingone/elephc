@@ -343,6 +343,9 @@ pub struct Module {
     pub closures: SharedBodies,
     /// Entry remapping for explicit-scope binds whose source closure is selected at runtime.
     pub closure_scope_variants: Vec<ClosureScopeVariant>,
+    /// Family number of every closure entry that has per-scope variants (the original and each
+    /// variant map to the same number), naming the family's run-time scope table.
+    pub closure_scope_families: HashMap<String, u32>,
     pub fiber_wrappers: SharedBodies,
     pub callback_wrappers: SharedBodies,
     pub extern_callback_trampolines: SharedBodies,
@@ -787,6 +790,7 @@ impl Module {
             class_methods: SharedBodies::default(),
             closures: SharedBodies::default(),
             closure_scope_variants: Vec::new(),
+            closure_scope_families: HashMap::default(),
             fiber_wrappers: SharedBodies::default(),
             callback_wrappers: SharedBodies::default(),
             extern_callback_trampolines: SharedBodies::default(),

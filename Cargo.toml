@@ -326,3 +326,7 @@ mysql = { path = "third_party/mysql-28.0.4" }
 [[test]]
 name = "asm_split_text_tests"
 path = "tests/asm_split_text_tests.rs"
+
+[[test]]
+name = "inhouse_assembler_path_tests"
+path = "tests/inhouse_assembler_path_tests.rs"
