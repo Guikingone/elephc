@@ -40,7 +40,7 @@ pub(super) fn lower_closure_new(ctx: &mut FunctionContext<'_>, inst: &Instructio
 }
 
 /// Emits the immutable descriptor header for a closure entry and its uniform invoker.
-pub(super) fn emit_static_closure_descriptor(
+pub(in crate::codegen) fn emit_static_closure_descriptor(
     ctx: &mut FunctionContext<'_>,
     closure: &Function,
     capture_count: usize,
@@ -60,6 +60,11 @@ pub(super) fn emit_static_closure_descriptor(
     let mut invocation = callable_descriptor::CallableDescriptorInvocation::new(
         callable_descriptor::CallableDescriptorShape::Closure,
     );
+    invocation.scope_family = ctx
+        .module
+        .closure_scope_families
+        .get(&closure.name)
+        .map(|family| crate::codegen::closure_scope_tables::family_label(*family));
     let php_name = match php_source {
         Some(source) => {
             invocation.aux_name = Some(format!(

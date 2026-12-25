@@ -126,6 +126,9 @@ pub(crate) struct CallableDescriptorInvocation {
     pub(crate) receiver_name: Option<String>,
     pub(crate) method_name: Option<String>,
     pub(crate) aux_name: Option<String>,
+    /// Symbol of the closure family's scope table (`__rt_closure_scope_variant` reads it from
+    /// the eighth word of the record), for a closure that has per-scope entries.
+    pub(crate) scope_family: Option<String>,
 }
 
 /// Full static callable descriptor input before data-section serialization.
@@ -148,6 +151,7 @@ impl CallableDescriptorInvocation {
             receiver_name: None,
             method_name: None,
             aux_name: None,
+            scope_family: None,
         }
     }
 
@@ -158,6 +162,7 @@ impl CallableDescriptorInvocation {
             receiver_name: Some(name.into()),
             method_name: None,
             aux_name: None,
+            scope_family: None,
         }
     }
 
@@ -172,6 +177,7 @@ impl CallableDescriptorInvocation {
             receiver_name,
             method_name: Some(method_name.into()),
             aux_name: None,
+            scope_family: None,
         }
     }
 }
@@ -689,6 +695,10 @@ fn invocation_record(
         DataWord::U64(method_len),
         aux_word,
         DataWord::U64(aux_len),
+        invocation
+            .scope_family
+            .as_ref()
+            .map_or(DataWord::U64(0), |label| DataWord::Symbol(label.clone())),
     ])
 }
 
