@@ -376,6 +376,7 @@ fn emit_runtime_include(
                 abi::load_at_offset(emitter, "x0", PATH);
                 abi::load_at_offset(emitter, "x1", LEN);
                 abi::load_at_offset(emitter, "x2", FLAGS);
+                emitter.instruction("mov x3, #0");                              // null func_get_args collector, as for a unit
                 abi::emit_call_label(emitter, twin);                            // x0 = the value of the unit with the same bytes
                 abi::emit_frame_restore(emitter, FRAME);
                 abi::emit_return(emitter);
@@ -463,6 +464,7 @@ fn emit_runtime_include(
                 abi::load_at_offset(emitter, "rdi", PATH);
                 abi::load_at_offset(emitter, "rsi", LEN);
                 abi::load_at_offset(emitter, "rdx", FLAGS);
+                emitter.instruction("xor ecx, ecx");                            // null func_get_args collector, as for a unit
                 abi::emit_call_label(emitter, twin);                            // rax = the value of the unit with the same bytes
                 abi::emit_frame_restore(emitter, FRAME);
                 abi::emit_return(emitter);
@@ -628,6 +630,25 @@ mod tests {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
             emit_runtime_include(&mut emitter, &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
             assert!(emitter.output().contains("_fn_twin"), "{name}: an unknown existing file asks the twin");
+        }
+    }
+
+    /// A program that records frame arguments gives every function a hidden collector parameter,
+    /// the twin included: the routine passes it null, as it does to a unit. Left unset, a throw in
+    /// the twin walked whatever the register held and ran off memory.
+    #[test]
+    fn the_twin_is_called_with_a_null_argument_collector() {
+        for (name, clear, call) in [
+            ("macos-aarch64", "mov x3, #0", "bl _fn_twin"),
+            ("linux-aarch64", "mov x3, #0", "bl _fn_twin"),
+            ("linux-x86_64", "xor ecx, ecx", "call _fn_twin"),
+        ] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            emit_runtime_include(&mut emitter, &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
+            let assembly = emitter.output();
+            let at = assembly.find(call).unwrap_or_else(|| panic!("{name}: twin call"));
+            let cleared = assembly[..at].rfind(clear).unwrap_or_else(|| panic!("{name}: collector cleared"));
+            assert!(assembly[cleared..at].lines().count() <= 2, "{name}: cleared right before the call");
         }
     }
 }
