@@ -589,7 +589,7 @@ impl<'a> SplitPlan<'a> {
         // rejects the object outright ("pointer not aligned"). Restate the
         // section's alignment unless the slice already opens with one.
         let opening = analysis.lines[start].trim_start();
-        if !opening.starts_with(".align") && !opening.starts_with(".p2align") {
+        if !opening.starts_with(".align") && !opening.starts_with(".p2align") && !opening.starts_with(".balign") {
             prologue.push_str(if section == ".text" { ".p2align 2\n" } else { ".p2align 3\n" });
         }
         prologue
@@ -1426,6 +1426,7 @@ fn introduces_a_label(line: &str) -> bool {
     line.is_empty()
         || line.starts_with(".align")
         || line.starts_with(".p2align")
+        || line.starts_with(".balign")
         || line.starts_with(".globl")
         || line.starts_with(".private_extern")
         || line.starts_with(';')

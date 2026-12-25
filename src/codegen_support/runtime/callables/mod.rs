@@ -23,6 +23,8 @@ mod invoker_ref_marker;
 mod param_is_by_ref;
 
 pub(crate) use closure_bind::{emit_closure_bind, emit_closure_set_scope};
+mod closure_scope_variant;
+pub(crate) use closure_scope_variant::emit_closure_scope_variant;
 pub(crate) use closure_copy::{emit_callable_closure_copy, emit_callable_closure_from_owned};
 pub(crate) use descriptor_method_name::emit_callable_descriptor_method_name;
 pub(crate) use spread_array::emit_mixed_spread_array;

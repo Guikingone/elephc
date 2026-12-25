@@ -190,3 +190,42 @@ echo isset($bound) ? "bound" : "none";
             && matches!(instruction.immediate, Some(Immediate::ClosureBindObjectScope(None)))));
     assert!(module.closure_scope_variants.iter().all(|variant| variant.scope_class_id.is_none()));
 }
+
+/// A runtime-scope bind costs one table lookup: the function holding the site does not grow with
+/// the number of classes and closures, where an inline ladder grew with their product (the
+/// Symfony Demo's `getSimpleHydrator` alone reached 391 MB of code).
+#[test]
+fn runtime_scope_bind_site_does_not_grow_with_the_program() {
+    let site_instructions = |classes: usize| {
+        let mut source = String::from("<?php\n");
+        for index in 0..classes {
+            source.push_str(&format!(
+                "class Scoped{index} {{ private int $v = {index}; public function r() {{ return function () {{ return $this->v; }}; }} }}\n"
+            ));
+        }
+        source.push_str(
+            "function binder(Closure $c, object $o, mixed $scope) { return Closure::bind($c, $o, $scope); }\n",
+        );
+        for index in 0..classes {
+            source.push_str(&format!(
+                "function bind_{index}(Closure $c) {{ return Closure::bind($c, new Scoped{index}(), Scoped{index}::class); }}\n"
+            ));
+        }
+        source.push_str("echo binder((new Scoped0())->r(), new Scoped0(), $argv[0])();\n");
+        let module = super::lower_source_at_for_target(
+            &source, Path::new("main.php"), Path::new("."), Target::parse("macos-aarch64").unwrap(),
+        );
+        assert!(!module.closure_scope_variants.is_empty());
+        let asm = crate::codegen::generate_user_asm_from_ir(&module, false, false).expect("codegen");
+        asm.lines()
+            .skip_while(|line| !(line.ends_with("binder:") && !line.starts_with(' ')))
+            .skip(1)
+            .take_while(|line| !line.contains("binder_epilogue:"))
+            .filter(|line| line.starts_with("    "))
+            .count()
+    };
+    let small = site_instructions(4);
+    let large = site_instructions(24);
+    assert!(small > 0, "the bind function was not found");
+    assert_eq!(small, large, "the bind site grows with the number of classes");
+}

@@ -241,6 +241,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     callables::emit_invoker_param_name_index(emitter);
     callables::emit_invoker_lookup_param(emitter);
     callables::emit_closure_bind(emitter);
+    callables::emit_closure_scope_variant(emitter);
     callables::emit_closure_set_scope(emitter);
     callables::emit_callable_closure_copy(emitter);
     callables::emit_callable_closure_from_owned(emitter);

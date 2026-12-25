@@ -337,6 +337,14 @@ pub(super) fn emit_module(
         regalloc_linear,
     )?;
     crate::mem_stats::mark("codegen: emit_shared_eval_status");
+    super::closure_scope_tables::emit_closure_scope_tables(
+        module,
+        emitter,
+        data,
+        &mut shared,
+        regalloc_linear,
+    )?;
+    crate::mem_stats::mark("codegen: emit_closure_scope_tables");
     super::lower_inst::emit_reflection_class_table(module, emitter, data, &mut shared, regalloc_linear)?;
     crate::mem_stats::mark("codegen: emit_reflection_class_table");
     super::lower_inst::emit_shared_eval_registration_helper(
