@@ -2525,6 +2525,74 @@ fn no_interpreter_runtime_computed_path_reaches_a_project_data_file() {
     assert!(text(&output.stderr).contains("leak summary: clean"), "{}", text(&output.stderr));
 }
 
+/// The order a path the build never saw is answered in: the unit compiled from the same bytes,
+/// else the data reader, and either way the path counts as included for `_once` afterwards.
+/// Compared with php for `_once` after plain forms, a data file read twice, and copies rewritten
+/// with the same and with other bytes.
+#[test]
+fn no_interpreter_foreign_files_keep_php_once_order_and_contents() {
+    let dir = make_test_dir("cw_foreign_order");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(dir.join("cache/routes.php"), "<?php\nreturn ['home' => '/'];\n").unwrap();
+    fs::write(dir.join("cache/code.php"), "<?php\nreturn str_repeat('r', 3);\n").unwrap();
+    fs::write(
+        dir.join("cache/preload.php"),
+        "<?php\nopcache_compile_file(__DIR__ . '/routes.php');\nopcache_compile_file(__DIR__ . '/code.php');\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("vendor/acme/Loader.php"),
+        r#"<?php
+function show(mixed $v): void { echo json_encode($v), "\n"; }
+function run(string $base, int $repeat): void {
+    $out = $base . '/out';
+    @mkdir($out);
+    file_put_contents($out . '/code2.php', file_get_contents($base . '/cache/code.php'));
+    foreach (['routes', 'code'] as $name) {
+        $copy = $out . '/' . $name . '.php';
+        file_put_contents($copy, file_get_contents($base . '/cache/' . $name . '.php'));
+        show(include $copy);
+        show(include_once $copy);
+        show(require $copy);
+        show(require_once $copy);
+        $twice = $out . '/' . $name . '2.php';
+        file_put_contents($twice, file_get_contents($base . '/cache/' . $name . '.php'));
+        show(require_once $twice);
+        show(require_once $twice);
+        show(include $twice);
+    }
+    $data = $out . '/data.php';
+    file_put_contents($data, "<?php\nreturn ['first'];\n");
+    show(include_once $data);
+    show(include_once $data);
+    show(include $data);
+    show(include $data);
+    file_put_contents($data, "<?php\nreturn ['second'];\n");
+    show(require $data);
+    file_put_contents($out . '/routes.php', "<?php\nreturn ['rewritten'];\n");
+    show(require $out . '/routes.php');
+    show(require_once $out . '/routes.php');
+    for ($i = 0; $i < $repeat; $i++) { $v = include $out . '/code2.php'; $w = include $data; }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("main.php"), "<?php\nrequire __DIR__ . '/vendor/acme/Loader.php';\nrun(__DIR__, $argc);\n")
+        .unwrap();
+    let preload = format!("opcache.preload={}", dir.join("cache/preload.php").display());
+    compile_ok(&dir, &["@never-link-interpreter", "--heap-debug", "--ini", "opcache.enable_cli=1", "--ini", &preload]);
+    let output = run(&dir);
+    assert_eq!(text(&output.stdout), php_stdout(&dir), "{}", text(&output.stderr));
+        // The twin's `$included` record lives to the end; repeating the includes must add nothing.
+    let summary = |out: &Output| {
+        let err = text(&out.stderr);
+        err.lines().find(|line| line.contains("leak summary")).expect("heap summary").to_string()
+    };
+    let repeated = Command::new(dir.join("main")).args(["a", "b", "c", "d", "e"]).current_dir(&dir).output().unwrap();
+    assert_eq!(summary(&repeated), summary(&output));
+}
+
 /// A literal `require` inside a method stays a run-time include (the resolver only inlines one
 /// at the top level), and a no-interpreter binary has no interpreter to run it. Its file is
 /// compiled as an include unit like a preloaded one. `Composer\InstalledVersions` reads
@@ -3549,6 +3617,12 @@ function run(string $base, int $run): void {
         echo str_replace($base, 'DIR', $e->getMessage()), "\n";
     }
     var_dump(@include $out . '/missing.php');
+    file_put_contents($out . '/code.php', "<?php\nreturn PHP_VERSION;\n");
+    try {
+        require $out . '/code.php';
+    } catch (Error $e) {
+        if (!str_contains($e->getMessage(), 'its content is not one this build compiled')) echo $e->getMessage();
+    }
 }
 "#,
     )
@@ -3568,10 +3642,8 @@ function run(string $base, int $run): void {
         .current_dir(&dir)
         .output()
         .expect("php must be installed to pin the reference behaviour");
-    let theirs = text(&php.stdout).replace(
-        "string(7) \"changed\"\n",
-        "Cannot include 'DIR/fresh1/routes.php': its content is not one this build compiled; rebuild the application\n",
-    );
+    // The rewritten literal is read as php reads it; rewritten code (below) is refused.
+    let theirs = text(&php.stdout);
     assert_eq!(text(&ours.stdout), theirs, "{}", text(&ours.stderr));
 }
 

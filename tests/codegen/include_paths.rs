@@ -780,6 +780,8 @@ echo C::get("a"), C::get("b"), "\n";
 /// Oracle: `php 8.5.10`.
 #[test]
 fn test_include_reads_a_url_through_a_registered_userspace_wrapper() {
+    // The included source is built at run time, so the program needs the interpreter.
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 class MemStream

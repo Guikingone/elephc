@@ -743,10 +743,12 @@ echo 'survived';
     assert!(out.success, "stdout={:?}\nstderr={}", out.stdout, out.stderr);
     // php 8.5.10: an unserialized ArrayObject subclass keeps its storage and member properties
     // (count 0, iteration and append work) and the ill-typed Exception $trace is a catchable
-    // TypeError.
+    // TypeError. One item differs: php ignores the declared type when it restores ArrayObject
+    // members and prints `a=object`; an array-typed slot cannot hold an object here, so `$a`
+    // stays uninitialized (`a=a=EX`, elephc-u553).
     assert_eq!(
         out.stdout,
-        "count=0|iter=ok|it=ok|append=ok|a=object|typed=rejected|TypeError:Cannot assign stdClass to property Exception::$trace of type array|survived",
+        "count=0|iter=ok|it=ok|append=ok|a=a=EX|typed=rejected|TypeError:Cannot assign stdClass to property Exception::$trace of type array|survived",
         "{}",
         out.stderr
     );

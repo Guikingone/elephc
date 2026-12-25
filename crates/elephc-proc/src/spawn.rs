@@ -30,6 +30,33 @@ extern "C" {
     ) -> c_int;
 }
 
+/// Holds `SIGPIPE` ignored across one spawn while its disposition is the default.
+///
+/// php runs with `SIGPIPE` ignored and its children inherit that, so a child writing to a
+/// closed pipe gets `EPIPE` and exits with its own status (`cat` answers 1) instead of dying
+/// by signal. A handler the program installed is left alone.
+struct IgnoredSigpipe(bool);
+
+impl IgnoredSigpipe {
+    /// Ignores `SIGPIPE` if it currently has the default disposition.
+    fn new() -> Self {
+        let previous = unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+        if previous != libc::SIG_DFL && previous != libc::SIG_ERR {
+            unsafe { libc::signal(libc::SIGPIPE, previous) };
+        }
+        IgnoredSigpipe(previous == libc::SIG_DFL)
+    }
+}
+
+impl Drop for IgnoredSigpipe {
+    /// Restores the default disposition.
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+        }
+    }
+}
+
 /// One child descriptor staged by the builder.
 pub(crate) struct Descriptor {
     /// The descriptor number the child sees (the spec array key).
@@ -327,6 +354,7 @@ impl Builder {
         let mut pid: libc::pid_t = 0;
         let result = {
             let _signals = elephc_process_context::SpawnPermit::new();
+            let _sigpipe = IgnoredSigpipe::new();
             unsafe {
                 if self.shell.is_some() {
                     libc::posix_spawn(&mut pid, path, actions, std::ptr::null(), argv.as_ptr(), envp)

@@ -879,6 +879,29 @@ mod tests {
         }
     }
 
+    /// The request-end safety net closes a held descriptor and leaves the record as it was.
+    #[test]
+    fn leftover_lock_is_released_without_writing() {
+        let _g = lock();
+        unsafe {
+            elephc_web_session_reset();
+            let sp = std::ffi::CString::new(std::env::temp_dir().to_string_lossy().into_owned())
+                .unwrap();
+            let id = std::ffi::CString::new(format!("testleftover{}", std::process::id())).unwrap();
+            let data = std::ffi::CString::new(b"v|i:1;".to_vec()).unwrap();
+            elephc_web_session_write(id.as_ptr(), sp.as_ptr(), data.as_ptr());
+            elephc_web_session_read(id.as_ptr(), sp.as_ptr(), 0);
+            assert!(*core::ptr::addr_of!(SESSION_FD) >= 0);
+
+            crate::session::release_leftover_lock();
+
+            assert_eq!(*core::ptr::addr_of!(SESSION_FD), -1);
+            let read = elephc_web_session_read(id.as_ptr(), sp.as_ptr(), 1);
+            assert_eq!(std::ffi::CStr::from_ptr(read).to_bytes(), b"v|i:1;");
+            elephc_web_session_destroy(id.as_ptr(), sp.as_ptr());
+        }
+    }
+
     /// Verifies session_abort releases the lock without writing.
     #[test]
     fn session_abort_releases_lock() {
