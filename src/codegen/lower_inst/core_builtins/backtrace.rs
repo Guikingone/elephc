@@ -1498,7 +1498,7 @@ fn frame_function_parts(ctx: &FunctionContext<'_>) -> (Option<String>, String, &
 /// `[Ns\]__elephc_conditional_fn_<hash>_<name>` and resolves the same way.
 fn public_function_name(ctx: &FunctionContext<'_>) -> String {
     let name = ctx.function.display_name().trim_start_matches('\\');
-    if name.starts_with("__elephc_include_variant_") || name.contains("__elephc_conditional_fn_") {
+    if name.contains("__elephc_include_variant_") || name.contains("__elephc_conditional_fn_") {
         if let Some(group) = crate::ir::function_variants::collect_dispatch_groups(ctx.module)
             .into_iter()
             .find(|group| group.variants.iter().any(|variant| variant.trim_start_matches('\\') == name))
