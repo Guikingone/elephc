@@ -64,9 +64,14 @@ Build the production cache, then serve the app with php's built-in server:
 
 ```sh
 APP_ENV=prod APP_DEBUG=0 php bin/console cache:clear
+APP_ENV=prod APP_DEBUG=0 php bin/console cache:warmup
 APP_ENV=prod APP_DEBUG=0 php -d variables_order=EGPCS -S 127.0.0.1:8000 -t public public/index.php
 curl -s http://127.0.0.1:8000/plain     # -> "hello from a compiled controller"
 ```
+
+`cache:clear` alone is not enough. Run on a warm cache, it can leave `var/cache/prod` without the
+container class and its `.preload.php` (php writes them again at the next boot): the
+`cache:warmup` after it always leaves them there.
 
 `php -S` on this app is the reference that every elephc measurement is compared against: byte for
 byte for responses, and interleaved for latency. `/no-such-route` exercises the 404 path, through
@@ -111,6 +116,7 @@ Rebuild the cache, then compile from the app directory. With `elephc` on the `PA
 cd examples/symfony-app
 export APP_ENV=prod APP_DEBUG=0
 php bin/console cache:clear
+php bin/console cache:warmup
 elephc build --web --timings --php-version "$(php -r 'echo PHP_VERSION;')" public/index.php
 ```
 
@@ -142,6 +148,7 @@ The same `elephc.toml` builds `bin/console` for the `prod` environment:
 ```sh
 export APP_ENV=prod APP_DEBUG=0
 php bin/console cache:clear
+php bin/console cache:warmup
 elephc build --timings --php-version "$(php -r 'echo PHP_VERSION;')" --output-dir build bin/console
 ./build/console about
 ```
@@ -168,7 +175,9 @@ before every build, because a stale container dump from another debug mode is co
 
 ```sh
 APP_ENV=dev APP_DEBUG=0 php bin/console cache:clear
+APP_ENV=dev APP_DEBUG=0 php bin/console cache:warmup
 APP_ENV=prod APP_DEBUG=0 php bin/console cache:clear
+APP_ENV=prod APP_DEBUG=0 php bin/console cache:warmup
 APP_ENV=prod APP_DEBUG=0 elephc build --timings --php-version "$(php -r 'echo PHP_VERSION;')" \
   --ini opcache.preload="$PWD/var/cache/dev/App_KernelDevContainer.preload.php" \
   --ini opcache.preload="$PWD/var/cache/prod/App_KernelProdContainer.preload.php" \

@@ -73,9 +73,14 @@ Build the production cache and the assets, then serve the Demo with php's built-
 
 ```sh
 APP_ENV=prod APP_DEBUG=0 php bin/console cache:clear
+APP_ENV=prod APP_DEBUG=0 php bin/console cache:warmup
 APP_ENV=prod APP_DEBUG=0 php bin/console asset-map:compile
 APP_ENV=prod APP_DEBUG=0 php -n -d variables_order=EGPCS -S 127.0.0.1:8000 -t public public/index.php
 ```
+
+`cache:clear` alone is not enough. Run on a warm cache, it can leave `var/cache/prod` without the
+container class and its `.preload.php` (php writes them again at the next boot): the
+`cache:warmup` after it always leaves them there.
 
 `-n -d variables_order=EGPCS` matters: without it php's own `php.ini` may drop the environment
 from `$_SERVER`, Symfony then reads `APP_ENV` from `.env` and serves the **dev** pages. That
@@ -90,6 +95,7 @@ the same way `opcache.preload` is configured for php in production:
 ```sh
 cd examples/symfony-demo
 APP_ENV=prod APP_DEBUG=0 php bin/console cache:clear
+APP_ENV=prod APP_DEBUG=0 php bin/console cache:warmup
 APP_ENV=prod APP_DEBUG=0 ../../target/release/elephc --web --timings \
   --php-version "$(php -n -r 'echo PHP_VERSION;')" \
   --ini opcache.enable_cli=1 \
