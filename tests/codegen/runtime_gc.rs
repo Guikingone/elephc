@@ -292,6 +292,8 @@ mod native_string_arguments;
 mod native_property_unset;
 #[path = "runtime_gc/native_mixed_property_aliases.rs"]
 mod native_mixed_property_aliases;
+#[path = "runtime_gc/typed_promoted_references.rs"]
+mod typed_promoted_references;
 #[path = "runtime_gc/native_reference_validation_support.rs"]
 mod native_reference_validation_support;
 #[path = "runtime_gc/native_reference_publication.rs"]
