@@ -344,7 +344,10 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _mbstring_warning_prefix\n_mbstring_warning_prefix:\n    .ascii \"Warning: \"\n");
     out.push_str(".globl _mbstring_deprecated_prefix\n_mbstring_deprecated_prefix:\n    .ascii \"Deprecated: \"\n");
     out.push_str(".globl _mbstring_diagnostic_newline\n_mbstring_diagnostic_newline:\n    .ascii \"\\n\"\n");
-    for (symbol, text) in crate::codegen_support::runtime::strings::trim_warnings::STATIC_STRINGS {
+    for (symbol, text) in crate::codegen_support::runtime::strings::trim_warnings::STATIC_STRINGS
+        .iter()
+        .chain(crate::codegen_support::runtime::io::STREAM_SELECT_STRINGS)
+    {
         out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .ascii {text:?}\n"));
     }
     out.push_str(&format!(

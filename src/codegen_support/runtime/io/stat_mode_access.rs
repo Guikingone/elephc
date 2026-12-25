@@ -82,7 +82,7 @@ fn emit_stat_mode_access_aarch64(emitter: &mut Emitter) {
     // -- group triad when the reported gid is one of our supplementary groups --
     emitter.instruction(&format!("mov x0, #{}", SUPPLEMENTARY_GROUP_CAPACITY)); // entries the scratch list can hold
     emitter.instruction(&format!("add x1, sp, #{}", group_buf));                // scratch list for the supplementary groups
-    emitter.syscall(79);                                                        // getgroups() → x0 = count, or -1 on failure
+    emitter.syscall_value(79);                                                  // getgroups() → x0 = count, or -1 on failure
     emitter.instruction("cmp x0, #0");                                          // did we get any supplementary group?
     emitter.instruction("b.le __rt_sma_world");                                 // none (or the call failed) → the world triad
     emitter.instruction("mov x10, x0");                                         // supplementary-group count

@@ -38,7 +38,7 @@ pub fn emit_fd_write(emitter: &mut Emitter) {
     emitter.instruction("b.lt __rt_fd_write_real_fd");                          // not a wrapper fd → issue the real write syscall
     emitter.instruction("b __rt_user_wrapper_fwrite");                          // wrapper fd: tail-call stream_write (uncond → cross-atom safe)
     emitter.label("__rt_fd_write_real_fd");
-    emitter.syscall(4);                                                         // normal fd: write(fd, buf, len) → x0 = bytes written
+    emitter.syscall_value(4);                                                   // normal fd: write(fd, buf, len) → x0 = bytes written
     emitter.instruction("ret");                                                 // return the byte count
 }
 
