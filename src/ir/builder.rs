@@ -938,6 +938,9 @@ impl<'f> Builder<'f> {
     /// a caller may want to resume at a different block than the one that was current.
     pub fn restore_function(&mut self, function: Function) {
         *self.func = function;
+        // A discarded value's id is handed out again, so its pin note must go with it.
+        let kept = self.func.values.len();
+        self.retirement_pin_loads.retain(|value| (value.as_raw() as usize) < kept);
     }
 
     /// Restores the insertion cursor recorded alongside a function snapshot.

@@ -97,9 +97,10 @@ echo choose(17), ' ', choose<string>('native');
         assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
     }
     assert!(!outputs[2].status.success());
-    assert!(outputs[2].stdout.is_empty());
-    assert!(String::from_utf8_lossy(&outputs[2].stderr)
-        .contains("Call to undefined function choose()"));
+    // The diagnostic goes to stdout, where php's CLI writes its own.
+    let report = String::from_utf8_lossy(&outputs[2].stdout);
+    assert!(report.contains("Call to undefined function choose()"), "{report}");
+    assert!(!report.contains("left:") && !report.contains("right:"), "{report}");
 }
 
 /// PHPDoc templates in required PHP tests specialize under strict-PHP mode as well.
@@ -262,8 +263,10 @@ function identity($value) { return $value; }
     assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
     assert!(!outputs[0].status.success());
     assert!(outputs[0].stdout.is_empty());
-    assert_eq!(String::from_utf8_lossy(&outputs[0].stderr),
-        "Fatal error: Call to undefined function Suite\\identity()\n");
+    // php -n -d display_errors=stderr: the uncaught Error with its trace, no leading blank line.
+    let report = String::from_utf8_lossy(&outputs[0].stderr);
+    assert!(report.starts_with("Fatal error: Uncaught Error: Call to undefined function Suite\\identity() in "), "{report}");
+    assert!(report.ends_with("main.php on line 1\n"), "{report}");
     assert!(outputs[1].status.success(), "{}", String::from_utf8_lossy(&outputs[1].stderr));
     assert_eq!(String::from_utf8_lossy(&outputs[1].stdout), "17");
 }

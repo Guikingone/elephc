@@ -281,3 +281,31 @@ abx0x1x2 2
     assert!(!out.stderr.contains("Warning:"), "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A loop body lowered speculatively leaves no retirement pin behind: its discarded value ids were
+/// handed out again, so an unrelated load was retyped to its slot's final storage and the hash
+/// read before it no longer matched (`HeaderUtils::groupParts` in the Symfony Demo).
+#[test]
+fn test_discarded_loop_lowering_retypes_no_later_load() {
+    let source = r####"<?php
+function group(array $rows, int $n) {
+    $parts = [''];
+    $t = null; $x = ''; $i = 0; $g = 0; $row = 0;
+    for ($k = 0; $k < $n; $k++) {
+        $parts[1] = '';
+        $x = $t . 'a';
+        $g = $g . 'b';
+        $parts[$i] .= $rows[0];
+        $t = $k;
+        foreach ($rows as $row) { $parts[0] .= $row; }
+    }
+    $parts[1] = '';
+    return [$parts, $t, $x, $i, $g];
+}
+echo json_encode(group(['a', 'b'], 2)), "\n";
+"####;
+    let out = compile_and_run_with_heap_debug(source);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "[[\"aabaab\",\"\"],1,\"0a\",0,\"0bb\"]\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

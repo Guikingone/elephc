@@ -1142,17 +1142,22 @@ pub(in crate::interpreter) fn eval_reflection_class_get_static_properties_result
         else {
             continue;
         };
+        // A stored static is a borrow of the class's own slot: releasing it would take back the
+        // slot's reference. Only a freshly evaluated default is ours.
+        let owned = !value.is_borrowed();
         let key = match values.string(&name) {
             Ok(key) => key,
             Err(status) => {
-                let _ = eval_release_value(context, values, value);
+                if owned {
+                    let _ = eval_release_value(context, values, value);
+                }
                 let _ = eval_release_value(context, values, result);
                 return Err(status);
             }
         };
         // array_set retains its operands: the temporaries are ours to release.
         let stored = values.array_set(result, key, value);
-        let released_value = eval_release_value(context, values, value);
+        let released_value = if owned { eval_release_value(context, values, value) } else { Ok(()) };
         let released_key = values.release(key);
         result = stored?;
         released_value.and(released_key)?;
