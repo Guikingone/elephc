@@ -503,17 +503,19 @@ pub(super) fn lower_reflection_function_invoke_call(
         let target = CallableTarget::Function(Name::from(function_name));
         return Some(lower_first_class_callable(ctx, &target, expr));
     }
-    let Some(forwarded_args) = (match method_key.as_str() {
+    if let ("invokeargs", [list]) = (method_key.as_str(), args) {
+        if let Some(sig) = ctx.functions.get(function_name.as_str()).cloned() {
+            super::argument_count_errors::guard_reflected_argument_list(
+                ctx, &function_name, &sig, None, list, expr.span,
+            );
+        }
+    }
+    // An argument array known only at run time is forwarded by the method body's spread call.
+    let forwarded_args = match method_key.as_str() {
         "invoke" => Some(reflection_function_invoke_args(args)),
         "invokeargs" => reflection_function_invoke_args_array(ctx, args),
-        _ => return None,
-    }) else {
-        return Some(lower_reflection_function_invoke_unsupported(
-            ctx,
-            &method_key,
-            expr,
-        ));
-    };
+        _ => None,
+    }?;
     if let Some(signature) = first_class_builtin_signature(&function_name) {
         return Some(lower_reflection_builtin_function_call(
             ctx,
@@ -522,6 +524,13 @@ pub(super) fn lower_reflection_function_invoke_call(
             &forwarded_args,
             expr,
         ));
+    }
+    if let Some(sig) = ctx.functions.get(function_name.as_str()).cloned() {
+        if let Some(thrown) = super::argument_count_errors::reject_short_reflected_invoke(
+            ctx, &function_name, &sig, None, &forwarded_args, expr,
+        ) {
+            return Some(thrown);
+        }
     }
     let name = Name::from(function_name);
     Some(lower_function_call(ctx, &name, &forwarded_args, expr))
@@ -595,26 +604,6 @@ pub(super) fn reflection_function_invoke_args_array(
     }
     let forwarded_arg = planned_regular_arg_expr(plan.regular_args.first()?)?;
     reflection_class_new_instance_args_value(ctx, forwarded_arg)
-}
-
-/// Emits a runtime fatal for ReflectionFunction invocation forms not yet lowered.
-pub(super) fn lower_reflection_function_invoke_unsupported(
-    ctx: &mut LoweringContext<'_, '_>,
-    method_key: &str,
-    expr: &Expr,
-) -> LoweredValue {
-    let result = lower_boxed_null(ctx, expr);
-    let method_name = if method_key == "invokeargs" {
-        "invokeArgs"
-    } else {
-        "invoke"
-    };
-    let message = ctx.intern_string(&format!(
-        "Fatal error: unsupported ReflectionFunction::{}() target or argument forwarding\n",
-        method_name
-    ));
-    ctx.builder.terminate(Terminator::Fatal { message });
-    result
 }
 
 /// Reads the private `__name` slot of a class reflector from `ReflectionClass`'s own scope.

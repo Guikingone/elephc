@@ -83,6 +83,8 @@ pub(crate) enum PlannedSourceValue {
 /// overwrite diagnostics.
 #[derive(Clone)]
 pub(crate) struct SpreadBoundsCheck {
+    /// Parameter position the spread's first element binds.
+    pub(crate) first_param_idx: usize,
     pub(crate) min_len: usize,
     pub(crate) max_len: Option<usize>,
     pub(crate) max_len_param_name: Option<String>,

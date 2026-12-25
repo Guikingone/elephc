@@ -2367,3 +2367,96 @@ try { echo $m->i(1, $v), "\n"; } catch (TypeError $e) { echo "5 ", get_class($e)
     );
     assert_eq!(out, "1 TypeError\n2 TypeError\n3 TypeError\n4 TypeError\n5 TypeError\n");
 }
+
+/// A call a short argument list leaves without a required parameter throws `ArgumentCountError`
+/// with php's message and line, runs nothing of the callee and reaches `catch`, `finally` and the
+/// exception handler: unpacked arrays, unpacking before a named argument and reflected
+/// invocations. Expected output is `php -n`'s for the same program.
+#[test]
+fn test_short_argument_lists_throw_argument_count_error_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+class Loud { public function __construct(public string $n) {} }
+function pair(
+    $a,
+    $b
+) { echo "ran|"; }
+function opt($a, $b, $c = 3) { echo "ran|"; }
+function name($a, $b) { echo "ran|"; }
+class C {
+    public function __construct() { echo "new|"; }
+    public function m($a,
+        $b) { echo "ran|"; }
+    public static function s($a, $b) { echo "ran|"; }
+}
+function show(Throwable $e) { echo get_class($e), ": ", str_replace(__FILE__, "F", $e->getMessage()), " @", $e->getLine(), "\n"; }
+function go(int $n) {
+    try { $v = [new Loud("a")]; pair(...$v); echo "after|"; }
+    catch (ArgumentCountError $e) { show($e); }
+    finally { echo "fin|"; }
+    try { $v = array_slice([1, 2, 3], 0, $n); opt(...$v); } catch (\Error $e) { show($e); }
+    try { $v = array_slice([1], $n); pair(...$v); } catch (\Error $e) { show($e); }
+    try { pair(7, ...array_slice([1], $n)); } catch (\Error $e) { show($e); }
+    try { $v = array_slice([1], $n); name(...$v, b: "q" . $n); } catch (Throwable $e) { show($e); }
+    try { $v = array_slice([1], 0, $n); name(...$v, b: 2); } catch (Throwable $e) { show($e); }
+    $args = array_slice([new Loud("c"), 2], 0, $n);
+    try { $m = new ReflectionMethod(C::class, "m"); $m->invokeArgs(new C, $args); } catch (Throwable $e) { show($e); }
+    try { $s = new ReflectionMethod(C::class, "s"); $s->invokeArgs(null, $args); } catch (Throwable $e) { show($e); }
+    try { $f = new ReflectionFunction("pair"); $f->invokeArgs($args); } catch (Throwable $e) { show($e); }
+    try { $m = new ReflectionMethod(C::class, "m"); $m->invoke(new C, $n . "x"); } catch (Throwable $e) { show($e); }
+    try { $f = new ReflectionFunction("pair"); $f->invoke(new Loud("d")); } catch (Throwable $e) { show($e); }
+    try { $m = new ReflectionMethod(C::class, "m"); $m->invokeArgs(new C, []); } catch (Throwable $e) { show($e); }
+}
+go($argc);
+set_exception_handler(function (Throwable $e) { echo "H:"; show($e); });
+function last(int $n) { $none = array_slice([1], $n); pair(...$none); }
+last($argc);
+"#,
+    );
+    assert_eq!(
+        out,
+        r#"ArgumentCountError: Too few arguments to function pair(), 1 passed in F on line 17 and exactly 2 expected @5
+fin|ArgumentCountError: Too few arguments to function opt(), 1 passed in F on line 20 and at least 2 expected @7
+ArgumentCountError: Too few arguments to function pair(), 0 passed in F on line 21 and exactly 2 expected @4
+ArgumentCountError: Too few arguments to function pair(), 1 passed in F on line 22 and exactly 2 expected @5
+ArgumentCountError: name(): Argument #1 ($a) not passed @8
+ran|new|ArgumentCountError: Too few arguments to function C::m(), 1 passed and exactly 2 expected @12
+ArgumentCountError: Too few arguments to function C::s(), 1 passed and exactly 2 expected @13
+ArgumentCountError: Too few arguments to function pair(), 1 passed and exactly 2 expected @5
+new|ArgumentCountError: Too few arguments to function C::m(), 1 passed and exactly 2 expected @12
+ArgumentCountError: Too few arguments to function pair(), 1 passed and exactly 2 expected @5
+new|ArgumentCountError: Too few arguments to function C::m(), 0 passed and exactly 2 expected @11
+H:ArgumentCountError: Too few arguments to function pair(), 0 passed in F on line 35 and exactly 2 expected @4
+"#
+    );
+}
+
+/// The arguments of a call refused for being short are released exactly once, unpacked arrays
+/// and reflected argument lists alike.
+#[test]
+fn test_short_argument_lists_release_their_arguments() {
+    for rounds in [1, 5, 50] {
+        let out = compile_and_run_with_heap_debug(&format!(
+            r#"<?php
+function pair($a, $b) {{}}
+class C {{ public function m($a, $b) {{}} }}
+function go(int $n) {{
+    $caught = 0;
+    for ($i = 0; $i < {rounds}; $i++) {{
+        try {{ $v = [str_repeat("a", 9)]; pair(...$v); }} catch (\ArgumentCountError $e) {{ $caught++; }}
+        try {{ pair(str_repeat("b", 9), ...array_slice([1], $n)); }} catch (\ArgumentCountError $e) {{ $caught++; }}
+        try {{ pair(...array_slice([1], $n), b: str_repeat("c", 9)); }} catch (\ArgumentCountError $e) {{ $caught++; }}
+        try {{ $args = [str_repeat("d", 9)]; $m = new ReflectionMethod(C::class, "m"); $m->invokeArgs(new C, $args); }} catch (\ArgumentCountError $e) {{ $caught++; }}
+        try {{ $args = [str_repeat("e", 9)]; $f = new ReflectionFunction("pair"); $f->invokeArgs($args); }} catch (\ArgumentCountError $e) {{ $caught++; }}
+        try {{ $m = new ReflectionMethod(C::class, "m"); $m->invoke(new C, str_repeat("f", 9)); }} catch (\ArgumentCountError $e) {{ $caught++; }}
+        try {{ $f = new ReflectionFunction("pair"); $f->invoke(str_repeat("g", 9)); }} catch (\ArgumentCountError $e) {{ $caught++; }}
+    }}
+    echo $caught;
+}}
+go($argc);
+"#
+        ));
+        assert_eq!(out.stdout, (rounds * 7).to_string(), "{}", out.stderr);
+        assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{rounds}: {}", out.stderr);
+    }
+}

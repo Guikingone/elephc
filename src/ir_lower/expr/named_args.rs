@@ -948,7 +948,7 @@ fn lower_named_args_with_spread_plan_impl(
     if single_prefix_spread {
         if let [check] = plan.spread_bounds_checks.as_slice() {
             let prefix_value = lower_expr(ctx, &prefix_temp);
-            emit_named_spread_bounds_guard(ctx, prefix_value.value, check, call_span);
+            emit_named_spread_bounds_guard(ctx, sig, prefix_value.value, check, call_span);
         }
     }
 

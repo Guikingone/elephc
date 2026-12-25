@@ -394,6 +394,7 @@ fn plan_named_call_args(
                     .map(|idx| idx - positional_idx + 1)
                     .unwrap_or(0);
                 spread_bounds_checks.push(SpreadBoundsCheck {
+                    first_param_idx: positional_idx,
                     min_len,
                     max_len: upper_bound,
                     max_len_param_name: upper_bound_param_name,

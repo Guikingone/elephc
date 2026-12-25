@@ -6782,3 +6782,37 @@ else { try { echo $pick(); } catch (\Throwable $e) { http_response_code(500); ec
         assert_eq!(raw_response_body(&next), "B", "{next}");
     }
 }
+
+/// A call a request leaves short of arguments throws `ArgumentCountError`: caught or not, the
+/// worker answers 500 and serves the next request.
+#[test]
+fn test_web_too_few_arguments_throw_and_the_worker_keeps_serving() {
+    let dir = make_test_dir("web_argument_count");
+    let source = r#"<?php
+function pair($a, $b) { return "$a$b"; }
+class C { public function m($a, $b) { return "$a$b"; } }
+$k = $_GET['k'] ?? 'ok';
+$run = function () use ($k) {
+    $one = array_slice([1, 2], 0, $k === 'ok' ? 2 : 1);
+    if ($k === 'named') { return pair(...[], b: count($one)); }
+    if ($k === 'reflect') { return (new ReflectionMethod(C::class, 'm'))->invokeArgs(new C, $one); }
+    if ($k === 'function') { return (new ReflectionFunction('pair'))->invokeArgs($one); }
+    return pair(...$one);
+};
+if (isset($_GET['bare'])) { echo $run(); }
+else { try { echo $run(); } catch (\ArgumentCountError $e) { http_response_code(500); echo get_class($e); } }
+"#;
+    let bin = compile_web(&dir, source, "app");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&bin, &addr, "1");
+    for kind in ["spread", "named", "reflect", "function"] {
+        let caught = http_get(&addr, &format!("/?k={kind}"));
+        assert!(caught.starts_with("HTTP/1.1 500"), "{kind}: {caught}");
+        assert_eq!(raw_response_body(&caught), "ArgumentCountError", "{kind}: {caught}");
+        let uncaught = http_get(&addr, &format!("/?k={kind}&bare=1"));
+        assert!(uncaught.starts_with("HTTP/1.1 500"), "{kind}: {uncaught}");
+        let next = http_get(&addr, "/?k=ok");
+        assert!(next.starts_with("HTTP/1.1 200"), "{kind}: {next}");
+        assert_eq!(raw_response_body(&next), "12", "{kind}: {next}");
+    }
+}

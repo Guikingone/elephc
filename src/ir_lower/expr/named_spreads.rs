@@ -97,6 +97,7 @@ pub(super) fn lower_named_spread_static_variadic_tail_hash(
 /// Emits named-after-spread min/max checks against the already materialized prefix temp.
 pub(super) fn emit_named_spread_bounds_guard(
     ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
     spread: crate::ir::ValueId,
     check: &crate::types::call_args::SpreadBoundsCheck,
     span: crate::span::Span,
@@ -105,7 +106,7 @@ pub(super) fn emit_named_spread_bounds_guard(
         return;
     }
     let len = lower_spread_length(ctx, spread, span);
-    emit_named_spread_min_len_guard(ctx, len.value, check.min_len, span);
+    emit_named_spread_min_len_guard(ctx, sig, len.value, check, span);
     emit_named_spread_max_len_guard(
         ctx,
         len.value,
@@ -115,40 +116,60 @@ pub(super) fn emit_named_spread_bounds_guard(
     );
 }
 
-/// Emits the underflow branch for a named-after-spread bounds check.
+/// Throws `ArgumentCountError` when a spread leaves a required parameter before a named one empty.
+///
+/// PHP names the first required parameter nothing bound, so each length below the minimum has its
+/// own guard and its own parameter.
 pub(super) fn emit_named_spread_min_len_guard(
     ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
     len: crate::ir::ValueId,
-    min_len: usize,
+    check: &crate::types::call_args::SpreadBoundsCheck,
     span: crate::span::Span,
 ) {
-    if min_len == 0 {
-        return;
+    let callee = ctx
+        .call_description
+        .as_deref()
+        .map(|name| format!("{}(): ", name.trim_start_matches('\\')))
+        .unwrap_or_default();
+    for offset in 0..check.min_len {
+        let required = (check.first_param_idx + offset..crate::types::call_args::regular_param_count(sig))
+            .find(|idx| sig.defaults.get(*idx).and_then(Option::as_ref).is_none());
+        let Some(required) = required else {
+            break;
+        };
+        let bound = emit_i64_at_span(ctx, offset as i64 + 1, span);
+        let present = ctx.emit_value(
+            Op::ICmp,
+            vec![len, bound.value],
+            Some(Immediate::CmpPredicate(CmpPredicate::Sge)),
+            PhpType::Bool,
+            Op::ICmp.default_effects(),
+            Some(span),
+        );
+        let ok = ctx.builder.create_named_block("call.named_spread.min.ok", Vec::new());
+        let missing = ctx.builder.create_named_block("call.named_spread.min.missing", Vec::new());
+        ctx.builder.terminate(Terminator::CondBr {
+            cond: present.value,
+            then_target: ok,
+            then_args: Vec::new(),
+            else_target: missing,
+            else_args: Vec::new(),
+        });
+
+        ctx.builder.position_at_end(missing);
+        let message = format!(
+            "{callee}Argument #{} (${}) not passed",
+            required + 1,
+            sig.params[required].0,
+        );
+        let callee_name = ctx.call_description.clone();
+        super::argument_count_errors::throw_argument_count_error(
+            ctx, callee_name.as_deref(), required, message, span,
+        );
+
+        ctx.builder.position_at_end(ok);
     }
-    let min = emit_i64_at_span(ctx, min_len as i64, span);
-    let has_required_args = ctx.emit_value(
-        Op::ICmp,
-        vec![len, min.value],
-        Some(Immediate::CmpPredicate(CmpPredicate::Sge)),
-        PhpType::Bool,
-        Op::ICmp.default_effects(),
-        Some(span),
-    );
-    let ok = ctx.builder.create_named_block("call.named_spread.min.ok", Vec::new());
-    let fatal = ctx.builder.create_named_block("call.named_spread.min.fatal", Vec::new());
-    ctx.builder.terminate(Terminator::CondBr {
-        cond: has_required_args.value,
-        then_target: ok,
-        then_args: Vec::new(),
-        else_target: fatal,
-        else_args: Vec::new(),
-    });
-
-    ctx.builder.position_at_end(fatal);
-    let message = ctx.intern_string("Fatal error: named argument spread length mismatch\n");
-    ctx.builder.terminate(Terminator::Fatal { message });
-
-    ctx.builder.position_at_end(ok);
 }
 
 /// Emits the overflow branch for a named-after-spread bounds check.
