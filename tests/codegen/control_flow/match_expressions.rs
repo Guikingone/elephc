@@ -16,8 +16,8 @@
 //! - `gettype` probes assert PHP's per-arm type preservation across arms.
 //! - A merge boxed into a `mixed` temp and returned through a declared container type must
 //!   release that temp once the return boundary has unboxed it.
-//! - Explicit `UnhandledMatchError` construction is distinct from the current
-//!   fatal terminator used when no match arm and no default arm succeeds.
+//! - A `match` no arm accepts and without `default` throws `UnhandledMatchError`; expected
+//!   messages and lines are what `php -n` prints.
 
 use super::*;
 
@@ -915,4 +915,85 @@ echo shape('task'), '|', shape('round'), '|', shape('c'), '|', shape('z');
 "#,
     );
     assert_eq!(out, "rect|rect|circle|none");
+}
+
+/// Every kind of unmatched subject is named in the message as `php -n` names it.
+#[test]
+fn test_unhandled_match_message_names_the_subject_like_php() {
+    let out = compile_and_run(
+        r#"<?php
+class Foo {} enum E { case A; case B; }
+function probe($v) { try { match ($v) { "never" => 1 }; echo "?"; } catch (\UnhandledMatchError $e) { echo $e->getMessage(), "|", $e->getCode(), "\n"; } }
+foreach ([null, true, false, 0, -5, 1.0, -0.0, 0.1, 1e100, 1e-20, 100000000000000.0, 3.14159265358979, NAN, -INF] as $v) probe($v);
+foreach (["", "z", "123456789012345", "1234567890123456", "a'b\"c", "a\\b", "a\nb\tc\rd\ve\ff\eg", "\0\x01\x7f", "héllo wörld ünïcode"] as $v) probe($v);
+foreach ([[], [1], new Foo, new stdClass, E::B, fn() => 1, fopen("php://memory", "r"), new class {}, new class extends Foo {}] as $v) probe($v);
+"#,
+    );
+    assert_eq!(
+        out,
+        "Unhandled match case NULL|0\nUnhandled match case true|0\nUnhandled match case false|0\nUnhandled match case 0|0\nUnhandled match case -5|0\nUnhandled match case 1.0|0\nUnhandled match case -0.0|0\nUnhandled match case 0.1|0\nUnhandled match case 1.0E+100|0\nUnhandled match case 1.0E-20|0\nUnhandled match case 1.0E+14|0\nUnhandled match case 3.1415926535898|0\nUnhandled match case NAN|0\nUnhandled match case -INF|0\nUnhandled match case ''|0\nUnhandled match case 'z'|0\nUnhandled match case '123456789012345'|0\nUnhandled match case '123456789012345...'|0\nUnhandled match case 'a'b\"c'|0\nUnhandled match case 'a\\\\b'|0\nUnhandled match case 'a\\nb\\tc\\rd\\ve\\ff\\eg'|0\nUnhandled match case '\\x00\\x01\\x7F'|0\nUnhandled match case 'h\\xC3\\xA9llo w\\xC3\\xB6rld \\xC3...'|0\nUnhandled match case of type array|0\nUnhandled match case of type array|0\nUnhandled match case of type Foo|0\nUnhandled match case of type stdClass|0\nUnhandled match case E::B|0\nUnhandled match case of type Closure|0\nUnhandled match case of type resource|0\nUnhandled match case of type class@anonymous|0\nUnhandled match case of type Foo@anonymous|0\n"
+    );
+}
+
+/// The throw of an unmatched `match` reaches `catch`, `finally` and the exception handler with
+/// php's line, and is not optimized away when the result is unused.
+#[test]
+fn test_unhandled_match_is_catchable_and_kept_by_the_optimizer() {
+    let out = compile_and_run(
+        r#"<?php
+enum Color { case Red; case Blue; }
+function statement($x) { try { match ($x) { 1 => print("one") }; echo "|done"; } catch (\Error $e) { echo "caught ", $e->getMessage(), " line ", $e->getLine(); } finally { echo " finally\n"; } }
+function pure_unused($x) { try { match (true) { $x > 100 => 1, $x == 5 => 2 }; echo "n\n"; } catch (\Throwable $e) { echo get_class($e), "\n"; } }
+function boolean(bool $b) { return match ($b) { true => "t" }; }
+function color(Color $c) { try { $x = match ($c) { Color::Red => "red" }; echo $x, "\n"; } catch (\UnhandledMatchError $e) { echo $e->getMessage(), "\n"; } }
+function strings($s) {
+    return match ($s) {
+        "a", "b" => 1,
+    };
+}
+function several($x) {
+    return match ($x) {
+        1 => "a",
+        2.5 => "b",
+    };
+}
+function arrow($v) { $f = fn($k) => match ($k) { 5 => 2 }; try { return $f($v); } catch (\Exception $e) { return "no"; } catch (\Error $e) { return "yes"; } }
+function generator($x) { yield match ($x) { 1 => "g" }; }
+statement(1); statement(2); pure_unused(3); pure_unused(5);
+try { echo boolean(false); } catch (\Error $e) { echo $e->getMessage(), "\n"; }
+color(Color::Red); color(Color::Blue);
+foreach (['strings', 'several'] as $f) { try { $f("zz"); } catch (\Error $e) { echo basename($e->getFile()) !== "" ? "file " : "", $e->getLine(), "\n"; } }
+echo arrow(3), "\n";
+try { foreach (generator(2) as $v) echo $v; } catch (\Error $e) { echo $e->getMessage(), "\n"; }
+function outer($x) { return match ($x) { 1 => 1 }; }
+set_exception_handler(function ($e) { echo "H:", get_class($e), " ", $e->getMessage(), " line ", $e->getLine(), "\n"; });
+outer("q");
+"#,
+    );
+    assert_eq!(
+        out,
+        "one|done finally\ncaught Unhandled match case 2 line 3 finally\nUnhandledMatchError\nn\nUnhandled match case false\nred\nUnhandled match case Color::Blue\nfile 8\nfile 15\nyes\nUnhandled match case 2\nH:UnhandledMatchError Unhandled match case 'q' line 26\n"
+    );
+}
+
+/// The subject of a `match` that throws is released exactly once, string and array alike.
+#[test]
+fn test_unhandled_match_releases_its_subject() {
+    for rounds in [1, 5, 50] {
+        let out = compile_and_run_with_heap_debug(&format!(
+            r#"<?php
+function s(int $i) {{ return match (str_repeat("x", 3 + $i)) {{ "a" => 1 }}; }}
+function a(int $i) {{ return match ([$i, str_repeat("y", 4)]) {{ 1 => 1 }}; }}
+function m(mixed $v) {{ return match ($v) {{ 1 => 1 }}; }}
+$n = 0;
+for ($i = 0; $i < {rounds}; $i++) {{
+    foreach (['s', 'a'] as $f) {{ try {{ $f($i); }} catch (\UnhandledMatchError $e) {{ $n += strlen($e->getMessage()) > 0 ? 1 : 0; }} }}
+    try {{ m(str_repeat("z", 5 + $i)); }} catch (\UnhandledMatchError $e) {{ $n++; }}
+}}
+echo $n;
+"#
+        ));
+        assert_eq!(out.stdout, (rounds * 3).to_string(), "{}", out.stderr);
+        assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{rounds}: {}", out.stderr);
+    }
 }

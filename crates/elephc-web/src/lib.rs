@@ -27,6 +27,7 @@ mod request_env;
 mod request_state;
 mod server;
 mod session;
+mod static_files;
 mod trans_sid;
 mod uploads;
 mod worker;
@@ -36,6 +37,7 @@ mod process;
 mod test_state;
 
 pub use process::{elephc_web_application_popen, elephc_web_application_system};
+pub use static_files::elephc_web_set_static_root;
 
 // Re-exported so the compiled `--web` prelude can bound and convert request input.
 pub use input::{

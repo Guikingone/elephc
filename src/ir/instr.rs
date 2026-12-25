@@ -1983,6 +1983,8 @@ pub enum Op {
     ThrowException,
     ThrowError,
     ThrowErrorValue,
+    /// Throws `UnhandledMatchError` for the boxed subject no arm of a `match` accepted.
+    ThrowUnhandledMatch,
     /// Throws a catchable `TypeError` carrying a fixed message (data string immediate), no operands.
     ThrowTypeError,
     TryPushHandler,
@@ -2480,6 +2482,15 @@ impl Op {
             ThrowNamedParameterOverwrite => {
                 E::MAY_THROW | E::READS_HEAP | E::ALLOC_HEAP | E::WRITES_GLOBAL
             }
+            // Words the message with a compiled PHP helper, then raises.
+            ThrowUnhandledMatch => {
+                E::MAY_THROW
+                    | E::READS_HEAP
+                    | E::READS_GLOBAL
+                    | E::WRITES_GLOBAL
+                    | E::ALLOC_HEAP
+                    | E::WRITES_HEAP
+            }
             ThrowError | ThrowErrorValue | ThrowTypeError => {
                 E::MAY_THROW
                     | E::READS_GLOBAL
@@ -2908,6 +2919,7 @@ impl Op {
             ThrowException => "throw_exception",
             ThrowError => "throw_error",
             ThrowErrorValue => "throw_error_value",
+            ThrowUnhandledMatch => "throw_unhandled_match",
             ThrowTypeError => "throw_type_error",
             TryPushHandler => "try_push_handler",
             TryPopHandler => "try_pop_handler",

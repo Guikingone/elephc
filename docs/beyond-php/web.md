@@ -510,8 +510,58 @@ available. The following are not yet available:
   handler that never returns keeps its process slot while its client remains
   connected. Client disconnect and response-write timeout cancellation still
   reclaim isolated handlers.
-- **Not supported in this release:** static file serving, in-process
-  TLS, HTTP/2–3 — front the server with a reverse proxy for these (below).
+- **Not supported in this release:** in-process TLS, HTTP/2–3 — front the server
+  with a reverse proxy for these (below). [Static files](#static-files) are
+  opt-in.
+
+## Static files
+
+By default the server hands every request to the application. A build can also
+let it answer the files of one public directory itself, as `php -S -t public`
+does for existing files:
+
+```bash
+elephc build --web --web-static=public public/index.php
+```
+
+```toml
+# elephc.toml
+[web]
+static = "public"
+```
+
+The manifest path is relative to the manifest, the flag to the directory the
+build runs in, and the flag wins. The directory must exist at build time; its
+real absolute path is recorded in the binary. Without the option nothing is
+served and no request pays for it.
+
+`GET` and `HEAD` naming an existing regular file are answered with `200`, the
+file's `Content-Length` and the `Content-Type` php's built-in server sends for
+the extension (`; charset=UTF-8` for `text/*`, none for an unknown one). Files are
+streamed in 64 KiB chunks. Query strings are ignored. Every other request —
+other methods, a missing file, a directory — reaches the application unchanged.
+The path is percent-decoded once, the file is opened first, and its real location
+must lie inside the directory, so a symlink that leaves it is not served.
+
+Deliberate differences from `php -S`:
+
+| Request | `php -S` | elephc |
+|---|---|---|
+| `POST`, `OPTIONS` on a file | the file | the application |
+| `PUT`, `DELETE`, other methods on a file | `405` | the application |
+| A `.php` file (any letter case) | runs it | the application; source is never sent |
+| A name or directory starting with a dot (`/.env`) | the file | the application |
+| A directory with `index.html` or `index.php` | the index file | the application; no index, no listing |
+| `/a.txt/`, `/a.txt/x` | the file | the application |
+| `..`, `%2F`, `%5C`, doubly encoded names | normalized or decoded | the application |
+| A symlink pointing outside the directory | the target | the application |
+| FIFO, socket, device | — | the application |
+
+Static answers send no `X-Powered-By` header, are not compressed by `--gzip`, and
+are not counted against `--max-requests` or `--apm`; `--access-log` lists them.
+`Range`, `If-Modified-Since` and caching headers are not handled. A front server
+such as nginx or Caddy remains a valid choice, and the better one when you need
+those.
 
 ## Behind a reverse proxy
 

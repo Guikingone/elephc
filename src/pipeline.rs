@@ -193,6 +193,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         web_isolation,
         web_application,
         web_handler,
+        web_static,
         confine_includes,
         build_include,
         with_crates,
@@ -1356,6 +1357,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         &mut prelude_inventory,
     );
     let ast = crate::assert_prelude::inject_if_used(ast, &mut prelude_inventory);
+    let ast = crate::unhandled_match_prelude::inject_if_used(ast, &mut prelude_inventory);
     // PDO and mysqli, which php loads as extensions: Doctrine DBAL is autoloaded, so the early
     // gates saw only the entry program, and symfony/demo's `PDO::connect()` became a static call
     // to a class the build without the interpreter does not define. Both preludes carry `namespace`/`use`
@@ -2667,6 +2669,9 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // names the helper in the AST, so without a root the pruner removed it and the compiled binary
     // died with `Call to undefined function __elephc_assert_one_arg()`.
     exported_function_names.insert(crate::assert_prelude::ASSERT_ONE_ARG_NAME.to_string());
+    // The unhandled-match throw names its message helper from code generation only.
+    exported_function_names
+        .insert(crate::unhandled_match_prelude::UNHANDLED_MATCH_MESSAGE.to_string());
     // A promotable clone is reachable the same way: only lowering's redirect names it.
     exported_function_names.extend(crate::generics::promotable_clones::promotable_clone_roots(
         &check_result.requested_promotable_clones,
@@ -2932,6 +2937,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         }
     };
     ir_module.web_application = web_application;
+    ir_module.web_static = web_static;
     ir_module.declared_activations = std::mem::take(&mut declared_activations);
     crate::phpext::class_helpers::lower(&mut ir_module, &exported_classes);
     ir_module.declared_class_source_files =
