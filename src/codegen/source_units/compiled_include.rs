@@ -696,7 +696,7 @@ mod tests {
             ("linux-x86_64", "xor ecx, ecx", "call _fn_twin"),
         ] {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
-            emit_runtime_include(&mut emitter, &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
+            emit_runtime_include(&mut emitter, &("_r".to_string(), 0), &("_h".to_string(), 1), &("_t".to_string(), 1), Some("_fn_twin"));
             let assembly = emitter.output();
             let at = assembly.find(call).unwrap_or_else(|| panic!("{name}: twin call"));
             let cleared = assembly[..at].rfind(clear).unwrap_or_else(|| panic!("{name}: collector cleared"));

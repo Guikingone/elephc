@@ -111,6 +111,7 @@ name = "integration"
 path = "tests/integration.rs"
 
 [dependencies]
+elephc-datafile = { path = "crates/elephc-datafile" }
 elephc-generics = { path = "crates/elephc-generics" }
 elephc-chopper = { path = "crates/elephc-chopper" }
 elephc-builtin-contract = { path = "crates/elephc-builtin-contract" }
