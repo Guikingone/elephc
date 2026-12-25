@@ -126,15 +126,15 @@ fn revalidates_data_files() -> bool {
     !config.enabled || config.validate_timestamps
 }
 
-/// Emits the routine a data file's record runs in place of its unit: an unchanged or absent
-/// file runs the unit; a changed one (`elephc_datafile_changed`) is answered as an unknown path
+/// Emits the routine a data file's record runs in place of its unit: a file holding the bytes it
+/// was built from, or absent, runs the unit; a changed one (`elephc_datafile_changed`) is answered as an unknown path
 /// is: by the include twin when a unit was compiled from its new bytes, else by the value read
 /// again, and what both refuse stops the program rather than answer the build's old value.
 fn emit_data_revalidation(
     emitter: &mut Emitter,
     index: usize,
     (path, length): (&str, usize),
-    (size, mtime_ns): (u64, i64),
+    (size, digest): (u64, &str),
     unit: &str,
     fatal: &[(String, usize); 2],
     twin: Option<&str>,
@@ -157,7 +157,7 @@ fn emit_data_revalidation(
     abi::emit_load_int_immediate(emitter, args[1], length as i64);
     abi::store_at_offset(emitter, args[1], LEN);
     abi::emit_load_int_immediate(emitter, args[2], size as i64);
-    abi::emit_load_int_immediate(emitter, args[3], mtime_ns);
+    abi::emit_symbol_address(emitter, args[3], digest);
     abi::emit_frame_slot_address(emitter, args[4], CANON_LEN);
     emitter.bl_c("elephc_datafile_changed");                                    // null: the build's value stands
     let new_length = match arch {
@@ -262,9 +262,13 @@ pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data
             CompiledIncludeKind::Unit(function) => {
                 let unit = crate::names::function_symbol(function);
                 match include.data_stamp.filter(|_| revalidate) {
-                    Some(stamp) => DataWord::Symbol(emit_data_revalidation(
-                        emitter, keys.len(), (path.as_str(), length), stamp, &unit, &changed, twin.as_deref(),
-                    )),
+                    Some((size, digest)) => {
+                        let (digest, _) = data.add_string(&digest);
+                        DataWord::Symbol(emit_data_revalidation(
+                            emitter, keys.len(), (path.as_str(), length), (size, &digest), &unit, &changed,
+                            twin.as_deref(),
+                        ))
+                    }
                     None => DataWord::Symbol(unit),
                 }
             }
@@ -896,7 +900,7 @@ mod tests {
         for name in ["macos-aarch64", "linux-aarch64", "linux-x86_64"] {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
             let fatal = [("_h".to_string(), 1), ("_t".to_string(), 1)];
-            let stamp = (10, 1_700_000_000_123_456_789);
+            let stamp = (10, "_digest");
             emit_data_revalidation(&mut emitter, 7, ("_p", 2), stamp, "_fn_unit", &fatal, Some("_fn_twin"));
             let assembly = emitter.output();
             let check = assembly.find("elephc_datafile_changed").unwrap_or_else(|| panic!("{name}: check"));
@@ -905,6 +909,8 @@ mod tests {
             let twin = assembly.find("_fn_twin").unwrap_or_else(|| panic!("{name}: a changed file asks the twin"));
             let reread = assembly.find("__rt_unserialize_mixed").unwrap_or_else(|| panic!("{name}: reread"));
             assert!(twin < reread, "{name}: the reader only answers what no unit can run");
+            let same = assembly.find("compiled_include_unchanged_7").unwrap_or_else(|| panic!("{name}: same"));
+            assert!(same < twin, "{name}: unchanged bytes leave for the unit without asking the twin");
         }
     }
 }

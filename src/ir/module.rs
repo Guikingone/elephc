@@ -691,9 +691,9 @@ pub enum CompiledIncludeKind {
 /// One compiled source and what a runtime include of its canonical path does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledInclude {
-    /// Size and modification time the file had at the build, for a unit whose source only
-    /// returns a literal: an include that finds another stamp reads the file again.
-    pub data_stamp: Option<(u64, i64)>,
+    /// Length and SHA-256 of the source at the build, for a unit whose source only returns a
+    /// literal: an include that finds other bytes reads the file again.
+    pub data_stamp: Option<(u64, [u8; 32])>,
     pub canonical_path: std::path::PathBuf,
     pub kind: CompiledIncludeKind,
 }

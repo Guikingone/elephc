@@ -142,14 +142,15 @@ pub fn include_table(module: &crate::ir::Module) -> Vec<crate::ir::CompiledInclu
     table
 }
 
-/// The build-time stamp of a unit whose source only returns a literal (a data file such as
+/// The length and digest of a unit whose source only returns a literal (a data file such as
 /// Symfony's secrets list, which the program may write again), else `None`.
-fn data_stamp(path: &std::path::Path, kind: &crate::ir::CompiledIncludeKind) -> Option<(u64, i64)> {
+fn data_stamp(path: &std::path::Path, kind: &crate::ir::CompiledIncludeKind) -> Option<(u64, [u8; 32])> {
     if !matches!(kind, crate::ir::CompiledIncludeKind::Unit(_)) {
         return None;
     }
-    let stamp = elephc_datafile::stamp(path.as_os_str().as_encoded_bytes())?;
-    elephc_datafile::is_data_source(&std::fs::read(path).ok()?).then_some(stamp)
+    let source = std::fs::read(path).ok()?;
+    elephc_datafile::is_data_source(&source)
+        .then(|| (source.len() as u64, elephc_datafile::digest(&source)))
 }
 
 #[cfg(test)]

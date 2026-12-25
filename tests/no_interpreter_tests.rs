@@ -5049,3 +5049,34 @@ echo implode(',', $values), "\n";
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(text(&run(&dir).stdout), "1,2,3\nrestored\n");
 }
+
+/// The include table holds what the data files contain, not when they were written: two builds of
+/// the same sources under other modification times emit the same assembly, and a copy made after
+/// the build (the same bytes, a new time) still runs the compiled value.
+#[test]
+fn no_interpreter_data_file_times_do_not_reach_the_binary() {
+    let dir = make_test_dir("cw_data_times");
+    fs::create_dir_all(dir.join("vault")).unwrap();
+    let list = dir.join("vault/list.php");
+    let write_at = |seconds: u64| {
+        fs::write(&list, "<?php\nreturn ['A' => null];\n").unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        fs::File::options().write(true).open(&list).unwrap().set_modified(time).unwrap();
+    };
+    fs::write(
+        dir.join("main.php"),
+        "<?php\nfunction load(string $n): mixed { return include __DIR__.'/vault/'.$n.'.php'; }\necho json_encode(load('list')), \"\\n\";\n",
+    )
+    .unwrap();
+    let assembly = |seconds| {
+        write_at(seconds);
+        compile_ok(&dir, &["@never-link-interpreter", "--emit-asm"]);
+        fs::read_to_string(dir.join("main.s")).unwrap()
+    };
+    let first = assembly(1_000);
+    assert!(first.contains("__rt_data_include_"), "the data file is compared at its include");
+    assert!(first == assembly(2_000), "a modification time reached the assembly");
+    compile_ok(&dir, &["@never-link-interpreter"]);
+    write_at(3_000);
+    assert_eq!(text(&run(&dir).stdout), "{\"A\":null}\n");
+}
