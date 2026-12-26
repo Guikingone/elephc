@@ -857,6 +857,7 @@ dependencies = [
  "elephc-web",
  "elephc-zend",
  "elephc-zip",
+ "elephc-zlib",
  "flate2",
  "fs2",
  "indicatif",
@@ -1268,6 +1269,10 @@ dependencies = [
  "regex",
  "serde_json",
 ]
+
+[[package]]
+name = "elephc-zlib"
+version = "0.1.0"
 
 [[package]]
 name = "encode_unicode"

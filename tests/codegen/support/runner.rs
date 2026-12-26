@@ -280,6 +280,12 @@ const TEST_BRIDGE_STATICLIBS: &[TestBridgeStaticlib] = &[
         php_extensions: &["ftp"],
     },
     TestBridgeStaticlib {
+        lib_name: "elephc_zlib",
+        package: "elephc-zlib",
+        apple_libraries: &[],
+        php_extensions: &["zlib"],
+    },
+    TestBridgeStaticlib {
         lib_name: "elephc_readline",
         package: "elephc-readline",
         apple_libraries: &[],

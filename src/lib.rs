@@ -264,6 +264,7 @@ pub mod sysv_prelude;
 pub mod fileinfo_prelude;
 pub mod ftp_prelude;
 pub mod readline_prelude;
+pub mod zlib_prelude;
 pub mod zip_prelude;
 pub mod pgsql_prelude;
 mod phpinfo_table;

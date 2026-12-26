@@ -721,6 +721,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     );
     let resolved = elephc::ftp_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
     let resolved = elephc::readline_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
+    let resolved = elephc::zlib_prelude::inject_if_used(resolved, false, &mut prelude_inventory);
     let pack_used = elephc::pack_prelude::program_uses_pack(&resolved);
     let resolved = elephc::pack_prelude::inject_if_used(resolved, pack_used);
     let locale_used = elephc::locale_prelude::program_uses_locale(&resolved);

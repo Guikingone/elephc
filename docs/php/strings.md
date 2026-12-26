@@ -408,6 +408,12 @@ routing and web transport verification remain open.
 | `gzuncompress()` | `gzuncompress(string $data): string\|false` | Decompress a `gzcompress()`-produced string; `false` on a zlib error |
 | `gzdeflate()` | `gzdeflate(string $data, int $level = -1): string` | Compress a string into raw DEFLATE — no zlib header or trailer; `$level` is `-1` (default) or `0`–`9` |
 | `gzinflate()` | `gzinflate(string $data): string\|false` | Decompress a raw DEFLATE string from `gzdeflate()` or the `zlib.deflate` stream filter; `false` on a zlib error |
+| `deflate_init()` | `deflate_init(int $encoding, array\|object $options = []): DeflateContext\|false` | Open an incremental compression context for `ZLIB_ENCODING_RAW`, `ZLIB_ENCODING_GZIP` or `ZLIB_ENCODING_DEFLATE`; options: `level`, `memory`, `window`, `strategy`, `dictionary` |
+| `deflate_add()` | `deflate_add(DeflateContext $context, string $data, int $flush_mode = ZLIB_SYNC_FLUSH): string\|false` | Compress one more piece; pass `ZLIB_FINISH` with the last one |
+| `inflate_init()` | `inflate_init(int $encoding, array\|object $options = []): InflateContext\|false` | Open an incremental decompression context; options: `window`, `dictionary` |
+| `inflate_add()` | `inflate_add(InflateContext $context, string $data, int $flush_mode = ZLIB_SYNC_FLUSH): string\|false` | Decompress one more piece of a stream, for example an HTTP response read in chunks; `false` with a warning on damaged data |
+| `inflate_get_status()` | `inflate_get_status(InflateContext $context): int` | zlib's status after the last call, `ZLIB_STREAM_END` once the stream is complete |
+| `inflate_get_read_len()` | `inflate_get_read_len(InflateContext $context): int` | Number of compressed bytes read so far |
 | `ctype_alnum()` | `ctype_alnum(mixed $text): bool` | All chars are alphanumeric |
 | `ctype_alpha()` | `ctype_alpha(mixed $text): bool` | All bytes are letters under the active `LC_CTYPE` (A-Z/a-z in the C locale) |
 | `ctype_cntrl()` | `ctype_cntrl(mixed $text): bool` | All chars are control characters |

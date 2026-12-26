@@ -64,6 +64,7 @@ const PROBED_GROUPS: &[(&str, fn(&[Stmt]) -> bool)] = &[
     ("fileinfo", crate::fileinfo_prelude::program_uses_surface),
     ("ftp", crate::ftp_prelude::program_uses_surface),
     ("readline", crate::readline_prelude::program_uses_surface),
+    ("zlib", crate::zlib_prelude::program_uses_surface),
     ("var_export", crate::var_export_prelude::program_uses_surface),
     // Autoloaded vendor code may register a session save handler the entry file never names.
     ("session_handler", crate::session_prelude::program_registers_save_handler),

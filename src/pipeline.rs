@@ -560,6 +560,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         (with_crates.contains("filter"), "filter"),
         (with_crates.contains("ftp"), "ftp"),
         (with_crates.contains("readline"), "readline"),
+        (with_crates.contains("zlib"), "zlib"),
         (with_crates.contains("ffi"), "ffi"),
         (with_crates.contains("intl"), "intl"),
     ]
@@ -998,6 +999,17 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         &mut prelude_inventory,
     );
     timings.record_since("readline-prelude", phase_started);
+
+    // Inject the incremental zlib functions only when the program references them, so other
+    // binaries never link the `elephc_zlib` bridge. `--with-zlib` forces the injection.
+    crate::progress::phase("zlib-prelude");
+    let phase_started = Instant::now();
+    let ast = crate::zlib_prelude::inject_if_used(
+        ast,
+        with_crates.contains("zlib") || autoloaded("zlib"),
+        &mut prelude_inventory,
+    );
+    timings.record_since("zlib-prelude", phase_started);
     crate::progress::phase("pack-prelude");
     let phase_started = Instant::now();
     let pack_used = autoloaded("pack") || crate::pack_prelude::program_uses_pack(&ast);

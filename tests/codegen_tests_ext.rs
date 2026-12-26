@@ -97,6 +97,7 @@ mod filter_var;
     mod readline;
     mod readline_php_src;
     mod readline_terminal;
+    mod zlib_contexts;
     mod gmp_php_src;
     mod gmp_eval;
     mod gmp_class;

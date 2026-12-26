@@ -200,11 +200,18 @@ pub fn eval_support(contract: &BuiltinContract) -> BackendSupport {
     BackendSupport::Implemented(BackendImplementation::Registry)
 }
 
-/// Prelude-provided sodium mutators resolved by eval as native prelude functions.
+/// Prelude-provided sodium mutators and incremental zlib functions, resolved by eval as native
+/// prelude functions.
 ///
 /// They are not Magician registry bindings: eval calls the same synthetic PHP function the
 /// AOT program calls, so named and dynamic calls keep the shared by-reference machinery.
 const NATIVE_EVAL_PRELUDE_SURFACES: &[&str] = &[
+    "deflate_add",
+    "deflate_init",
+    "inflate_add",
+    "inflate_get_read_len",
+    "inflate_get_status",
+    "inflate_init",
     "sodium_add",
     "sodium_crypto_generichash_final",
     "sodium_crypto_generichash_update",

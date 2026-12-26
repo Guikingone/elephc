@@ -124,6 +124,21 @@ pub(super) const BRIDGES: &[BridgeStaticlib] = &[
         },
     },
     BridgeStaticlib {
+        lib_name: "elephc_zlib",
+        env_var: "ELEPHC_ZLIB_LIB_DIR",
+        crate_name: "elephc-zlib",
+        flag_name: "zlib",
+        whole_archive: false,
+        // The bridge calls zlib without linking it: the checker requires `z` after it
+        // (`Checker::prescan_extern_function`).
+        apple_frameworks: &[],
+        apple_libraries: &[],
+        needs_libdl: true,
+        php_extensions: &["zlib"],
+        // In-memory conversion, timed like any other function.
+        monitoring: MonitoringPolicy::GenericTiming,
+    },
+    BridgeStaticlib {
         lib_name: "elephc_readline",
         env_var: "ELEPHC_READLINE_LIB_DIR",
         crate_name: "elephc-readline",

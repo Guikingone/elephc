@@ -479,6 +479,8 @@ src/
 ├── ftp_prelude/               FTP usage detection, built class/function declarations, and fragments
 ├── readline_prelude.rs        Usage-gated `readline*` declaration injection over the elephc_readline bridge
 ├── readline_prelude/          Readline usage detection, built function declarations, and fragments
+├── zlib_prelude.rs            Usage-gated `inflate_*` / `deflate_*` contexts over the elephc_zlib bridge
+├── zlib_prelude/              Built declarations of the incremental zlib surface
 ├── hash_prelude.rs            `HashContext`, incremental hashing, HMAC files, `hash_pbkdf2`/`hash_hkdf`, `mhash*`, and `$options` helpers over the elephc_crypto bridge
 ├── hash_prelude/              Hash usage detection, built declarations, and parity fragments
 ├── ffi_prelude.rs             Usage-gated `FFI`, `FFI\CData`, `FFI\CType`, and FFI exception declarations over the elephc_ffi bridge
@@ -711,7 +713,8 @@ crates/
 ├── elephc-web/                Prefork HTTP bridge with compile-time worker/pool/request isolation
 ├── elephc-zend/               PHP extension ABI implementation for hosted PECL/PIE extensions
 ├── elephc-xml/                XML, XMLWriter, and SimpleXML bridge over the catalog's static libxml2
-└── elephc-zip/                ZipArchive and procedural zip bridge over the managed libzip package
+├── elephc-zip/                ZipArchive and procedural zip bridge over the managed libzip package
+└── elephc-zlib/               Incremental zlib contexts behind `InflateContext` and `DeflateContext`
 ```
 
 ## ARM64 calling conventions

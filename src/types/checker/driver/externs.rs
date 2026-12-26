@@ -214,6 +214,10 @@ impl Checker {
             if !self.required_libraries.contains(lib) {
                 self.required_libraries.push(lib.clone());
             }
+            // The bridge calls zlib without linking it, so zlib must follow it in the link.
+            if lib == "elephc_zlib" {
+                self.require_builtin_library("z");
+            }
         }
     }
 

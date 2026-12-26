@@ -811,6 +811,11 @@ PRELUDE_SOURCES: dict[str, tuple[tuple[tuple[str, ...], ...], str]] = {
         (("readline_prelude/build/functions.rs", "readline"),),
         "crates/elephc-builtin-contract/src/catalog_readline.rs",
     ),
+    # The incremental contexts are built AST over the `elephc_zlib` bridge.
+    "zlib": (
+        (("zlib_prelude/build.rs", "zlib"),),
+        "crates/elephc-builtin-contract/src/catalog_data/zlib.rs",
+    ),
 }
 
 # PHP-visible functions whose injected prelude is not keyed by the contract ``Module`` or

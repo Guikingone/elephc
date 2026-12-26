@@ -24,6 +24,8 @@ const SODIUM: &[BuiltinRequirement] = &[BuiltinRequirement::Bridge("elephc_sodiu
 const PASSWORD: &[BuiltinRequirement] = &[BuiltinRequirement::Bridge("elephc_password")];
 const TLS: &[BuiltinRequirement] = &[BuiltinRequirement::Bridge("elephc_tls")];
 const ZLIB: &[BuiltinRequirement] = &[BuiltinRequirement::SystemLibrary("z")];
+const ZLIB_CONTEXT: &[BuiltinRequirement] =
+    &[BuiltinRequirement::Bridge("elephc_zlib"), BuiltinRequirement::SystemLibrary("z")];
 const MBSTRING: &[BuiltinRequirement] = &[BuiltinRequirement::Bridge("elephc_mbstring")];
 const MBREGEX: &[BuiltinRequirement] = &[
     BuiltinRequirement::Bridge("elephc_mbstring"), BuiltinRequirement::RuntimeCapability("oniguruma"),
@@ -240,6 +242,12 @@ pub(crate) fn fixed_requirements(id: BuiltinId) -> &'static [BuiltinRequirement]
         &["gzcompress", "gzdeflate", "gzinflate", "gzuncompress"],
     ) {
         return ZLIB;
+    }
+    if matches_name(
+        id,
+        &["deflate_add", "deflate_init", "inflate_add", "inflate_get_read_len", "inflate_get_status", "inflate_init"],
+    ) {
+        return ZLIB_CONTEXT;
     }
     if matches_name(id, &["mb_strtoupper", "mb_strtolower"]) {
         return MB_CASE_MAPPING;

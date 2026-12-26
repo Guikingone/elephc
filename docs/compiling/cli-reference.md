@@ -1271,6 +1271,10 @@ Rust and needs no native package. See [FTP](../php/ftp.md).
 `readline*` functions for dynamic eval. The bridge is a pure-Rust line editor and
 needs no native package. See [Readline](../php/readline.md).
 
+`--with-zlib` force-links the optional incremental zlib bridge and retains
+`inflate_init()`, `deflate_init()` and their companions for dynamic eval. See
+[Strings](../php/strings.md).
+
 ## PHP extension SDK selection
 
 `--emit phpext` requires a native PHP 8.5 development SDK on Linux x86_64,

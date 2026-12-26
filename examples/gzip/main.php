@@ -20,3 +20,16 @@ echo "raw deflated size: " . strlen($deflated) . "\n";
 
 $inflated = gzinflate($deflated);
 echo "inflated matches original: " . ($inflated === $original ? "yes" : "no") . "\n";
+
+// inflate_init() / inflate_add() decompress a stream piece by piece, the way an
+// HTTP client reads a gzip response without waiting for its end.
+$deflate = deflate_init(ZLIB_ENCODING_GZIP);
+$stream = deflate_add($deflate, $original, ZLIB_NO_FLUSH) . deflate_add($deflate, "", ZLIB_FINISH);
+
+$inflate = inflate_init(ZLIB_ENCODING_GZIP);
+$body = "";
+foreach (str_split($stream, 16) as $chunk) {
+    $body .= inflate_add($inflate, $chunk);
+}
+echo "streamed matches original: " . ($body === $original ? "yes" : "no") . "\n";
+echo "stream finished: " . (inflate_get_status($inflate) === ZLIB_STREAM_END ? "yes" : "no") . "\n";

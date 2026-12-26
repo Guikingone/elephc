@@ -609,6 +609,14 @@ and behaves the same on every supported target. A program that only reads
 `READLINE_LIB` links nothing. Without the bridge, `readline()` called from `eval()`
 still reads a plain line from standard input. See [Readline](../php/readline.md).
 
+## Incremental zlib
+
+Calling `inflate_init()`, `inflate_add()`, `deflate_init()`, `deflate_add()`,
+`inflate_get_status()` or `inflate_get_read_len()`, or naming `InflateContext` or
+`DeflateContext`, links the optional `elephc_zlib` bridge and the zlib library that
+`gzinflate()` already uses. `--with-zlib` also retains the surface for opaque dynamic
+eval. See [Strings](../php/strings.md).
+
 ## Fileinfo
 
 Using `finfo` or a fileinfo function automatically links the optional

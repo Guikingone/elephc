@@ -412,6 +412,7 @@ fn try_lower_source_at_for_target_with_reachability(
     // surface, so usage detection selects it exactly as it does for a standalone script.
     let ast = crate::intl::inject_if_used(ast, false, &mut prelude_inventory);
     let ast = crate::readline_prelude::inject_if_used(ast, false, &mut prelude_inventory);
+    let ast = crate::zlib_prelude::inject_if_used(ast, false, &mut prelude_inventory);
     let ast = crate::tokenizer_prelude::inject_if_used_with_web(ast, false, 134_217_728, false, &mut prelude_inventory);
     let ast = crate::dom_html_prelude::inject_if_used(ast, false, &mut prelude_inventory);
     let ast = crate::dom_modern_prelude::inject_if_used(

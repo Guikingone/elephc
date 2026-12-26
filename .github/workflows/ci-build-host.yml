@@ -62,6 +62,7 @@ env:
     -p elephc-fileinfo
     -p elephc-ftp
     -p elephc-readline
+    -p elephc-zlib
     -p elephc-tokenizer
     -p elephc-highlight
     -p elephc-datafile

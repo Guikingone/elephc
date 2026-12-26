@@ -1,0 +1,17 @@
+[package]
+name = "elephc-zlib"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Incremental zlib contexts bridge for elephc's ext/zlib surface"
+publish = false
+
+# staticlib: linked into compiled PHP programs that use inflate_init()/deflate_init().
+# rlib: lets the bridge be unit-tested via `cargo test -p elephc-zlib`.
+#
+# The crate declares zlib's own symbols and links nothing: the compiled program's final
+# link supplies zlib, so deflate output is the same library's PHP itself would produce.
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
