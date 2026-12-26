@@ -1291,8 +1291,8 @@ pub(super) fn apply_function_table(class: &mut FlattenedClass) {
         ))],
     );
     // The bound `$this` lives in the closure descriptor's runtime capture slot (`Closure::bind`
-    // rewrites it); a function, a first-class callable or a closure that never reads `$this`
-    // answers null.
+    // rewrites it), and in its receiver slot for a first-class method; a function or a closure
+    // that never reads `$this` answers null.
     replace_body(
         class,
         "getClosureThis",

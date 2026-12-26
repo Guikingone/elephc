@@ -1012,15 +1012,17 @@ pub(in crate::codegen::lower_inst) fn lower_refl_callable_name(
 ///
 /// A closure that reads `$this` keeps it in a runtime capture slot named `this` (boxed Mixed, so
 /// `Closure::bind` can overwrite it). The descriptor's environment record lists the captures by
-/// name; the slot of the one called `this` is read and re-boxed as a fresh Mixed. A descriptor
-/// without such a capture (a function, a closure that never reads `$this`, a static closure)
+/// name; the slot of the one called `this` is read and re-boxed as a fresh Mixed. A first-class
+/// instance method (`$o->m(...)`, `$o(...)`) keeps its unboxed receiver in the first slot. A
+/// descriptor with neither (a function, a closure that never reads `$this`, a static closure)
 /// answers null.
 pub(in crate::codegen::lower_inst) fn lower_refl_closure_this(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
 ) -> Result<()> {
     use crate::codegen_support::callable_descriptor::{
-        CALLABLE_DESC_ENVIRONMENT_OFFSET, CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET,
+        CallableDescriptorShape, CALLABLE_DESC_ENVIRONMENT_OFFSET, CALLABLE_DESC_INVOCATION_OFFSET,
+        CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET,
     };
     let operand = *inst
         .operands
@@ -1028,6 +1030,10 @@ pub(in crate::codegen::lower_inst) fn lower_refl_closure_this(
         .ok_or_else(|| CodegenIrError::invalid_module("refl_closure_this missing operand"))?;
     let operand_type = ctx.value_php_type(operand)?;
     ctx.load_value_to_result(operand)?;
+    let instance_method = CallableDescriptorShape::InstanceMethod as i64;
+    let object_invoke = CallableDescriptorShape::ObjectInvoke as i64;
+    let captures = ctx.next_label("refl_this_captures");
+    let receiver = ctx.next_label("refl_this_receiver");
     let none = ctx.next_label("refl_this_none");
     let next = ctx.next_label("refl_this_next");
     let scan = ctx.next_label("refl_this_scan");
@@ -1052,6 +1058,18 @@ pub(in crate::codegen::lower_inst) fn lower_refl_closure_this(
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction(&format!("cbz x0, {none}"));                // no descriptor
+            ctx.emitter.instruction(&format!("ldr x9, [x0, #{CALLABLE_DESC_INVOCATION_OFFSET}]")); // the invocation record
+            ctx.emitter.instruction(&format!("cbz x9, {captures}"));            // no record: only a named capture can hold it
+            ctx.emitter.instruction("ldr x9, [x9]");                            // the callable shape
+            ctx.emitter.instruction(&format!("cmp x9, #{instance_method}"));    // a first-class instance method?
+            ctx.emitter.instruction(&format!("ccmp x9, #{object_invoke}, #4, ne")); // or an invokable object?
+            ctx.emitter.instruction(&format!("b.ne {captures}"));               // any other shape names its receiver
+            ctx.emitter.instruction(&format!("ldr x1, [x0, #{CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET}]")); // the receiver is its first runtime capture
+            ctx.emitter.instruction("mov x0, #6");                              // runtime tag 6 = object
+            ctx.emitter.instruction("mov x2, xzr");                             // an object has no high word
+            abi::emit_call_label(ctx.emitter, "__rt_mixed_from_value");
+            ctx.emitter.instruction(&format!("b {done}"));                      // a fresh box of the receiver
+            ctx.emitter.label(&captures);
             ctx.emitter.instruction(&format!("ldr x9, [x0, #{CALLABLE_DESC_ENVIRONMENT_OFFSET}]")); // the environment record
             ctx.emitter.instruction(&format!("cbz x9, {none}"));                // no captures at all
             ctx.emitter.instruction("ldr x10, [x9]");                           // capture count
@@ -1097,6 +1115,21 @@ pub(in crate::codegen::lower_inst) fn lower_refl_closure_this(
         Arch::X86_64 => {
             ctx.emitter.instruction("test rax, rax");                           // no descriptor
             ctx.emitter.instruction(&format!("jz {none}"));                     // no descriptor
+            ctx.emitter.instruction(&format!("mov r9, QWORD PTR [rax + {CALLABLE_DESC_INVOCATION_OFFSET}]")); // the invocation record
+            ctx.emitter.instruction("test r9, r9");                             // is there a record?
+            ctx.emitter.instruction(&format!("jz {captures}"));                 // no record: only a named capture can hold it
+            ctx.emitter.instruction("mov r9, QWORD PTR [r9]");                  // the callable shape
+            ctx.emitter.instruction(&format!("cmp r9, {instance_method}"));     // a first-class instance method?
+            ctx.emitter.instruction(&format!("je {receiver}"));                 // its receiver is the first runtime capture
+            ctx.emitter.instruction(&format!("cmp r9, {object_invoke}"));       // an invokable object?
+            ctx.emitter.instruction(&format!("jne {captures}"));                // any other shape names its receiver
+            ctx.emitter.label(&receiver);
+            ctx.emitter.instruction(&format!("mov rdi, QWORD PTR [rax + {CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET}]")); // the receiver
+            ctx.emitter.instruction("mov eax, 6");                              // runtime tag 6 = object
+            ctx.emitter.instruction("xor esi, esi");                            // an object has no high word
+            abi::emit_call_label(ctx.emitter, "__rt_mixed_from_value");
+            ctx.emitter.instruction(&format!("jmp {done}"));                    // a fresh box of the receiver
+            ctx.emitter.label(&captures);
             ctx.emitter.instruction(&format!("mov r9, QWORD PTR [rax + {CALLABLE_DESC_ENVIRONMENT_OFFSET}]")); // the environment record
             ctx.emitter.instruction("test r9, r9");                             // no captures at all
             ctx.emitter.instruction(&format!("jz {none}"));                     // no captures at all
