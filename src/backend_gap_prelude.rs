@@ -1014,8 +1014,7 @@ pub fn inject_if_used(
     // method: the dispatch ladder lists only the classes that declare it.
     // So is what a lazy object keeps until its first use. The answer is published because the bodies
     // of the Reflection methods that make and observe lazy objects depend on it.
-    let needs_lazy_objects = crate::lazy_object_prelude::program_makes_lazy_objects(&program);
-    crate::lazy_object_prelude::set_enabled(needs_lazy_objects);
+    let needs_lazy_objects = crate::lazy_object_prelude::enable_for(&program);
     let needs_magic_call = crate::magic_call_prelude::program_declares_magic_call(&program);
     // Every boxed callable that resolves to nothing raises php's catchable error through one helper.
     let needs_invalid_callback = usage.dynamic_function_call

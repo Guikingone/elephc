@@ -320,6 +320,13 @@ pub(super) fn store_call_result(
         // A `?ptr<T>` result boxes by its declared type, so address 0 is PHP null.
         let box_ty = crate::types::mixed_box_php_type(return_ty);
         let return_ty = return_ty.codegen_repr();
+        // Same-named methods returning `int` and `void` share a nullable-int slot, whose tag word
+        // neither of them sets.
+        if result_ty.codegen_repr() == PhpType::TaggedScalar && return_ty != PhpType::TaggedScalar {
+            super::direct_calls::coerce_loaded_value_to_tagged_scalar(ctx, &return_ty)?;
+            ctx.store_result_value(result)?;
+            return Ok(());
+        }
         if return_ty == PhpType::Void || result_ty == PhpType::Void {
             abi::emit_load_int_immediate(
                 ctx.emitter,

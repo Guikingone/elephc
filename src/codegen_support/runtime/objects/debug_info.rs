@@ -148,6 +148,17 @@ pub(crate) fn emit_obj_debuginfo_fetch(emitter: &mut Emitter) {
     store_imm_slot(emitter, 0, CONT);
     store_imm_slot(emitter, TAG_NONE as i64, TAG);
 
+    // -- php shows a lazy object as it is, or as the real instance of a proxy, never __debugInfo() --
+    super::emit_branch_unless_lazy(emitter, arg0, "__rt_obj_debuginfo_not_lazy");
+    store_imm_slot(emitter, 0, GUARDED);
+    abi::load_at_offset(emitter, arg0, OBJ);
+    abi::emit_call_label(emitter, "__rt_lazy_dump_view");
+    abi::emit_branch_if_int_result_zero(emitter, "__rt_obj_debuginfo_none");
+    abi::store_at_offset(emitter, result, OWNER);
+    abi::emit_jump(emitter, "__rt_obj_debuginfo_boxed");
+    emitter.label("__rt_obj_debuginfo_not_lazy");
+    abi::load_at_offset(emitter, arg0, OBJ);
+
     // -- resolve the class's __debugInfo entry; an unknown id or a zero entry means "none" --
     match emitter.target.arch {
         Arch::AArch64 => {

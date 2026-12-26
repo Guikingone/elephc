@@ -1170,6 +1170,18 @@ pub(super) fn lower_property_assign_without_native(
     ctx: &mut LoweringContext<'_, '_>, object: LoweredValue, property: &str,
     value_expr: &Expr, lowered_value: LoweredValue, preserve_property_operand: bool, span: Span,
 ) {
+    // A bare `object` says no more about its class than a boxed value does: it takes the same
+    // runtime ladder, which also knows `__set` and undeclared properties.
+    if matches!(ctx.builder.value_php_type(object.value).codegen_repr(), PhpType::Object(class) if class.is_empty()) {
+        let boxed = ctx.box_kept_value_as_mixed(object, Some(span));
+        let pins = crate::ir_lower::expr::pin_in_flight_owners(ctx, &[boxed.value], span);
+        lower_property_assign_without_native(
+            ctx, boxed, property, value_expr, lowered_value, preserve_property_operand, span,
+        );
+        crate::ir_lower::expr::unpin_in_flight_owners(ctx, pins, span);
+        crate::ir_lower::ownership::release_if_owned(ctx, boxed, Some(span));
+        return;
+    }
     let value = contextualize_property_array_assignment(
         ctx,
         object.value,
@@ -1360,11 +1372,11 @@ fn receiver_requires_literal_runtime_dispatch(
     ) {
         return false;
     }
-    matches!(
-        ctx.member_receiver_types
-            .get(&(ctx.loop_storage_scope.clone(), span)),
-        None | Some(None) | Some(Some(PhpType::Mixed))
-    )
+    match ctx.member_receiver_types.get(&(ctx.loop_storage_scope.clone(), span)) {
+        None | Some(None) | Some(Some(PhpType::Mixed)) => true,
+        Some(Some(PhpType::Object(class))) => class.is_empty(),
+        Some(Some(_)) => false,
+    }
 }
 
 /// Returns whether the checker's receiver view names FFI\CData, which needs the runtime name ladder.

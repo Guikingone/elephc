@@ -278,7 +278,12 @@ pub(super) fn lower_instruction(ctx: &mut FunctionContext<'_>, inst_id: InstId) 
         // The block's `cond_br` emits this compare or overflow test and branches on its flags.
         return Ok(());
     }
-    objects::emit_lazy_object_gate(ctx, inst)?;
+    objects::with_lazy_object_gate(ctx, inst, |ctx| lower_scoped_instruction(ctx, inst_id, inst))
+}
+
+/// Lowers an instruction whose receiver is initialized, splitting a property access of a closure
+/// bound to a runtime scope.
+fn lower_scoped_instruction(ctx: &mut FunctionContext<'_>, inst_id: InstId, inst: &Instruction) -> Result<()> {
     // A closure bound to a RUNTIME scope enforces it before its property accesses.
     if matches!(
         inst.op,

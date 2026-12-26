@@ -79,6 +79,19 @@ impl Allocation {
         self.registers.get(&value).copied()
     }
 
+    /// Takes `value` out of its register for as long as another home stands for it, and returns
+    /// the register to give back with [`Self::restore_register`].
+    pub fn detach_register(&mut self, value: ValueId) -> Option<&'static str> {
+        self.registers.remove(&value)
+    }
+
+    /// Gives `value` the register [`Self::detach_register`] took from it.
+    pub fn restore_register(&mut self, value: ValueId, register: Option<&'static str>) {
+        if let Some(register) = register {
+            self.registers.insert(value, register);
+        }
+    }
+
     /// Assigns every member of a coalesced group the register chosen for its root.
     pub(super) fn coalesce_members(&mut self, groups: &[super::regalloc::CoalescedGroup]) {
         for group in groups {

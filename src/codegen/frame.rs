@@ -97,6 +97,9 @@ pub(super) struct FrameLayout {
     /// The frame cell holding the matched row of a runtime-name property table, for bodies that
     /// contain a runtime-name property access (see `lower_inst::objects::dyn_prop_rows`).
     pub(super) dyn_row_cell: Option<usize>,
+    /// The frame cell holding the object a property instruction works on when the module can hold
+    /// a lazy proxy (see `lower_inst::objects::lazy_gate`).
+    pub(super) lazy_receiver_offset: Option<usize>,
     pub(super) return_owner_guard_offsets: HashMap<LocalSlotId, usize>,
     pub(super) return_cleanup_skip_offset: Option<usize>,
     pub(super) concat_base_offset: usize,
@@ -315,6 +318,7 @@ pub(super) fn layout_for_function(
         try_handler_offsets,
         exception_guard_offsets,
         dyn_row_cell,
+        lazy_receiver_offset: None,
         return_owner_guard_offsets,
         return_cleanup_skip_offset,
         concat_base_offset,
@@ -327,6 +331,13 @@ pub(super) fn layout_for_function(
         callee_saved_offsets,
         local_analysis,
     }
+}
+
+/// Reserves the lazy-receiver cell past every other slot of a finished layout.
+pub(super) fn reserve_lazy_receiver(layout: &mut FrameLayout) {
+    let offset = layout.frame_size - FRAME_FOOTER_BYTES + 8;
+    layout.frame_size = align_to_16(offset + FRAME_FOOTER_BYTES);
+    layout.lazy_receiver_offset = Some(offset);
 }
 
 /// Returns whether any emitted EIR body can request a PHP Core backtrace.

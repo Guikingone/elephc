@@ -803,6 +803,7 @@ pub(crate) fn emit_runtime_data_user(
     for (word, function) in [
         ("_elephc_lazy_touch_fn", crate::lazy_object_prelude::TOUCH),
         ("_elephc_lazy_forget_fn", crate::lazy_object_prelude::FORGET),
+        ("_elephc_lazy_wrap_fn", crate::lazy_object_prelude::WRAP),
     ] {
         let target = if functions.contains_key(function) {
             crate::names::function_symbol(function)
@@ -811,10 +812,16 @@ pub(crate) fn emit_runtime_data_user(
         };
         out.push_str(&format!(".globl {word}\n{word}:\n    .quad {target}\n"));
     }
-    out.push_str(&format!(
-        ".globl _lazy_serialize_access\n_lazy_serialize_access:\n    .ascii \"\\000{}\"\n    .p2align 3\n",
-        crate::lazy_object_prelude::SERIALIZE_ACCESS.trim_start_matches('\0')
-    ));
+    for (symbol, access) in [
+        ("_lazy_serialize_access", crate::lazy_object_prelude::SERIALIZE_ACCESS),
+        ("_lazy_resolve_access", crate::lazy_object_prelude::RESOLVE_ACCESS),
+        ("_lazy_dump_access", crate::lazy_object_prelude::DUMP_ACCESS),
+    ] {
+        out.push_str(&format!(
+            ".globl {symbol}\n{symbol}:\n    .ascii \"\\000{}\"\n    .p2align 3\n",
+            access.trim_start_matches('\0')
+        ));
+    }
     out.push_str(".globl _class_destruct_ptrs\n_class_destruct_ptrs:\n");
     if let Some(max_class_id) = max_class_id {
         let destruct_key = php_symbol_key("__destruct");
@@ -5709,7 +5716,7 @@ fn var_dump_slot_type_name(
 ) -> String {
     if metadata.property_slot_is_declared(layout_index, prop_name) {
         // A slot widened for a run-time reference keeps the type its source declared.
-        var_dump_property_type_name(
+        serprop_type_name(
             metadata.widened_property_declarations.get(&layout_index).unwrap_or(prop_ty),
         )
     } else {
@@ -5717,47 +5724,9 @@ fn var_dump_slot_type_name(
     }
 }
 
-/// Renders the declared type name PHP prints inside `uninitialized(...)` for a
-/// typed property read before its first write.
-///
-/// PHP prints the type's REFLECTION spelling, not the source text: `int|null`,
-/// `?int` and `null|int` all render `?int` (verified against PHP 8.4). A union of
-/// exactly one type plus `null` is therefore rendered `?<type>`, which is the whole
-/// nullable family — `?int`, `?string`, `?Foo`. Wider unions keep the `mixed`
-/// fallback: PHP reorders their members by its own canonical ranking
-/// (`int|string` prints `string|int`), and nothing in `ClassInfo` records that
-/// ranking. A property can only be uninitialized when it is typed and
-/// default-less, and the walker's `uninitialized(...)` line is the only consumer.
-fn var_dump_property_type_name(prop_ty: &PhpType) -> String {
-    if let PhpType::Union(members) = prop_ty {
-        let mut non_null = members.iter().filter(|m| !matches!(m, PhpType::Void));
-        if let (Some(only), None) = (non_null.next(), non_null.next()) {
-            if members.iter().any(|m| matches!(m, PhpType::Void)) {
-                return format!("?{}", var_dump_property_type_name(only));
-            }
-        }
-    }
-    match prop_ty {
-        PhpType::Int => "int".to_string(),
-        PhpType::Float => "float".to_string(),
-        PhpType::Str => "string".to_string(),
-        PhpType::Bool => "bool".to_string(),
-        PhpType::False => "false".to_string(),
-        PhpType::Array(_) | PhpType::AssocArray { .. } => "array".to_string(),
-        PhpType::Iterable => "iterable".to_string(),
-        PhpType::Callable | PhpType::DeclaredCallable => "callable".to_string(),
-        PhpType::Object(class_name) if !class_name.is_empty() => class_name.clone(),
-        PhpType::Object(_) => "object".to_string(),
-        _ => "mixed".to_string(),
-    }
-}
-
-/// Renders the declared property type text PHP prints in a hydration `TypeError`
-/// (`Cannot assign <value> to property C::$p of type <T>`).
-///
-/// Unlike `var_dump_property_type_name`, which collapses unions to `mixed`, this keeps
-/// the nullable scalar spelling PHP uses (`?int`) and joins wider unions with `|`, so the
-/// message matches reference PHP for the shapes a typed property can declare.
+/// Renders a declared property type as php does in a hydration `TypeError`
+/// (`Cannot assign <value> to property C::$p of type <T>`) and in the `uninitialized(<T>)` line of
+/// `var_dump`: `?int` for one type plus null, wider unions joined with `|` in php's member order.
 fn serprop_type_name(prop_ty: &PhpType) -> String {
     match prop_ty {
         PhpType::Union(members) => {

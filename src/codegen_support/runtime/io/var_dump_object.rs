@@ -74,6 +74,7 @@
 use crate::codegen_support::sentinels::emit_deref_reference_property_slot;
 use super::super::objects::emit_load_dump_dyn_hash;
 use crate::codegen_support::abi;
+use crate::codegen_support::runtime::LAZY_PROXY_BIT;
 use crate::codegen_support::sentinels::emit_branch_if_null_container;
 use crate::codegen_support::sentinels::emit_resolve_tagged_scalar_property_tag;
 use crate::codegen_support::{emit::Emitter, platform::Arch};
@@ -557,8 +558,12 @@ pub fn emit_var_dump_open_object(emitter: &mut Emitter) {
     emitter.instruction("ldr x0, [sp, #0]");                                    // reload the object pointer
     crate::codegen_support::runtime::emit_branch_unless_lazy(emitter, "x0", "__rt_vd_open_obj_not_lazy");
     abi::emit_symbol_address(emitter, "x1", "_vd_lazy_ghost_prefix");           // load the lazy label
-    emitter.instruction("mov x2, #11");                                         // len("lazy ghost ") = 11
-    emitter.instruction("bl __rt_vd_write");                                    // write `lazy ghost `
+    emitter.instruction("add x2, x1, #11");                                     // the proxy label follows the ghost one
+    emitter.instruction("ldur x9, [x0, #-8]");                                  // read the heap kind word
+    emitter.instruction(&format!("tst x9, #{}", 1u32 << LAZY_PROXY_BIT));       // a proxy or a ghost?
+    emitter.instruction("csel x1, x2, x1, ne");                                 // choose its label
+    emitter.instruction("mov x2, #11");                                         // both labels take 11 bytes
+    emitter.instruction("bl __rt_vd_write");                                    // write `lazy ghost ` or `lazy proxy `
     emitter.label("__rt_vd_open_obj_not_lazy");
     abi::emit_symbol_address(emitter, "x1", "_vd_object_prefix");               // load the `object(` prefix
     emitter.instruction("mov x2, #7");                                          // len("object(") = 7
@@ -676,8 +681,11 @@ fn emit_var_dump_open_object_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // reload the object pointer
     crate::codegen_support::runtime::emit_branch_unless_lazy(emitter, "rdi", "__rt_vd_open_obj_not_lazy_x86");
     abi::emit_symbol_address(emitter, "rsi", "_vd_lazy_ghost_prefix");          // load the lazy label
-    emitter.instruction("mov edx, 11");                                         // len("lazy ghost ") = 11
-    emitter.instruction("call __rt_vd_write");                                  // write `lazy ghost `
+    emitter.instruction("lea rdx, [rsi + 11]");                                 // the proxy label follows the ghost one
+    emitter.instruction(&format!("test QWORD PTR [rdi - 8], {:#x}", 1u32 << LAZY_PROXY_BIT)); // a proxy or a ghost?
+    emitter.instruction("cmovnz rsi, rdx");                                     // choose its label
+    emitter.instruction("mov edx, 11");                                         // both labels take 11 bytes
+    emitter.instruction("call __rt_vd_write");                                  // write `lazy ghost ` or `lazy proxy `
     emitter.label("__rt_vd_open_obj_not_lazy_x86");
     abi::emit_symbol_address(emitter, "rsi", "_vd_object_prefix");              // load the `object(` prefix
     emitter.instruction("mov edx, 7");                                          // len("object(") = 7

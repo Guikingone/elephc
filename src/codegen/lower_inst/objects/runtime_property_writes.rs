@@ -4158,10 +4158,10 @@ pub(in crate::codegen::lower_inst) fn lower_dynamic_prop_unset_runtime(
     let object = expect_operand(inst, 0)?;
     let property_value = expect_operand(inst, 1)?;
     // A named property of a BOXED receiver (`unset($record->uuid)` over an untyped closure
-    // parameter, laravel's `DatabaseUuidFailedJobProvider::all()`) has no static class for the
-    // by-name path to resolve; the runtime-class ladder below takes the literal as its name.
+    // parameter, laravel's `DatabaseUuidFailedJobProvider::all()`) or of a bare `object` has no
+    // static class for the by-name path to resolve; the runtime-class ladder below takes the literal as its name.
     if let Some(property) = const_string_operand(ctx, property_value)?
-        .filter(|_| matches!(ctx.value_php_type(object), Ok(PhpType::Object(_))))
+        .filter(|_| matches!(ctx.value_php_type(object), Ok(PhpType::Object(class)) if !class.is_empty()))
     {
         let property = property.to_string();
         return lower_named_prop_unset(ctx, object, &property, inst);

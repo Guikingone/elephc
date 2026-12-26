@@ -1186,13 +1186,13 @@ fn unset_receiver_class_is_unknown(ctx: &LoweringContext<'_, '_>, object: &Expr,
         None => true,
         Some((class, _)) => {
             let class = class.trim_start_matches('\\');
-            ctx.interfaces.contains_key(class) && !ctx.classes.contains_key(class)
+            class.is_empty() || ctx.interfaces.contains_key(class) && !ctx.classes.contains_key(class)
         }
     }
 }
 
 /// Whether the receiver of an `unset()` whose class is not statically known is resolved on its
-/// runtime class: a boxed value, a union, or an object typed only by an INTERFACE (a property
+/// runtime class: a boxed value, a union, a bare `object`, or one typed only by an INTERFACE (a property
 /// declared `Root`, rewritten between its `instanceof` guard and the unset, so the guard no longer
 /// names a class). php removes the slot of whatever class the object really has.
 fn unset_receiver_resolves_at_runtime(ctx: &LoweringContext<'_, '_>, object: &Expr) -> bool {
@@ -1205,7 +1205,9 @@ fn unset_receiver_resolves_at_runtime(ctx: &LoweringContext<'_, '_>, object: &Ex
     };
     match ty.codegen_repr() {
         PhpType::Mixed | PhpType::Union(_) => true,
-        PhpType::Object(class) => ctx.interfaces.contains_key(class.trim_start_matches('\\')),
+        PhpType::Object(class) => {
+            class.is_empty() || ctx.interfaces.contains_key(class.trim_start_matches('\\'))
+        }
         _ => false,
     }
 }

@@ -379,76 +379,87 @@ pub(super) fn builtin_reflection_class_new_instance_without_constructor_method()
     }
 }
 
-/// The `Closure $initializer, int $options = 0` tail shared by the two ghost methods.
-fn with_ghost_parameters(
+/// The `Closure $initializer, int $options = 0` tail of the ghost methods, whose closure the proxy
+/// methods name `$factory`.
+fn with_lazy_parameters(
     method: crate::synthetic_class::MethodBuilder,
+    proxy: bool,
 ) -> crate::synthetic_class::MethodBuilder {
     method
-        .param("initializer", TypeExpr::Named(Name::unqualified("Closure")))
+        .param(lazy_callback_name(proxy), TypeExpr::Named(Name::unqualified("Closure")))
         .param_default("options", TypeExpr::Int, int_lit(0).expect("int literal"))
 }
 
-/// `ReflectionClass::newLazyGhost()` over `crate::lazy_object_prelude`: two bare instances, one
-/// blanked and handed out, the other kept as the template of its default values.
-fn lazy_new_ghost_method() -> ClassMethod {
+/// The name of the closure parameter of the lazy creators.
+fn lazy_callback_name(proxy: bool) -> &'static str {
+    if proxy { "factory" } else { "initializer" }
+}
+
+/// The options the prelude records: php's, and the proxy mark.
+fn lazy_options(proxy: bool) -> Expr {
+    use crate::synthetic_class::{e_binop, e_int, e_var};
+    if !proxy {
+        return e_var("options");
+    }
+    e_binop(e_var("options"), crate::parser::ast::BinOp::BitOr, e_int(crate::lazy_object_prelude::PROXY_OPTION))
+}
+
+/// `ReflectionClass::newLazyGhost()` / `newLazyProxy()` over `crate::lazy_object_prelude`: two bare
+/// instances, one blanked and handed out, the other kept as the template of its default values.
+fn lazy_new_method(proxy: bool) -> ClassMethod {
     use crate::synthetic_class::{e_call, e_method_call, e_this, e_this_prop, e_var, s_assign, s_expr, s_return};
     let bare = || e_method_call(e_this(), "newInstanceWithoutConstructor", vec![]);
-    with_ghost_parameters(crate::synthetic_class::method("newLazyGhost"))
+    with_lazy_parameters(crate::synthetic_class::method(if proxy { "newLazyProxy" } else { "newLazyGhost" }), proxy)
         .returns(object_type())
         .body(vec![
             s_expr(e_call(crate::lazy_object_prelude::GUARD, vec![e_this_prop("name")])),
             s_assign("instance", bare()),
             s_return(e_call(
                 crate::lazy_object_prelude::CREATE,
-                vec![e_var("instance"), bare(), e_var("initializer"), e_var("options")],
+                vec![e_var("instance"), bare(), e_var(lazy_callback_name(proxy)), lazy_options(proxy)],
             )),
         ])
         .build()
 }
 
-/// `ReflectionClass::resetAsLazyGhost()` over `crate::lazy_object_prelude`.
-fn lazy_reset_ghost_method() -> ClassMethod {
+/// `ReflectionClass::resetAsLazyGhost()` / `resetAsLazyProxy()` over `crate::lazy_object_prelude`.
+fn lazy_reset_method(proxy: bool) -> ClassMethod {
     use crate::synthetic_class::{e_call, e_var, method, s_expr};
-    with_ghost_parameters(method("resetAsLazyGhost").param("object", object_type()))
+    with_lazy_parameters(
+        method(if proxy { "resetAsLazyProxy" } else { "resetAsLazyGhost" }).param("object", object_type()),
+        proxy,
+    )
         .returns(TypeExpr::Void)
         .body(vec![s_expr(e_call(
             crate::lazy_object_prelude::RESET,
-            vec![e_var("object"), e_var("initializer"), e_var("options")],
+            vec![e_var("object"), e_var(lazy_callback_name(proxy)), lazy_options(proxy)],
         ))])
         .build()
 }
 
-/// `ReflectionClass::isUninitializedLazyObject()`: the header bit.
+/// `ReflectionClass::isUninitializedLazyObject()` over `crate::lazy_object_prelude`.
 fn lazy_status_method() -> ClassMethod {
-    use crate::synthetic_class::{e_binop, e_call, e_int, e_null, e_var, method, s_return};
-    let status = crate::codegen_support::runtime::LazyOp::Status as i64;
+    use crate::synthetic_class::{e_call, e_var, method, s_return};
     method("isUninitializedLazyObject")
         .param("object", object_type())
         .returns(TypeExpr::Bool)
-        .body(vec![s_return(e_binop(
-            e_call(
-                crate::lazy_object_prelude::OP,
-                vec![e_var("object"), e_null(), e_int(status), e_int(0)],
-            ),
-            crate::parser::ast::BinOp::StrictEq,
-            e_int(1),
-        ))])
+        .body(vec![s_return(e_call(crate::lazy_object_prelude::UNINITIALIZED, vec![e_var("object")]))])
         .build()
 }
 
 /// `initializeLazyObject()`, which runs the initializer, or `markLazyObjectAsInitialized()`,
-/// which only takes the default values. Both answer the object.
+/// which only takes the default values. Both answer the object, or the real instance of an
+/// initialized proxy.
 fn lazy_force_method(name: &str) -> ClassMethod {
-    use crate::synthetic_class::{e_bool, e_call, e_var, method, s_expr, s_return};
+    use crate::synthetic_class::{e_bool, e_call, e_var, method, s_return};
     method(name)
         .param("object", object_type())
         .returns(object_type())
         .body(vec![
-            s_expr(e_call(
+            s_return(e_call(
                 crate::lazy_object_prelude::FORCE,
                 vec![e_var("object"), e_bool(name == "initializeLazyObject")],
             )),
-            s_return(e_var("object")),
         ])
         .build()
 }
@@ -486,7 +497,7 @@ pub(super) fn builtin_reflection_class_new_lazy_ghost_method() -> ClassMethod {
     let dummy_span = crate::span::Span::dummy();
     let instance = variable_expr("instance", dummy_span);
     if crate::lazy_object_prelude::enabled() {
-        return lazy_new_ghost_method();
+        return lazy_new_method(false);
     }
     ClassMethod {
         type_params: Vec::new(),
@@ -575,8 +586,13 @@ pub(super) fn builtin_reflection_class_reset_as_lazy_method(proxy: bool) -> Clas
     use crate::synthetic_class::{
         e_call, e_method_call, e_not, e_var, method, s_assign, s_expr, s_foreach, s_if, s_try,
     };
-    if !proxy && crate::lazy_object_prelude::enabled() {
-        return lazy_reset_ghost_method();
+    let deferred = if proxy {
+        crate::lazy_object_prelude::proxies_enabled()
+    } else {
+        crate::lazy_object_prelude::enabled()
+    };
+    if deferred {
+        return lazy_reset_method(proxy);
     }
     let callback = if proxy { "factory" } else { "initializer" };
     let source = if proxy { "_real" } else { "object" };
@@ -715,6 +731,9 @@ pub(super) fn builtin_reflection_class_lazy_object_identity_method(name: &str) -
 /// object-producing contract and returns the ordinary object representation that
 /// subsequent property and method operations already understand.
 pub(super) fn builtin_reflection_class_new_lazy_proxy_method() -> ClassMethod {
+    if crate::lazy_object_prelude::proxies_enabled() {
+        return lazy_new_method(true);
+    }
     let dummy_span = crate::span::Span::dummy();
     ClassMethod {
         type_params: Vec::new(),

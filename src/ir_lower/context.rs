@@ -8700,6 +8700,11 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.box_value_as_mixed_from(value, php_type, span, true)
     }
 
+    /// Boxes `value` like `box_value_as_mixed`, for a caller that keeps and releases it itself.
+    pub(crate) fn box_kept_value_as_mixed(&mut self, value: LoweredValue, span: Option<Span>) -> LoweredValue {
+        self.box_value_as_mixed_from(value, PhpType::Mixed, span, false)
+    }
+
     /// Boxes `value` like `box_value_as_mixed`. With `consumes_source` false the source stays
     /// owned by the caller, which releases it: the box takes references of its own.
     fn box_value_as_mixed_from(

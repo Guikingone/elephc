@@ -760,9 +760,14 @@ impl Checker {
                         // (`get_object_vars()` from the loop's scope), so it works anywhere: outside
                         // the class only the public properties are visited, as in php. A
                         // by-reference walk binds property slots in place, which only the declaring
-                        // scope supports.
+                        // scope supports; elsewhere it binds each visible name in turn.
+                        let declaring_scope = self.current_class.as_deref().is_some_and(|current| {
+                            crate::names::php_symbol_key(current)
+                                == crate::names::php_symbol_key(class_name)
+                        });
                         if *value_by_ref
-                            && crate::types::checker::builtin_stdclass::is_stdclass(class_name)
+                            && (!declaring_scope
+                                || crate::types::checker::builtin_stdclass::is_stdclass(class_name))
                         {
                             if let Some(walk) = crate::stdclass_by_ref_walk::rewrite(
                                 array,
@@ -775,12 +780,7 @@ impl Checker {
                                 return self.check_stmt(&walk, env);
                             }
                         }
-                        if *value_by_ref
-                            && !self.current_class.as_deref().is_some_and(|current| {
-                                crate::names::php_symbol_key(current)
-                                    == crate::names::php_symbol_key(class_name)
-                            })
-                        {
+                        if *value_by_ref && !declaring_scope {
                             return Err(CompileError::new(
                                 stmt.span,
                                 &format!(

@@ -1,6 +1,7 @@
 //! Purpose:
 //! Compiles `foreach ($object as $key => &$value)` over a `stdClass` (laravel/serializable-closure's
-//! `Native::mapPointers()`). A stdClass keeps its properties in a per-instance hash, so the walk is
+//! `Native::mapPointers()`) or, outside its declaring scope, any other object that is not
+//! Traversable. The visible properties depend on the runtime class and the scope, so the walk is
 //! checked and lowered as the equivalent loop over the property names that binds each one:
 //! `foreach (array_keys(get_object_vars($object)) as $key) { $value = &$object->{$key}; ... }`.
 //!
@@ -10,7 +11,8 @@
 //! - `crate::ir_lower::program` (publishes the checker's sites for one lowering invocation).
 //!
 //! Key details:
-//! - Only a variable source is rewritten: the rewrite reads it once per iteration.
+//! - The rewrite reads its source once per iteration, so any other expression than a variable is
+//!   held in one for the length of the loop.
 //! - The names are read when the walk starts, as php's by-reference walk of a stdClass visits
 //!   the properties present then; a property the body adds is not visited (php does visit it).
 //! - The rewritten loop carries the SOURCE expression's span, so it is not itself a recorded
@@ -288,8 +290,7 @@ pub(crate) fn is_site(span: Span) -> bool {
     SITES.with(|sites| sites.borrow().contains(&span))
 }
 
-/// The loop the walk at `span` is checked and lowered as, or `None` for a source the rewrite does
-/// not take (anything but a variable).
+/// The loop the walk at `span` is checked and lowered as.
 pub(crate) fn rewrite(
     array: &Expr,
     key_var: Option<&str>,
@@ -298,7 +299,19 @@ pub(crate) fn rewrite(
     span: Span,
 ) -> Option<Stmt> {
     if !matches!(array.kind, ExprKind::Variable(_)) {
-        return None;
+        // The walk names its object once per property: hold it in a variable for the loop.
+        let holder = format!("__elephc_object_walk_{}_{}", span.line, span.col);
+        let held = Expr::new(ExprKind::Variable(holder.clone()), array.span);
+        let walk = rewrite(&held, key_var, value_var, body, span)?;
+        let assign = StmtKind::Assign { name: holder, value: array.clone() };
+        return Some(Stmt::new(
+            StmtKind::Synthetic(vec![
+                Stmt::new(assign, array.span),
+                walk,
+                Stmt::new(StmtKind::ExprStmt(call("unset", vec![held])), array.span),
+            ]),
+            array.span,
+        ));
     }
     let key = key_var
         .map(str::to_string)

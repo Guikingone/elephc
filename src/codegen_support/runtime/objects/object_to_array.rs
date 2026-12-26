@@ -26,6 +26,7 @@ fn emit_object_to_array_aarch64(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: object_to_array ---");
     emitter.label_global("__rt_object_to_array");
+    crate::codegen_support::runtime::emit_lazy_resolve(emitter, "__rt_object_to_array");
     emitter.instruction("mov x1, xzr");                                         // select visibility-mangled keys for an explicit array cast
     emitter.instruction("b __rt_object_to_array_common");                       // share the property walk with foreach conversion
     emitter.label_global("__rt_object_to_foreach_array");
@@ -133,6 +134,7 @@ fn emit_object_to_array_x86_64(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: object_to_array ---");
     emitter.label_global("__rt_object_to_array");
+    crate::codegen_support::runtime::emit_lazy_resolve(emitter, "__rt_object_to_array");
     emitter.instruction("xor esi, esi");                                        // select visibility-mangled keys for an explicit array cast
     emitter.instruction("jmp __rt_object_to_array_common_x86");                 // share the property walk with foreach conversion
     emitter.label_global("__rt_object_to_foreach_array");

@@ -230,6 +230,9 @@ pub(crate) struct FunctionContext<'a> {
     exception_guard_offsets: HashMap<ValueId, usize>,
     /// Frame cell of the matched runtime-name property row, when the body has such an access.
     dyn_row_cell: Option<usize>,
+    /// The frame cell of the object a property instruction works on; see
+    /// `lower_inst::objects::lazy_gate`.
+    lazy_receiver_offset: Option<usize>,
     /// Set while a shared row body is emitted: its diagnostics come from the matched row.
     pub(super) row_mode: bool,
     /// Set while the arms of a class-id table ladder are emitted: an arm's diagnostics must not
@@ -399,12 +402,15 @@ impl<'a> FunctionContext<'a> {
         emitter: &'a mut Emitter,
         data: &'a mut DataSection,
         shared: &'a mut SharedCodegenState,
-        layout: FrameLayout,
+        mut layout: FrameLayout,
         is_main: bool,
         gc_stats: bool,
         heap_debug: bool,
         epilogue_label: Option<String>,
     ) -> Self {
+        if module.has_function_named(crate::lazy_object_prelude::PROXY) {
+            super::frame::reserve_lazy_receiver(&mut layout);
+        }
         let module_runtime = shared.module_runtime_facts(module);
         // The process entry is named `main` like a PHP `function main()` would be; both bodies are
         // emitted, so the entry hashes php's own frame name instead and their labels stay apart.
@@ -493,6 +499,7 @@ impl<'a> FunctionContext<'a> {
             try_handler_offsets: layout.try_handler_offsets,
             exception_guard_offsets: layout.exception_guard_offsets,
             dyn_row_cell: layout.dyn_row_cell,
+            lazy_receiver_offset: layout.lazy_receiver_offset,
             row_mode: false,
             shared_arm_mode: false,
             return_owner_guard_offsets: layout.return_owner_guard_offsets,
@@ -530,6 +537,31 @@ impl<'a> FunctionContext<'a> {
     pub(super) fn exception_guard_offset(&self, token: ValueId) -> Result<usize> {
         self.exception_guard_offsets.get(&token).copied().ok_or_else(||
             CodegenIrError::invalid_module(format!("missing exception guard token {}", token.as_raw())))
+    }
+
+    /// Returns the frame cell of the object a property instruction works on, when the module can
+    /// hold a lazy proxy.
+    pub(super) fn lazy_receiver_offset(&self) -> Option<usize> {
+        self.lazy_receiver_offset
+    }
+
+    /// Runs `lower` with every use of `value` reading the frame cell at `offset` instead of the
+    /// value's own home, which stays untouched for the instructions that follow.
+    pub(super) fn with_value_in_cell(
+        &mut self,
+        value: ValueId,
+        offset: usize,
+        lower: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        let register = self.allocation.detach_register(value);
+        let slot = self.placement.slot_of.insert(value, offset);
+        let lowered = lower(self);
+        match slot {
+            Some(slot) => self.placement.slot_of.insert(value, slot),
+            None => self.placement.slot_of.remove(&value),
+        };
+        self.allocation.restore_register(value, register);
+        lowered
     }
 
     /// Returns the frame cell of the matched runtime-name property row.

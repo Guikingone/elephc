@@ -58,8 +58,10 @@ fn emit_obj_loose_eq_aarch64(emitter: &mut Emitter) {
     emitter.instruction("cmp x9, x10");                                         // PHP requires the same class before comparing properties
     emitter.instruction("b.ne __rt_ole_false");                                 // different classes are never loosely equal
     crate::codegen_support::runtime::emit_lazy_touch_in_frame(emitter, "__rt_ole_left");
+    emitter.instruction("str x0, [sp, #0]");                                    // a proxy compares as its real instance
     emitter.instruction("ldr x0, [sp, #8]");                                    // the right receiver may be lazy too
     crate::codegen_support::runtime::emit_lazy_touch_in_frame(emitter, "__rt_ole_right");
+    emitter.instruction("str x0, [sp, #8]");                                    // a proxy compares as its real instance
     emitter.instruction("ldr x0, [sp, #0]");                                    // restore the left receiver
     // -- comparing an object that is already being compared further up is PHP's nesting Error --
     super::stack_error::emit_guard_enter(emitter, "x0", "x2", "[sp, #64]", "__rt_ole");
@@ -144,8 +146,10 @@ fn emit_obj_loose_eq_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp r10, r11");                                        // PHP requires the same class before comparing properties
     emitter.instruction("jne __rt_ole_false");                                  // different classes are never loosely equal
     crate::codegen_support::runtime::emit_lazy_touch_in_frame(emitter, "__rt_ole_left");
+    emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                        // a proxy compares as its real instance
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // the right receiver may be lazy too
     crate::codegen_support::runtime::emit_lazy_touch_in_frame(emitter, "__rt_ole_right");
+    emitter.instruction("mov QWORD PTR [rbp - 16], rdi");                       // a proxy compares as its real instance
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // restore the left receiver
     // -- comparing an object that is already being compared further up is PHP's nesting Error --
     super::stack_error::emit_guard_enter(emitter, "rdi", "rdx", "QWORD PTR [rbp - 72]", "__rt_ole");

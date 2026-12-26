@@ -451,7 +451,7 @@ pub(super) use class_name_id::lower_class_name_to_id;
 pub(in crate::codegen::lower_inst) use closure_scope_gate::{
     emit_branch_unless_scope_is, emit_closure_scope_gate, hidden_private_scope_owners,
 };
-pub(in crate::codegen::lower_inst) use lazy_gate::{emit_lazy_clone_gate, emit_lazy_object_gate};
+pub(in crate::codegen::lower_inst) use lazy_gate::{with_lazy_clone, with_lazy_object_gate, with_resolved_proxy, CloneShape};
 pub(in crate::codegen::lower_inst) use class_name_id::emit_class_id_of_value;
 pub(in crate::codegen) use reflection::emit_pending_reflection_class_builders;
 pub(in crate::codegen) use reflection::reflection_declared_method_name;
@@ -496,7 +496,7 @@ pub(super) fn store_mutated_container_property_owner(
     slot: &PropertySlot,
     value: ValueId,
 ) -> Result<()> {
-    store_mutated_container_property(ctx, object, slot, value)
+    with_resolved_proxy(ctx, object, |ctx| store_mutated_container_property(ctx, object, slot, value))
 }
 
 /// Publishes a container mutated in place through a borrowed property read.
@@ -506,7 +506,7 @@ pub(super) fn store_in_place_container_property_owner(
     slot: &PropertySlot,
     value: ValueId,
 ) -> Result<()> {
-    store_in_place_container_property(ctx, object, slot, value)
+    with_resolved_proxy(ctx, object, |ctx| store_in_place_container_property(ctx, object, slot, value))
 }
 
 /// Stamps a declared property slot with the uninitialized-typed-property marker.

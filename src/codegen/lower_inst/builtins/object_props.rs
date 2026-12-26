@@ -108,6 +108,8 @@ pub(crate) fn lower_object_prop_name(
     ctx.emitter.blank();
     ctx.emitter.comment("__elephc_object_prop_name()");
     emit_object_and_index_arguments(ctx, inst)?;
+    let label = ctx.next_label("var_export");
+    crate::codegen_support::runtime::emit_lazy_resolve_in_frame(ctx.emitter, &label);
     abi::emit_call_label(ctx.emitter, "__rt_obj_prop_name");
     store_if_result(ctx, inst)
 }
@@ -154,6 +156,8 @@ pub(crate) fn lower_object_prop_value(
     ctx.emitter.blank();
     ctx.emitter.comment("__elephc_object_prop_value()");
     emit_object_and_index_arguments(ctx, inst)?;
+    let label = ctx.next_label("var_export");
+    crate::codegen_support::runtime::emit_lazy_resolve_in_frame(ctx.emitter, &label);
     abi::emit_call_label(ctx.emitter, "__rt_obj_prop_value");
     store_if_result(ctx, inst)
 }
