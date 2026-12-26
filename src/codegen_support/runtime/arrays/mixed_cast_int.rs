@@ -11,6 +11,12 @@
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::{abi, platform::Arch};
 
+/// The class id symbols of php's two curl handle classes, which cast to their object handle.
+const CURL_HANDLE_CLASS_IDS: [(&str, &str); 2] = [
+    ("_curl_handle_class_id", "__rt_mixed_cast_int_from_curl_handle"),
+    ("_curl_multi_handle_class_id", "__rt_mixed_cast_int_from_curl_handle"),
+];
+
 /// Emits the `__rt_mixed_cast_int` runtime helper for casting a boxed Mixed cell to int.
 ///
 /// Dispatches to the x86_64 variant when targeting Linux on x86_64; otherwise emits the
@@ -87,6 +93,12 @@ pub fn emit_mixed_cast_int(emitter: &mut Emitter) {
 
     emitter.label("__rt_mixed_cast_int_from_object");
     emitter.instruction("ldr x9, [x1]");                                        // load the object's runtime class id
+    for (symbol, label) in CURL_HANDLE_CLASS_IDS {
+        abi::emit_symbol_address(emitter, "x10", symbol);
+        emitter.instruction("ldr x10, [x10]");                                  // load a curl handle class id (-1 without curl)
+        emitter.instruction("cmp x9, x10");                                     // is this a curl easy or multi handle?
+        emitter.instruction(&format!("b.eq {label}"));                          // php casts it to its object handle
+    }
     abi::emit_symbol_address(emitter, "x10", "_ffi_cdata_class_id");            // resolve the FFI CData class id symbol
     emitter.instruction("ldr x10, [x10]");                                      // load the CData class id (-1 without FFI)
     emitter.instruction("cmp x9, x10");                                         // is this an FFI CData object?
@@ -98,6 +110,10 @@ pub fn emit_mixed_cast_int(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_sprintf_warn_object_numeric");                 // emit PHP's object-to-int warning
     emitter.instruction("mov x0, #1");                                          // PHP casts a CData object to 1
     emitter.instruction("b __rt_mixed_cast_int_done");                          // return the normalized integer result
+    emitter.label("__rt_mixed_cast_int_from_curl_handle");
+    emitter.instruction("mov x0, x1");                                          // pass the object to the handle lookup
+    emitter.instruction("bl __rt_object_handle_of");                            // x0 = the object handle
+    emitter.instruction("b __rt_mixed_cast_int_done");                          // return the handle
     emitter.label("__rt_mixed_cast_int_object_non_cdata");
     emitter.instruction("mov x0, #0");                                          // non-CData objects preserve the previous zero result
     emitter.instruction("b __rt_mixed_cast_int_done");                          // return the normalized integer result
@@ -180,6 +196,11 @@ fn emit_mixed_cast_int_linux_x86_64(emitter: &mut Emitter) {
 
     emitter.label("__rt_mixed_cast_int_from_object_linux_x86_64");
     emitter.instruction("mov rax, QWORD PTR [rdi]");                            // load the object's runtime class id
+    for (symbol, _) in CURL_HANDLE_CLASS_IDS {
+        abi::emit_symbol_address(emitter, "r10", symbol);
+        emitter.instruction("cmp rax, QWORD PTR [r10]");                        // is this a curl easy or multi handle?
+        emitter.instruction("je __rt_mixed_cast_int_from_curl_handle_linux_x86_64"); // php casts it to its object handle
+    }
     abi::emit_symbol_address(emitter, "r10", "_ffi_cdata_class_id");            // resolve the FFI CData class id symbol
     emitter.instruction("cmp rax, QWORD PTR [r10]");                            // is this an FFI CData object?
     emitter.instruction("jne __rt_mixed_cast_int_object_non_cdata_linux_x86_64"); // other objects keep the previous zero result
@@ -189,6 +210,10 @@ fn emit_mixed_cast_int_linux_x86_64(emitter: &mut Emitter) {
     abi::emit_call_label(emitter, "__rt_sprintf_warn_object_numeric_x64");      // emit PHP's object-to-int warning
     emitter.instruction("mov rax, 1");                                          // PHP casts a CData object to 1
     emitter.instruction("jmp __rt_mixed_cast_int_done_linux_x86_64");           // return the normalized integer result
+    emitter.label("__rt_mixed_cast_int_from_curl_handle_linux_x86_64");
+    emitter.instruction("mov rax, rdi");                                        // pass the object to the handle lookup
+    abi::emit_call_label(emitter, "__rt_object_handle_of");                    // rax = the object handle
+    emitter.instruction("jmp __rt_mixed_cast_int_done_linux_x86_64");           // return the handle
     emitter.label("__rt_mixed_cast_int_object_non_cdata_linux_x86_64");
     emitter.instruction("xor eax, eax");                                        // non-CData objects preserve the previous zero result
     emitter.instruction("jmp __rt_mixed_cast_int_done_linux_x86_64");           // return the normalized integer result

@@ -470,3 +470,35 @@ fn curl_setopt_coerces_bool_and_null_options_like_php() {
     );
     assert_eq!(out, "bool:valueerror\nnull-dep:8192\nnull:valueerror\n");
 }
+
+/// php-src `curl_int_cast.phpt` on boxed values: `(int)` on a `mixed` or union holding a
+/// `CurlHandle` or `CurlMultiHandle` answers the object handle. It answered 0, so every
+/// response of Symfony's HttpClient was filed under the same id.
+#[test]
+fn curl_handles_cast_to_their_object_id_through_mixed_and_union_values() {
+    if skip_without_curl_native("curl_handles_cast_to_their_object_id_through_mixed_and_union_values")
+    {
+        return;
+    }
+    let out = compile_and_run(
+        r#"<?php
+        function uni(CurlHandle|string $h): string {
+            $id = (int) $h;
+            return $id === spl_object_id($h) && intval($h) === $id && $id > 0 ? "y" : "n";
+        }
+        function mix(mixed $h): string {
+            return (int) $h === spl_object_id($h) ? "y" : "n";
+        }
+        $a = curl_init();
+        $b = curl_init();
+        $m = curl_multi_init();
+        echo uni($a), uni($b), mix($a), mix($m), "\n";
+        $byId = [];
+        foreach ([$a, $b] as $h) {
+            $byId[(int) $h] = 1;
+        }
+        echo count($byId), "\n";
+        "#,
+    );
+    assert_eq!(out, "yyyy\n2\n");
+}

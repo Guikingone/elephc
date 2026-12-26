@@ -2958,11 +2958,15 @@ fn apply_reference_property_promotions(checker: &mut Checker) {
         let candidates = classes.iter().flat_map(|(name, info)| {
             info.properties.iter().enumerate().filter_map(move |(index, (property, ty))| {
                 let declaring = info.property_declaring_classes.get(property).unwrap_or(name);
-                (ty == &PhpType::Mixed && info.visible_property_index(property) == Some(index)
+                // A by-reference promoted property owns a share of the cell it is bound to at every
+                // declared type: the caller's cell dies with the caller's frame otherwise.
+                let promoted_reference = info.reference_properties.contains(property)
+                    && info.promoted_properties.contains(property);
+                ((ty == &PhpType::Mixed || promoted_reference)
+                    && info.visible_property_index(property) == Some(index)
                     && info.property_slot_is_declared(index, property)
                     && ((!info.reference_properties.contains(property) && contains_eval)
-                        || (info.reference_properties.contains(property)
-                            && info.promoted_properties.contains(property)))
+                        || promoted_reference)
                     && !info.readonly_properties.contains(property)
                     && !info.property_set_visibilities.contains_key(property)
                     && info.property_hooks.get(property).is_none_or(|hooks| !hooks.any())
@@ -3080,7 +3084,7 @@ fn apply_reference_property_promotions(checker: &mut Checker) {
         let Some(slot) = checker.classes.get(&declaring)
             .and_then(|info| info.visible_property_index(&prop)) else { continue; };
         let owned_constructor_reference = checker.classes.get(&declaring).is_some_and(|info| {
-            info.properties[slot].1 == PhpType::Mixed && info.promoted_properties.contains(&prop)
+            info.promoted_properties.contains(&prop)
         });
         let descendants = checker.classes.keys().filter(|name| {
             let mut current = Some(name.as_str());

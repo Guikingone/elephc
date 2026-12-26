@@ -245,6 +245,30 @@ pub(super) fn emit_reference_property_bind_pointer(
     abi::emit_pop_reg(ctx.emitter, pointer_reg);
     let owns_cell = ctx.module.class_infos.get(&slot.class_name)
         .is_some_and(|class| class.property_slot_owns_reference((slot.offset - 8) / 16));
+    if owns_cell && slot.php_type.codegen_repr() != PhpType::Mixed {
+        // A typed cell is shared as it is: retain it when it is a managed cell. Other storage
+        // (a symbol) is only borrowed, and `__rt_decref_any` ignores it at teardown.
+        let borrowed = ctx.next_label("reference_property_bind_borrowed");
+        abi::emit_push_reg(ctx.emitter, base_reg);
+        abi::emit_push_reg(ctx.emitter, pointer_reg);
+        abi::emit_call_label(ctx.emitter, "__rt_reference_cell_owner");
+        abi::emit_branch_if_int_result_zero(ctx.emitter, &borrowed);
+        abi::emit_call_label(ctx.emitter, "__rt_incref");
+        ctx.emitter.label(&borrowed);
+        abi::emit_pop_reg(ctx.emitter, pointer_reg);
+        abi::emit_pop_reg(ctx.emitter, base_reg);
+        let previous = reference_pointer_reg(ctx, base_reg);
+        abi::emit_load_from_address(ctx.emitter, previous, base_reg, slot.offset);
+        abi::emit_store_to_address(ctx.emitter, pointer_reg, base_reg, slot.offset);
+        abi::emit_store_zero_to_address(ctx.emitter, base_reg, slot.offset + 8);
+        abi::emit_reg_move(ctx.emitter, pointer_reg, previous);
+        let displaced_borrowed = ctx.next_label("reference_property_bind_displaced_borrowed");
+        abi::emit_call_label(ctx.emitter, "__rt_reference_cell_owner");
+        abi::emit_branch_if_int_result_zero(ctx.emitter, &displaced_borrowed);
+        abi::emit_call_label(ctx.emitter, "__rt_reference_cell_release");
+        ctx.emitter.label(&displaced_borrowed);
+        return Ok(());
+    }
     if owns_cell {
         abi::emit_push_reg(ctx.emitter, base_reg);
         abi::emit_call_label(ctx.emitter, "__rt_reference_cell_retain_mixed");

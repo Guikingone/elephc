@@ -334,6 +334,16 @@ pub(crate) fn emit_runtime_data_user(
     out.push_str(".globl _generator_class_id\n_generator_class_id:\n");
     out.push_str(&format!("    .quad {}\n", generator_class_id));
 
+    // php's `CurlHandle` and `CurlMultiHandle` cast to their object handle, so a boxed value
+    // has to recognise them at run time. -1 never matches an object header.
+    for (symbol, class_name) in [
+        ("_curl_handle_class_id", "CurlHandle"),
+        ("_curl_multi_handle_class_id", "CurlMultiHandle"),
+    ] {
+        let class_id = all_class_id_by_name.get(class_name).copied().unwrap_or(u64::MAX);
+        out.push_str(&format!(".globl {symbol}\n{symbol}:\n    .quad {class_id}\n"));
+    }
+
     for (symbol, class_name) in [
         ("_spl_dll_class_id", "SplDoublyLinkedList"),
         ("_spl_stack_class_id", "SplStack"),

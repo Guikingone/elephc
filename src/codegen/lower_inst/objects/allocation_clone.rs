@@ -392,7 +392,18 @@ pub(super) fn emit_clone_declared_property_slots(
             abi::emit_push_reg(ctx.emitter, source_reg);
             abi::emit_push_reg(ctx.emitter, dest_reg);
             abi::emit_load_from_address(ctx.emitter, result, dest_reg, offset);
+            // A slot bound to borrowed storage keeps that address: only a managed cell clones.
+            let borrowed = ctx.next_label("clone_reference_borrowed");
+            let cloned = ctx.next_label("clone_reference_done");
+            abi::emit_push_reg(ctx.emitter, result);
+            abi::emit_call_label(ctx.emitter, "__rt_reference_cell_owner");
+            abi::emit_branch_if_int_result_zero(ctx.emitter, &borrowed);
+            abi::emit_pop_reg(ctx.emitter, result);
             abi::emit_call_label(ctx.emitter, "__rt_reference_cell_clone");
+            abi::emit_jump(ctx.emitter, &cloned);
+            ctx.emitter.label(&borrowed);
+            abi::emit_pop_reg(ctx.emitter, result);
+            ctx.emitter.label(&cloned);
             abi::emit_pop_reg(ctx.emitter, dest_reg);
             abi::emit_pop_reg(ctx.emitter, source_reg);
             abi::emit_store_to_address(ctx.emitter, result, dest_reg, offset);
