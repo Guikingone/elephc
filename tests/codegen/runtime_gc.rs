@@ -240,6 +240,8 @@ mod callback_argument_cleanup;
 mod argument_evaluation_owners;
 mod throwable_previous_getter;
 mod codegen_guard_operand_owners;
+mod copied_closure_owners;
+mod rebound_parameter_owners;
 mod property_hook_set_owners;
 mod offset_unset_key_guards;
 mod array_edge_type_errors;

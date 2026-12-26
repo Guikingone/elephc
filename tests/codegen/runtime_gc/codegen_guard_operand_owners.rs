@@ -284,8 +284,10 @@ echo targetGuardCount();
             .rfind("detach temporary call operand owner")
             .unwrap_or_else(|| panic!("{target}: no operand owner detached:\n{protected_body}"));
         assert!(publish < detach, "{target}: the pin must span the guard");
-        let throws = protected_body
-            .match_indices("__rt_throw_current")
+        // A guard raises through the module's shared throw helpers, or straight into the unwinder.
+        let throws = ["__rt_throw_current", "_eir_shared_static_throw", "_eir_shared_dynamic_throw"]
+            .iter()
+            .flat_map(|symbol| protected_body.match_indices(symbol))
             .map(|(index, _)| index)
             .filter(|index| *index > publish)
             .collect::<Vec<_>>();

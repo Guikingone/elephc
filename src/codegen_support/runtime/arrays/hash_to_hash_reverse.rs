@@ -93,10 +93,13 @@ fn emit_hash_to_hash_reverse_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x9, [sp, #64]");                                   // value_type
     emitter.instruction("cmp x9, #1");                                          // strings are copied, not shared
     emitter.instruction("b.eq __rt_h2h_rev_persist");                           // strings get an independent copy
+    emitter.instruction("cmp x9, #10");                                         // is the value a callable descriptor?
+    emitter.instruction("b.eq __rt_h2h_rev_insert_retain");                     // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp x9, #4");                                          // below the heap-backed tag range?
     emitter.instruction("b.lt __rt_h2h_rev_insert");                            // scalars need no retain
     emitter.instruction("cmp x9, #7");                                          // above the heap-backed tag range?
     emitter.instruction("b.gt __rt_h2h_rev_insert");                            // non-heap tags need no retain
+    emitter.label("__rt_h2h_rev_insert_retain");
     emitter.instruction("ldr x0, [sp, #40]");                                   // the heap-backed payload
     emitter.instruction("bl __rt_incref");                                      // retain it for the result
     emitter.instruction("b __rt_h2h_rev_insert");                               // payload retained: insert it
@@ -190,10 +193,13 @@ fn emit_hash_to_hash_reverse_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov r10, QWORD PTR [rbp - 72]");                       // value_type
     emitter.instruction("cmp r10, 1");                                          // strings are copied, not shared
     emitter.instruction("je __rt_h2h_rev_persist_x");                           // strings get an independent copy
+    emitter.instruction("cmp r10, 10");                                         // is the value a callable descriptor?
+    emitter.instruction("je __rt_h2h_rev_insert_x_retain");                     // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp r10, 4");                                          // below the heap-backed tag range?
     emitter.instruction("jl __rt_h2h_rev_insert_x");                            // scalars need no retain
     emitter.instruction("cmp r10, 7");                                          // above the heap-backed tag range?
     emitter.instruction("jg __rt_h2h_rev_insert_x");                            // non-heap tags need no retain
+    emitter.label("__rt_h2h_rev_insert_x_retain");
     emitter.instruction("mov rax, QWORD PTR [rbp - 48]");                       // the heap-backed payload, in the register __rt_incref reads
     emitter.instruction("call __rt_incref");                                    // retain it for the result
     emitter.instruction("jmp __rt_h2h_rev_insert_x");                           // payload retained: insert it

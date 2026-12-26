@@ -2083,8 +2083,8 @@ function roundtrip(string $input): string {
     );
 }
 
-/// Rejects a reachable EIR `Fatal` terminator, produced here by reflective argument forwarding the
-/// compiler does not support.
+/// Rejects a reachable EIR `Fatal` terminator, produced here by arguments php rejects on
+/// `newInstanceWithoutConstructor()`.
 ///
 /// An implicitly returning `never` body is a catchable `TypeError` and an unmatched `match` a
 /// catchable `UnhandledMatchError`, matching PHP, so neither exercises the cdylib fatal boundary.
@@ -2100,8 +2100,8 @@ class Target {
 }
 
 function forward(array $values): int {
-    $method = new ReflectionMethod("Target", "run");
-    return $method->invokeArgs(null, $values);
+    $target = (new ReflectionClass("Target"))->newInstanceWithoutConstructor(...$values);
+    return $target::run();
 }
 
 #[Export]

@@ -238,7 +238,7 @@ fn array_column_runtime_helper(value_ty: &PhpType) -> &'static str {
         "__rt_array_column_str"
     } else if matches!(value_ty, PhpType::Mixed | PhpType::Union(_)) {
         "__rt_array_column_mixed"
-    } else if value_ty.is_refcounted() {
+    } else if value_ty.is_refcounted() || matches!(value_ty, PhpType::Callable) {
         "__rt_array_column_ref"
     } else {
         "__rt_array_column"

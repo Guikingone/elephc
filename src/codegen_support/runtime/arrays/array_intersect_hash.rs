@@ -125,10 +125,13 @@ pub fn emit_array_intersect_hash(emitter: &mut Emitter) {
     emitter.instruction("ldr x9, [sp, #64]");                                   // reload the kept value runtime tag
     emitter.instruction("cmp x9, #1");                                          // is the kept value a string?
     emitter.instruction("b.eq __rt_array_intersect_hash_persist");              // strings need an independent copy
+    emitter.instruction("cmp x9, #10");                                         // is the value a callable descriptor?
+    emitter.instruction("b.eq __rt_array_intersect_hash_insert_retain");        // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp x9, #4");                                          // is the value below the heap-backed range?
     emitter.instruction("b.lt __rt_array_intersect_hash_insert");               // scalar values are copied directly
     emitter.instruction("cmp x9, #7");                                          // is the value above the heap-backed range?
     emitter.instruction("b.gt __rt_array_intersect_hash_insert");               // non-heap tags are copied directly
+    emitter.label("__rt_array_intersect_hash_insert_retain");
     emitter.instruction("ldr x0, [sp, #48]");                                   // load the kept heap-backed value
     emitter.instruction("bl __rt_incref");                                      // retain the kept value for the result owner
     emitter.instruction("b __rt_array_intersect_hash_insert");                  // continue to the insertion
@@ -265,10 +268,13 @@ fn emit_array_intersect_hash_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov r10, QWORD PTR [rbp - 72]");                       // reload the kept value runtime tag
     emitter.instruction("cmp r10, 1");                                          // is the kept value a string?
     emitter.instruction("je __rt_array_intersect_hash_persist_x86");            // strings need an independent copy
+    emitter.instruction("cmp r10, 10");                                         // is the value a callable descriptor?
+    emitter.instruction("je __rt_array_intersect_hash_insert_x86_retain");      // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp r10, 4");                                          // is the value below the heap-backed range?
     emitter.instruction("jl __rt_array_intersect_hash_insert_x86");             // scalar values are copied directly
     emitter.instruction("cmp r10, 7");                                          // is the value above the heap-backed range?
     emitter.instruction("jg __rt_array_intersect_hash_insert_x86");             // non-heap tags are copied directly
+    emitter.label("__rt_array_intersect_hash_insert_x86_retain");
     emitter.instruction("mov rax, QWORD PTR [rbp - 56]");                       // load the kept heap-backed value
     emitter.instruction("call __rt_incref");                                    // retain the kept value for the result owner
     emitter.instruction("jmp __rt_array_intersect_hash_insert_x86");            // continue to the insertion

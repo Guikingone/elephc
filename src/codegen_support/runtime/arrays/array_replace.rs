@@ -59,10 +59,13 @@ pub fn emit_array_replace(emitter: &mut Emitter) {
     emitter.instruction("str x5, [sp, #56]");                                   // save value runtime tag
     emitter.instruction("cmp x5, #1");                                          // is the value a string?
     emitter.instruction("b.eq __rt_array_replace_persist");                     // strings are persisted as an independent copy
+    emitter.instruction("cmp x5, #10");                                         // is the value a callable descriptor?
+    emitter.instruction("b.eq __rt_array_replace_insert_retain");               // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp x5, #4");                                          // is the value below the heap-backed tag range?
     emitter.instruction("b.lt __rt_array_replace_insert");                      // scalar values need no retain
     emitter.instruction("cmp x5, #7");                                          // is the value above the heap-backed tag range?
     emitter.instruction("b.gt __rt_array_replace_insert");                      // non-heap tags need no retain
+    emitter.label("__rt_array_replace_insert_retain");
     emitter.instruction("ldr x0, [sp, #40]");                                   // load the heap-backed value pointer from the saved value low word
     emitter.instruction("bl __rt_incref");                                      // retain the heap-backed value for the result hash owner
     emitter.instruction("b __rt_array_replace_insert");                         // continue to the insertion
@@ -151,10 +154,13 @@ fn emit_array_replace_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 64], r9");                        // save value runtime tag
     emitter.instruction("cmp r9, 1");                                           // is the value a string?
     emitter.instruction("je __rt_array_replace_persist");                       // strings are persisted as an independent copy
+    emitter.instruction("cmp r9, 10");                                          // is the value a callable descriptor?
+    emitter.instruction("je __rt_array_replace_insert_retain");                 // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp r9, 4");                                           // is the value below the heap-backed tag range?
     emitter.instruction("jl __rt_array_replace_insert");                        // scalar values need no retain
     emitter.instruction("cmp r9, 7");                                           // is the value above the heap-backed tag range?
     emitter.instruction("jg __rt_array_replace_insert");                        // non-heap tags need no retain
+    emitter.label("__rt_array_replace_insert_retain");
     emitter.instruction("mov rax, QWORD PTR [rbp - 48]");                       // load the heap-backed value pointer into the incref input register
     emitter.instruction("call __rt_incref");                                    // retain the heap-backed value for the result hash owner
     emitter.instruction("jmp __rt_array_replace_insert");                       // continue to the insertion

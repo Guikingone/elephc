@@ -2092,9 +2092,8 @@ echo $acc;
 
 /// Regression for #448: a caught exception that legitimately escapes the catch (pushed
 /// into an array) is retained by the container and NOT freed by the catch slot's own
-/// cleanup — exactly the escaped objects stay live, nothing more (no double free, no
-/// extra leak on top of the retention). `return $e` from inside a catch is a separate,
-/// pre-existing unsupported shape, so the array escape is the coverable transfer path.
+/// cleanup, then released exactly once with the container. `return $e` from inside a catch is a
+/// separate, pre-existing unsupported shape, so the array escape is the coverable transfer path.
 #[test]
 fn test_regression_escaped_caught_exception_retained_once() {
     let out = compile_and_run_with_heap_debug(
@@ -2108,16 +2107,11 @@ echo count($keep), "|", strlen($keep[4]->getMessage());
     );
     assert!(out.success, "program failed: {}", out.stderr);
     assert_eq!(out.stdout, "5|4");
-    // Match the no-try control that pushes `new LogicException("boom")` into the same
-    // array: main's epilogue currently leaves the escaped throwables (and their
-    // message payloads) live rather than deep-freeing array object elements. Catch
-    // cleanup must not free them a second time — a double free would abort with a
-    // bad-refcount fatal before this assertion — and must not add blocks beyond that
-    // baseline (15 = 5 exceptions, each with its message string and its trace array; the
-    // default `previous` property no longer owns a live Mixed cell of its own).
+    // The array owns each exception once: the catch slot must not free it a second time (that
+    // aborts with a bad refcount), and the array's own release must free all five.
     assert!(
-        out.stderr.contains("HEAP DEBUG: leak summary: live_blocks=15"),
-        "expected the no-try escape baseline (15 live blocks), got: {}",
+        out.stderr.contains("HEAP DEBUG: leak summary: clean"),
+        "expected the array to release its exceptions, got: {}",
         out.stderr
     );
 }

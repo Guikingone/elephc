@@ -129,6 +129,7 @@ pub(super) fn require_array_fill_indexed_value_type(value_ty: &PhpType) -> Resul
             | PhpType::Array(_)
             | PhpType::AssocArray { .. }
             | PhpType::Object(_)
+            | PhpType::Callable
     ) {
         return Ok(());
     }
@@ -151,6 +152,7 @@ pub(super) fn require_array_fill_assoc_value_type(value_ty: &PhpType) -> Result<
             | PhpType::Array(_)
             | PhpType::AssocArray { .. }
             | PhpType::Object(_)
+            | PhpType::Callable
     ) {
         return Ok(());
     }
@@ -219,6 +221,7 @@ pub(super) fn require_array_fill_keys_value_type(value_ty: &PhpType) -> Result<(
             | PhpType::Array(_)
             | PhpType::AssocArray { .. }
             | PhpType::Object(_)
+            | PhpType::Callable
     ) {
         return Ok(());
     }

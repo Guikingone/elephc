@@ -58,6 +58,14 @@ pub extern "C" fn elephc_curl_version_abi() -> i32 {
     1
 }
 
+/// Initializes libcurl in the calling process, once. A `--web` master calls it before it forks,
+/// where php's own module startup calls `curl_global_init()`: on macOS that call reaches
+/// Foundation, and a child forked from a threaded supervisor is killed when it is the first to.
+#[no_mangle]
+pub extern "C" fn elephc_curl_startup() {
+    handles::ffi_guard((), easy::ensure_global_init)
+}
+
 /// Classifies a `curl_setopt()` option number: which setter (if any) can carry
 /// its value. See `crate::options` for the kind codes and for why this
 /// classification is a memory-safety boundary rather than a convenience.

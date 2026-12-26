@@ -145,10 +145,13 @@ pub fn emit_array_to_hash_unique(emitter: &mut Emitter) {
     emitter.instruction("cmp x9, #1");                                          // is the element a string?
     emitter.instruction("b.eq __rt_array_to_hash_uniq_string");                 // strings need persistence
     emitter.instruction("str xzr, [sp, #56]");                                  // non-string elements have no high word
+    emitter.instruction("cmp x9, #10");                                         // is the value a callable descriptor?
+    emitter.instruction("b.eq __rt_array_to_hash_uniq_set_retain");             // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp x9, #4");                                          // is the element below the heap-backed tag range?
     emitter.instruction("b.lt __rt_array_to_hash_uniq_set");                    // scalar elements need no retain
     emitter.instruction("cmp x9, #7");                                          // is the element above the heap-backed tag range?
     emitter.instruction("b.gt __rt_array_to_hash_uniq_set");                    // non-heap tags need no retain
+    emitter.label("__rt_array_to_hash_uniq_set_retain");
     emitter.instruction("ldr x0, [sp, #48]");                                   // load the heap-backed element pointer
     emitter.instruction("bl __rt_incref");                                      // retain the heap-backed element for the result hash
     emitter.instruction("b __rt_array_to_hash_uniq_set");                       // continue to insertion
@@ -293,10 +296,13 @@ fn emit_array_to_hash_unique_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp r9, 1");                                           // is the element a string?
     emitter.instruction("je __rt_array_to_hash_uniq_string");                   // strings need persistence
     emitter.instruction("mov QWORD PTR [rbp - 64], 0");                         // non-string elements have no high word
+    emitter.instruction("cmp r9, 10");                                          // is the value a callable descriptor?
+    emitter.instruction("je __rt_array_to_hash_uniq_set_retain");               // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp r9, 4");                                           // is the element below the heap-backed tag range?
     emitter.instruction("jl __rt_array_to_hash_uniq_set");                      // scalar elements need no retain
     emitter.instruction("cmp r9, 7");                                           // is the element above the heap-backed tag range?
     emitter.instruction("jg __rt_array_to_hash_uniq_set");                      // non-heap tags need no retain
+    emitter.label("__rt_array_to_hash_uniq_set_retain");
     emitter.instruction("mov rax, QWORD PTR [rbp - 56]");                       // load the heap-backed element pointer into the incref input register
     emitter.instruction("call __rt_incref");                                    // retain the heap-backed element for the result hash
     emitter.instruction("jmp __rt_array_to_hash_uniq_set");                     // continue to insertion

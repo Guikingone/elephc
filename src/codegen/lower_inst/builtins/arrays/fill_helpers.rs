@@ -314,7 +314,7 @@ pub(super) fn lower_array_combine_call(
 
 /// Returns the helper matching the fill-keys value ownership representation.
 pub(super) fn array_fill_keys_runtime_helper(value_ty: &PhpType) -> &'static str {
-    if value_ty.is_refcounted() {
+    if value_ty.is_refcounted() || matches!(value_ty, PhpType::Callable) {
         "__rt_array_fill_keys_refcounted"
     } else {
         "__rt_array_fill_keys"
@@ -329,7 +329,7 @@ pub(super) fn array_fill_keys_runtime_helper(value_ty: &PhpType) -> &'static str
 pub(super) fn array_fill_runtime_helper(value_ty: &PhpType) -> &'static str {
     if matches!(value_ty.codegen_repr(), PhpType::Str) {
         "__rt_array_fill_str"
-    } else if value_ty.is_refcounted() {
+    } else if value_ty.is_refcounted() || matches!(value_ty, PhpType::Callable) {
         "__rt_array_fill_refcounted"
     } else {
         "__rt_array_fill"

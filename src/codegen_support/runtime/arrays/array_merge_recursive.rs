@@ -31,10 +31,13 @@ pub fn emit_amr_box_value(emitter: &mut Emitter) {
     emitter.instruction("str x2, [sp, #16]");                                   // save the value high word
     emitter.instruction("cmp x0, #1");                                          // is the value a string?
     emitter.instruction("b.eq __rt_amr_box_value_persist");                     // strings are persisted as an independent copy
+    emitter.instruction("cmp x0, #10");                                         // is the value a callable descriptor?
+    emitter.instruction("b.eq __rt_amr_box_value_new_retain");                  // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp x0, #4");                                          // is the value below the heap-backed tag range?
     emitter.instruction("b.lt __rt_amr_box_value_new");                         // scalar values need no retain
     emitter.instruction("cmp x0, #7");                                          // is the value above the heap-backed tag range?
     emitter.instruction("b.gt __rt_amr_box_value_new");                         // non-heap tags need no retain
+    emitter.label("__rt_amr_box_value_new_retain");
     emitter.instruction("ldr x0, [sp, #8]");                                    // load the heap-backed value low word
     emitter.instruction("bl __rt_incref");                                      // retain the heap-backed value for the wrapper hash
     emitter.instruction("b __rt_amr_box_value_new");                            // continue to wrapper allocation
@@ -74,10 +77,13 @@ fn emit_amr_box_value_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 24], rdx");                       // save the value high word
     emitter.instruction("cmp rdi, 1");                                          // is the value a string?
     emitter.instruction("je __rt_amr_box_value_persist");                       // strings are persisted as an independent copy
+    emitter.instruction("cmp rdi, 10");                                         // is the value a callable descriptor?
+    emitter.instruction("je __rt_amr_box_value_new_retain");                    // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp rdi, 4");                                          // is the value below the heap-backed tag range?
     emitter.instruction("jl __rt_amr_box_value_new");                           // scalar values need no retain
     emitter.instruction("cmp rdi, 7");                                          // is the value above the heap-backed tag range?
     emitter.instruction("jg __rt_amr_box_value_new");                           // non-heap tags need no retain
+    emitter.label("__rt_amr_box_value_new_retain");
     emitter.instruction("mov rax, QWORD PTR [rbp - 16]");                       // load the heap-backed value into the incref input register
     emitter.instruction("call __rt_incref");                                    // retain the heap-backed value for the wrapper hash
     emitter.instruction("jmp __rt_amr_box_value_new");                          // continue to wrapper allocation
@@ -286,10 +292,13 @@ pub fn emit_array_merge_recursive(emitter: &mut Emitter) {
     emitter.instruction("ldr x9, [sp, #88]");                                   // reload the value runtime tag
     emitter.instruction("cmp x9, #1");                                          // is the value a string?
     emitter.instruction("b.eq __rt_amr_str_new_persist");                       // strings are persisted as an independent copy
+    emitter.instruction("cmp x9, #10");                                         // is the value a callable descriptor?
+    emitter.instruction("b.eq __rt_amr_str_new_set_retain");                    // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp x9, #4");                                          // is the value below the heap-backed tag range?
     emitter.instruction("b.lt __rt_amr_str_new_set");                           // scalar values need no retain
     emitter.instruction("cmp x9, #7");                                          // is the value above the heap-backed tag range?
     emitter.instruction("b.gt __rt_amr_str_new_set");                           // non-heap tags need no retain
+    emitter.label("__rt_amr_str_new_set_retain");
     emitter.instruction("ldr x0, [sp, #72]");                                   // load the heap-backed value low word
     emitter.instruction("bl __rt_incref");                                      // retain the heap-backed value for the result
     emitter.instruction("b __rt_amr_str_new_set");                              // continue to the insertion
@@ -313,10 +322,13 @@ pub fn emit_array_merge_recursive(emitter: &mut Emitter) {
     emitter.instruction("ldr x9, [sp, #88]");                                   // reload the value runtime tag
     emitter.instruction("cmp x9, #1");                                          // is the value a string?
     emitter.instruction("b.eq __rt_amr_int_persist");                           // strings are persisted as an independent copy
+    emitter.instruction("cmp x9, #10");                                         // is the value a callable descriptor?
+    emitter.instruction("b.eq __rt_amr_int_set_retain");                        // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp x9, #4");                                          // is the value below the heap-backed tag range?
     emitter.instruction("b.lt __rt_amr_int_set");                               // scalar values need no retain
     emitter.instruction("cmp x9, #7");                                          // is the value above the heap-backed tag range?
     emitter.instruction("b.gt __rt_amr_int_set");                               // non-heap tags need no retain
+    emitter.label("__rt_amr_int_set_retain");
     emitter.instruction("ldr x0, [sp, #72]");                                   // load the heap-backed value low word
     emitter.instruction("bl __rt_incref");                                      // retain the heap-backed value for the result
     emitter.instruction("b __rt_amr_int_set");                                  // continue to the insertion
@@ -524,10 +536,13 @@ fn emit_array_merge_recursive_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, QWORD PTR [rbp - 96]");                       // reload the value runtime tag
     emitter.instruction("cmp rax, 1");                                          // is the value a string?
     emitter.instruction("je __rt_amr_str_new_persist");                         // strings are persisted as an independent copy
+    emitter.instruction("cmp rax, 10");                                         // is the value a callable descriptor?
+    emitter.instruction("je __rt_amr_str_new_set_retain");                      // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp rax, 4");                                          // is the value below the heap-backed tag range?
     emitter.instruction("jl __rt_amr_str_new_set");                             // scalar values need no retain
     emitter.instruction("cmp rax, 7");                                          // is the value above the heap-backed tag range?
     emitter.instruction("jg __rt_amr_str_new_set");                             // non-heap tags need no retain
+    emitter.label("__rt_amr_str_new_set_retain");
     emitter.instruction("mov rax, QWORD PTR [rbp - 80]");                       // load the heap-backed value into the incref input register
     emitter.instruction("call __rt_incref");                                    // retain the heap-backed value for the result
     emitter.instruction("jmp __rt_amr_str_new_set");                            // continue to the insertion
@@ -551,10 +566,13 @@ fn emit_array_merge_recursive_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, QWORD PTR [rbp - 96]");                       // reload the value runtime tag
     emitter.instruction("cmp rax, 1");                                          // is the value a string?
     emitter.instruction("je __rt_amr_int_persist");                             // strings are persisted as an independent copy
+    emitter.instruction("cmp rax, 10");                                         // is the value a callable descriptor?
+    emitter.instruction("je __rt_amr_int_set_retain");                          // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp rax, 4");                                          // is the value below the heap-backed tag range?
     emitter.instruction("jl __rt_amr_int_set");                                 // scalar values need no retain
     emitter.instruction("cmp rax, 7");                                          // is the value above the heap-backed tag range?
     emitter.instruction("jg __rt_amr_int_set");                                 // non-heap tags need no retain
+    emitter.label("__rt_amr_int_set_retain");
     emitter.instruction("mov rax, QWORD PTR [rbp - 80]");                       // load the heap-backed value into the incref input register
     emitter.instruction("call __rt_incref");                                    // retain the heap-backed value for the result
     emitter.instruction("jmp __rt_amr_int_set");                                // continue to the insertion

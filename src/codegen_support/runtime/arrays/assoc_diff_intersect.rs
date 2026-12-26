@@ -118,10 +118,13 @@ pub fn emit_assoc_diff_intersect(emitter: &mut Emitter) {
     emitter.instruction("ldr x9, [sp, #72]");                                   // reload the hash1 value runtime tag
     emitter.instruction("cmp x9, #1");                                          // is the kept value a string?
     emitter.instruction("b.eq __rt_assoc_diff_intersect_persist");              // strings are persisted as an independent copy
+    emitter.instruction("cmp x9, #10");                                         // is the value a callable descriptor?
+    emitter.instruction("b.eq __rt_assoc_diff_intersect_insert_retain");        // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp x9, #4");                                          // is the value below the heap-backed tag range?
     emitter.instruction("b.lt __rt_assoc_diff_intersect_insert");               // scalar values need no retain
     emitter.instruction("cmp x9, #7");                                          // is the value above the heap-backed tag range?
     emitter.instruction("b.gt __rt_assoc_diff_intersect_insert");               // non-heap tags need no retain
+    emitter.label("__rt_assoc_diff_intersect_insert_retain");
     emitter.instruction("ldr x0, [sp, #56]");                                   // load the kept heap-backed value low word
     emitter.instruction("bl __rt_incref");                                      // retain the kept heap-backed value for the result owner
     emitter.instruction("b __rt_assoc_diff_intersect_insert");                  // continue to the insertion
@@ -245,10 +248,13 @@ fn emit_assoc_diff_intersect_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov r10, QWORD PTR [rbp - 80]");                       // reload the hash1 value runtime tag
     emitter.instruction("cmp r10, 1");                                          // is the kept value a string?
     emitter.instruction("je __rt_assoc_diff_intersect_persist");                // strings are persisted as an independent copy
+    emitter.instruction("cmp r10, 10");                                         // is the value a callable descriptor?
+    emitter.instruction("je __rt_assoc_diff_intersect_insert_retain");          // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp r10, 4");                                          // is the value below the heap-backed tag range?
     emitter.instruction("jl __rt_assoc_diff_intersect_insert");                 // scalar values need no retain
     emitter.instruction("cmp r10, 7");                                          // is the value above the heap-backed tag range?
     emitter.instruction("jg __rt_assoc_diff_intersect_insert");                 // non-heap tags need no retain
+    emitter.label("__rt_assoc_diff_intersect_insert_retain");
     emitter.instruction("mov rax, QWORD PTR [rbp - 64]");                       // load the kept heap-backed value into the incref input register
     emitter.instruction("call __rt_incref");                                    // retain the kept heap-backed value for the result owner
     emitter.instruction("jmp __rt_assoc_diff_intersect_insert");                // continue to the insertion

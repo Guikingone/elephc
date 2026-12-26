@@ -62,10 +62,13 @@ pub fn emit_hash_union(emitter: &mut Emitter) {
     emitter.instruction("ldr x5, [sp, #56]");                                   // reload the right value runtime tag
     emitter.instruction("cmp x5, #1");                                          // is the right value a string payload?
     emitter.instruction("b.eq __rt_hash_union_value_string");                   // strings must be persisted for the result hash owner
+    emitter.instruction("cmp x5, #10");                                         // is the value a callable descriptor?
+    emitter.instruction("b.eq __rt_hash_union_value_scalar_retain");            // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp x5, #4");                                          // is the right value in the refcounted payload range?
     emitter.instruction("b.lo __rt_hash_union_value_scalar");                   // scalar payloads can be copied directly
     emitter.instruction("cmp x5, #7");                                          // is the right value still a supported refcounted payload?
     emitter.instruction("b.hi __rt_hash_union_value_scalar");                   // unknown high tags fall back to scalar copying
+    emitter.label("__rt_hash_union_value_scalar_retain");
     emitter.instruction("ldr x0, [sp, #40]");                                   // load the borrowed refcounted right payload
     emitter.instruction("bl __rt_incref");                                      // retain the right payload for the result hash
     emitter.instruction("ldr x3, [sp, #40]");                                   // reload the retained right value low word
@@ -140,10 +143,13 @@ fn emit_hash_union_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov r10, QWORD PTR [rbp - 64]");                       // reload the right value runtime tag
     emitter.instruction("cmp r10, 1");                                          // is the right value a string payload?
     emitter.instruction("je __rt_hash_union_x86_value_string");                 // strings must be persisted for the result hash owner
+    emitter.instruction("cmp r10, 10");                                         // is the value a callable descriptor?
+    emitter.instruction("je __rt_hash_union_x86_value_scalar_retain");          // the result owns its share; incref ignores static descriptors
     emitter.instruction("cmp r10, 4");                                          // is the right value in the refcounted payload range?
     emitter.instruction("jb __rt_hash_union_x86_value_scalar");                 // scalar payloads can be copied directly
     emitter.instruction("cmp r10, 7");                                          // is the right value still a supported refcounted payload?
     emitter.instruction("ja __rt_hash_union_x86_value_scalar");                 // unknown high tags fall back to scalar copying
+    emitter.label("__rt_hash_union_x86_value_scalar_retain");
     emitter.instruction("mov rax, QWORD PTR [rbp - 48]");                       // load the borrowed refcounted right payload
     emitter.instruction("call __rt_incref");                                    // retain the right payload for the result hash
     emitter.instruction("mov rcx, QWORD PTR [rbp - 48]");                       // reload the retained right value low word

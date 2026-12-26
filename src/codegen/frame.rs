@@ -2101,6 +2101,7 @@ pub(super) fn emit_web_entry_stub(
     // what a RECYCLED worker relies on. The call is a setter over compile-time constants, so
     // installing twice costs two stores.
     emit_opcache_configuration(ctx);
+    emit_web_curl_startup(ctx);
     emit_web_preload_startup(ctx)?;
     emit_web_static_root(ctx);
     let argc_reg = abi::int_arg_reg_name(target, 0);
@@ -2146,6 +2147,20 @@ pub(super) fn emit_web_entry_stub(
         crate::codegen::lower_inst::builtins::io::emit_application_stream_closer(ctx);
     }
     Ok(())
+}
+
+/// Initializes libcurl in the master when this binary links it, as php's module startup does.
+///
+/// Every worker then inherits an initialized library. Left to the first request, the call runs in
+/// a forked child, and macOS kills a child that is the first to initialize an Objective-C class
+/// after a fork from a threaded process -- which is what a respawned worker is.
+fn emit_web_curl_startup(ctx: &mut FunctionContext<'_>) {
+    if !crate::codegen::linked_extensions().iter().any(|name| name == "curl") {
+        return;
+    }
+    ctx.emitter.comment("initialize libcurl before the server forks");
+    let symbol = ctx.emitter.target.extern_symbol("elephc_curl_startup");
+    abi::emit_call_label(ctx.emitter, &symbol);
 }
 
 /// Hands the public directory to the bridge before the server forks; emits nothing without one.

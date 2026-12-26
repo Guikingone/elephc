@@ -478,6 +478,18 @@ fn owned_parameter_slots(
     let eval_can_replace_locals = function.locals.iter().any(|local| {
         matches!(local.kind, crate::ir::LocalKind::EvalScope | crate::ir::LocalKind::EvalGlobalScope)
     });
+    // A release consumes a reference even when nothing is stored afterwards: `[$m, &$p] = $pair`
+    // retires the `iterable $p` it was given and moves the name to a slot of its own. The incoming
+    // value belongs to the caller, so without a share of its own the frame freed the caller's.
+    let released_slots = function
+        .instructions
+        .iter()
+        .filter(|inst| inst.op == Op::ReleaseLocalSlot)
+        .filter_map(|inst| match inst.immediate {
+            Some(Immediate::LocalSlot(slot)) => Some(slot),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
     function
         .params
         .iter()
@@ -500,6 +512,7 @@ fn owned_parameter_slots(
             let prologue_boxes_owned_mixed = local_ty == PhpType::Mixed
                 && param.php_type.codegen_repr() != PhpType::Mixed;
             (stored_slots.contains(&slot)
+                || released_slots.contains(&slot)
                 || ever_ref_cell_slots.contains(&slot)
                 || function.by_ref_argument_param_slots.contains(&slot)
                 || prologue_boxes_owned_mixed
