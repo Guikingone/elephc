@@ -2145,6 +2145,37 @@ echo ref_class_name(new RefClassNameBox), "\n";
     assert_eq!(out, "Cannot use \"::class\" on null\nRefClassNameBox\n");
 }
 
+/// `$o::class` passed where a string can never bind: a null `$o` raises its own `TypeError`, an
+/// object raises the argument's. Both throws carry the argument's position, and lowering the first
+/// used to read the argument's verdict for its own message and recurse until the stack overflowed.
+#[test]
+fn test_object_class_name_as_a_definitely_refused_argument() {
+    let out = compile_and_run(
+        r#"<?php
+class RefusedClassNameBox { public function __construct(public array $n = []) {} }
+function takes_array(array $n): array { return $n; }
+function via_function(?object $o): void { takes_array($o::class); }
+function via_new(?object $o): void { new RefusedClassNameBox($o::class); }
+function via_mixed(mixed $o): void { takes_array($o::class); }
+foreach ([null, new RefusedClassNameBox()] as $o) {
+    foreach (['via_function', 'via_new', 'via_mixed'] as $f) {
+        try { $f($o); echo "no error\n"; }
+        catch (TypeError $e) { echo explode(', called in', $e->getMessage())[0], "\n"; }
+    }
+}
+"#,
+    );
+    let on_null = "Cannot use \"::class\" on null\n".repeat(3);
+    assert_eq!(
+        out,
+        format!(
+            "{on_null}takes_array(): Argument #1 ($n) must be of type array, string given\n\
+             RefusedClassNameBox::__construct(): Argument #1 ($n) must be of type array, string given\n\
+             takes_array(): Argument #1 ($n) must be of type array, string given\n"
+        )
+    );
+}
+
 /// Verifies a runtime-named write to a readonly class names the actual property in PHP's
 /// dynamic-creation Error.
 #[test]

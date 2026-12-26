@@ -36,6 +36,12 @@ pub(super) fn lower_definite_argument_mismatch(
     };
     let scope = ctx.loop_storage_scope.clone();
     let (message, internal_callee, callee_decl, definite_for_every_implementation) = args.iter().find_map(|arg| {
+        // Lowering builds its own throws (`new TypeError("...")`) with one span for the call and
+        // its message. That span can be the refused argument's (`f($o::class)` raising on a null
+        // `$o`), and reading the verdict again would lower the same throw for ever.
+        if arg.span == expr.span {
+            return None;
+        }
         let inner = match &arg.kind {
             ExprKind::NamedArg { value, .. } => value,
             _ => arg,
