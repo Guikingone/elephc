@@ -857,10 +857,9 @@ pub(super) fn emit_dynamic_new_mixed_candidate(
             result,
         );
     }
-    if is_spl_doubly_linked_list_family(&candidate.class_name)
-        && constructor_arg_container.is_none()
-    {
-        return emit_dynamic_new_mixed_spl_dll_candidate(ctx, candidate.class_id, result);
+    // The family has no constructor: php ignores whatever arguments the site passes.
+    if is_spl_doubly_linked_list_family(&candidate.class_name) {
+        return emit_dynamic_new_mixed_spl_dll_candidate(ctx, candidate, result);
     }
     let defaults = emit_class_instance_allocation(
         ctx,
@@ -943,7 +942,7 @@ pub(super) fn emit_dynamic_new_without_constructor_mixed_candidate(
         return emit_dynamic_new_mixed_spl_fixed_array_candidate(ctx, candidate.class_id, &[], result);
     }
     if is_spl_doubly_linked_list_family(&candidate.class_name) {
-        return emit_dynamic_new_mixed_spl_dll_candidate(ctx, candidate.class_id, result);
+        return emit_dynamic_new_mixed_spl_dll_candidate(ctx, candidate, result);
     }
     let defaults = emit_class_instance_allocation(
         ctx,
@@ -1055,15 +1054,19 @@ pub(super) fn emit_dynamic_new_mixed_spl_fixed_array_from_container(
 /// Allocates a dynamic SPL doubly-linked-list-family candidate through runtime storage.
 pub(super) fn emit_dynamic_new_mixed_spl_dll_candidate(
     ctx: &mut FunctionContext<'_>,
-    class_id: u64,
+    candidate: &DynamicNewCandidate,
     result: ValueId,
 ) -> Result<()> {
     abi::emit_load_int_immediate(
         ctx.emitter,
         abi::int_arg_reg_name(ctx.emitter.target, 0),
-        class_id as i64,
+        candidate.class_id as i64,
     );
-    abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1), 0);
+    abi::emit_load_int_immediate(
+        ctx.emitter,
+        abi::int_arg_reg_name(ctx.emitter.target, 1),
+        spl_dll_default_mode(&candidate.class_name),
+    );
     abi::emit_call_label(ctx.emitter, "__rt_spl_dll_new");
     emit_box_current_owned_value_as_mixed(ctx.emitter, &PhpType::Object(String::new()));
     ctx.store_result_value(result)

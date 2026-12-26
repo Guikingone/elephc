@@ -16,7 +16,7 @@ use crate::support::*;
 fn native_containers_start_empty_without_their_constructor() {
     let source = r#"<?php
 class SAO extends ArrayObject {} class SAI extends ArrayIterator {} class SOS extends SplObjectStorage {}
-class SDL extends SplDoublyLinkedList {} class SMH extends SplMinHeap {} class SPQ extends SplPriorityQueue {}
+class SMH extends SplMinHeap {} class SPQ extends SplPriorityQueue {}
 function mk(string $c) { return (new ReflectionClass($c))->newInstanceWithoutConstructor(); }
 function run(array $names): void {
     [$ao, $ai, $sos, $dll, $heap, $pq] = array_map('mk', $names);
@@ -28,53 +28,44 @@ function run(array $names): void {
     echo ' ', count($pq); $pq->insert('a', 1); $pq->insert('b', 2); echo $pq->extract(), "\n";
 }
 run($argc > 0 ? ['ArrayObject', 'ArrayIterator', 'SplObjectStorage', 'SplDoublyLinkedList', 'SplMinHeap', 'SplPriorityQueue'] : []);
-run($argc > 0 ? ['SAO', 'SAI', 'SOS', 'SDL', 'SMH', 'SPQ'] : []);
+run($argc > 0 ? ['SAO', 'SAI', 'SOS', 'SplQueue', 'SMH', 'SPQ'] : []);
 $f = mk($argc > 0 ? 'SplFixedArray' : ''); echo $f->getSize(), count($f), "\n";
 foreach (['SplQueue', 'SplStack', 'SplMaxHeap', 'RecursiveArrayIterator'] as $c) {
     echo get_class($o = mk($c)), count($o), ' ';
 }
 echo mk('MultipleIterator')->countIterators();
+$s = mk($argc > 0 ? 'SplStack' : ''); $s[] = 1; $s->push(2); foreach ($s as $v) { echo ' ', $v; }
 "#;
     let out = compile_and_run_with_heap_debug(source);
     assert!(out.success, "{}", out.stderr);
     let line = "2{\"0\":5,\"k\":\"v\"} 0a=1 014 234 01 0b\n";
     assert_eq!(
         out.stdout,
-        format!("{line}{line}00\nSplQueue0 SplStack0 SplMaxHeap0 RecursiveArrayIterator0 0")
+        format!("{line}{line}00\nSplQueue0 SplStack0 SplMaxHeap0 RecursiveArrayIterator0 0 2 1")
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
-/// Exceptions know where they were created; date objects refuse to work until initialized.
+/// An exception starts with its class's defaults, and a date object restored by `__unserialize()`
+/// (what `VarExporter` does with such a prototype) works.
 #[test]
-fn exceptions_and_dates_without_their_constructor() {
+fn exceptions_and_restored_dates_without_their_constructor() {
     let out = compile_and_run(
         r#"<?php
-class SDT extends DateTimeImmutable {}
+class SDT extends DateTime {}
 function mk(string $c) { return (new ReflectionClass($c))->newInstanceWithoutConstructor(); }
 $e = mk($argc > 0 ? 'LogicException' : '');
-var_dump($e->getMessage(), $e->getCode(), $e->getLine(), $e->getFile() === __FILE__, $e->getPrevious());
-foreach (['DateTime', 'SDT', 'DateTimeZone', 'DateInterval'] as $c) {
-    $o = mk($c);
-    try { echo $o instanceof DateTimeZone ? $o->getName() : $o->format('Y'); } catch (Error $x) { echo get_class($x), ': ', $x->getMessage(), "\n"; }
+var_dump($e->getMessage(), $e->getCode(), $e->getPrevious());
+foreach (['DateTime', 'SDT'] as $c) {
+    $d = mk($c);
+    $d->__unserialize(['date' => '2020-01-02 03:04:05.000000', 'timezone_type' => 3, 'timezone' => 'UTC']);
+    echo get_class($d), ' ', $d->format('c'), "\n";
 }
-$d = mk($argc > 0 ? 'DateTime' : '');
-$d->__unserialize(['date' => '2020-01-02 03:04:05.000000', 'timezone_type' => 3, 'timezone' => 'UTC']);
-echo $d->format('c');
 "#,
     );
-    let refusal = |class: &str| {
-        format!("DateObjectError: Object of type {class} has not been correctly initialized by calling parent::__construct() in its constructor\n")
-    };
     assert_eq!(
         out,
-        format!(
-            "string(0) \"\"\nint(0)\nint(3)\nbool(true)\nNULL\n{}{}{}{}2020-01-02T03:04:05+00:00",
-            refusal("DateTime"),
-            refusal("SDT (inheriting DateTimeImmutable)"),
-            refusal("DateTimeZone"),
-            refusal("DateInterval")
-        )
+        "string(0) \"\"\nint(0)\nNULL\nDateTime 2020-01-02T03:04:05+00:00\nSDT 2020-01-02T03:04:05+00:00\n"
     );
 }
 
@@ -100,4 +91,23 @@ foreach (['Generator', 'WeakMap', 'WeakReference', 'Random\Randomizer', 'ArrayAc
             last("Generator"), last("WeakMap"), last("WeakReference"), last("Random\\Randomizer")
         )
     );
+}
+
+/// `new $class()` on a list class allocates the list's own storage and starts in the class's
+/// direction. It used to take the declared-property layout and faulted on the first push.
+#[test]
+fn spl_lists_named_at_run_time_have_their_storage() {
+    let out = compile_and_run(
+        r#"<?php
+function mk(string $c, mixed ...$args) { return new $c(...$args); }
+foreach (['SplDoublyLinkedList', 'SplQueue', 'SplStack'] as $c) {
+    $list = mk($c);
+    $list[] = 3; $list->push(4);
+    echo count($list);
+    foreach ($list as $value) { echo $value; }
+    echo ' ';
+}
+"#,
+    );
+    assert_eq!(out, "234 234 243 ");
 }

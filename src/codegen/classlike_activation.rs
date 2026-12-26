@@ -15,6 +15,11 @@ use crate::names::php_symbol_key;
 use crate::parser::ast::ClassLikeKind;
 use crate::span::Span;
 
+/// Activation state of a name `opcache.preload` declared: a request that includes its file again
+/// declares nothing, as in php. The other raised states are 1 (declared) and 2 (bound early, its
+/// statement still to run).
+pub(super) const PRELOADED_DECLARATION: i64 = 3;
+
 /// Sorted PHP lookup keys whose interface metadata requires a runtime binding.
 #[derive(Debug, Default)]
 pub(super) struct ActivationRegistryNames {

@@ -10,6 +10,7 @@
 //!   `catch` sees it, so it is not lowered as a throwable.
 
 use super::*;
+use crate::codegen::classlike_activation::PRELOADED_DECLARATION;
 
 /// Marks a compiled interface as declared for this request, or stops the program with php's
 /// redeclaration fatal when an earlier activation already declared it.
@@ -106,10 +107,14 @@ pub(super) fn lower_classlike_activate(
     }
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cmp {}, #{}", value, PRELOADED_DECLARATION)); // did `opcache.preload` declare it?
+            ctx.emitter.instruction(&format!("b.eq {}", done));                 // then this include declares nothing
             ctx.emitter.instruction(&format!("cmp {}, #1", value));             // a cell at 1 was raised by a completed declaration
             ctx.emitter.instruction(&format!("b.eq {}", active));               // so this is a redeclaration
         }
         Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("cmp {}, {}", value, PRELOADED_DECLARATION)); // did `opcache.preload` declare it?
+            ctx.emitter.instruction(&format!("je {}", done));                   // then this include declares nothing
             ctx.emitter.instruction(&format!("cmp {}, 1", value));              // a cell at 1 was raised by a completed declaration
             ctx.emitter.instruction(&format!("je {}", active));                 // so this is a redeclaration
         }

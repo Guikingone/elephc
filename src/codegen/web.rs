@@ -42,6 +42,7 @@ use crate::codegen::UNINITIALIZED_TYPED_PROPERTY_SENTINEL;
 use crate::ir::{Module, RuntimeFnId};
 use crate::names::{classlike_activation_symbol, ir_global_symbol, ir_global_written_symbol};
 use std::collections::BTreeSet;
+use super::classlike_activation::PRELOADED_DECLARATION;
 use super::runtime_metadata::static_properties_hosting_last;
 use crate::superglobals;
 use crate::types::PhpType;
@@ -696,6 +697,29 @@ fn emit_preload_snapshot_routine(emitter: &mut Emitter, cells: &[String]) {
     emitter.instruction("ret");                                                 // back to the server's startup code
 }
 
+/// Prefix of the cells holding a function's active include variant: an address, not a state.
+const FN_VARIANT_CELL_PREFIX: &str = "_fn_variant_active_";
+
+/// Turns a raised activation state into [`PRELOADED_DECLARATION`] and leaves a clear one at 0.
+///
+/// php moves what `opcache.preload` declared out of its file, so a request that includes the
+/// file again declares nothing: the distinct state is what lets the declaration tell that case
+/// from a real redeclaration.
+fn emit_preloaded_state(emitter: &mut Emitter, value: &str) {
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("cmp {value}, #0"));                   // did the preload declare this name?
+            emitter.instruction(&format!("cset {value}, ne"));                  // 1 when it did
+            emitter.instruction(&format!("add {value}, {value}, {value}, lsl #1")); // 3 marks a preloaded declaration
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("neg {value}"));                       // the carry says whether the preload declared this name
+            emitter.instruction(&format!("sbb {value}, {value}"));              // all ones when it did, else zero
+            emitter.instruction(&format!("and {value}, {PRELOADED_DECLARATION}")); // 3 marks a preloaded declaration
+        }
+    }
+}
+
 /// Copies each activation cell into its slot of the preload record, or back from it.
 fn emit_preload_cell_copies(emitter: &mut Emitter, cells: &[String], restore: bool) {
     let value = abi::temp_int_reg(emitter.target);
@@ -705,6 +729,9 @@ fn emit_preload_cell_copies(emitter: &mut Emitter, cells: &[String], restore: bo
             abi::emit_store_reg_to_symbol(emitter, value, cell, 0);
         } else {
             abi::emit_load_symbol_to_reg(emitter, value, cell, 0);
+            if !cell.starts_with(FN_VARIANT_CELL_PREFIX) {
+                emit_preloaded_state(emitter, value);
+            }
             abi::emit_store_reg_to_symbol(emitter, value, PRELOAD_CELLS_SYMBOL, 8 * index);
         }
     }

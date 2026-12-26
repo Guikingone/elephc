@@ -48,11 +48,11 @@ fn eligible(candidate: &DynamicNewCandidate, container_form: bool) -> bool {
     if candidate.class_name == "stdClass" {
         return false;
     }
-    // Without a constructor the runtime-backed SPL payloads come from their own allocators, which
-    // leave them empty instead of zero-filled.
-    if !container_form
-        && (candidate.class_name == "SplFixedArray"
-            || is_spl_doubly_linked_list_family(&candidate.class_name))
+    // The runtime-backed SPL payloads come from their own allocators: they have no declared slot
+    // layout for a template to fill, and a list built that way faulted on its first push. The
+    // fixed array's constructor allocates its storage, so the container form may use the table.
+    if is_spl_doubly_linked_list_family(&candidate.class_name)
+        || (!container_form && candidate.class_name == "SplFixedArray")
     {
         return false;
     }
@@ -61,7 +61,6 @@ fn eligible(candidate: &DynamicNewCandidate, container_form: bool) -> bool {
     // A Throwable records the file and line of the `new` that built it, which the tail knows (it
     // is emitted at the site): the record's Throwable flag makes the constructor form write them.
     // The constructorless form never recorded a creation site and still does not.
-    // The SPL storage classes take the ordinary allocation in the container form.
     true
 }
 

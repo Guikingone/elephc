@@ -380,6 +380,16 @@ pub(super) fn is_spl_doubly_linked_list_family(class_name: &str) -> bool {
     matches!(class_name, "SplDoublyLinkedList" | "SplStack" | "SplQueue")
 }
 
+/// The iterator mode a list of `class_name` starts with: `SplStack` runs backwards, and neither
+/// it nor `SplQueue` lets the program change direction.
+pub(super) fn spl_dll_default_mode(class_name: &str) -> i64 {
+    match class_name {
+        "SplStack" => SPL_ITER_MODE_LIFO | SPL_ITER_MODE_FIX,
+        "SplQueue" => SPL_ITER_MODE_FIX,
+        _ => 0,
+    }
+}
+
 /// Returns true for object classes whose payload is not the generic declared-property layout.
 pub(super) fn is_runtime_managed_object_clone_class(class_name: &str) -> bool {
     let class_name = class_name.trim_start_matches('\\');
@@ -412,11 +422,6 @@ pub(super) fn lower_spl_doubly_linked_list_new(
         .get(class_name)
         .map(|info| info.class_id)
         .ok_or_else(|| CodegenIrError::unsupported(format!("unknown class {}", class_name)))?;
-    let default_mode = match class_name {
-        "SplStack" => SPL_ITER_MODE_LIFO | SPL_ITER_MODE_FIX,
-        "SplQueue" => SPL_ITER_MODE_FIX,
-        _ => 0,
-    };
     abi::emit_load_int_immediate(
         ctx.emitter,
         abi::int_arg_reg_name(ctx.emitter.target, 0),
@@ -425,7 +430,7 @@ pub(super) fn lower_spl_doubly_linked_list_new(
     abi::emit_load_int_immediate(
         ctx.emitter,
         abi::int_arg_reg_name(ctx.emitter.target, 1),
-        default_mode,
+        spl_dll_default_mode(class_name),
     );
     abi::emit_call_label(ctx.emitter, "__rt_spl_dll_new");
     store_if_result(ctx, inst)

@@ -524,6 +524,41 @@ Elephc\Web\Worker::register(new Application());
     server.wait().unwrap();
 }
 
+/// A request that includes a file `opcache.preload` already loaded declares nothing again, while
+/// the file's own statements run. Symfony's dev container is
+/// this shape: its preload file loads `FormExtension.php`, which declares functions beside its
+/// class, and the container's `include_once` reaches the file again in every request. Every
+/// request died with "Cannot redeclare function". Checked against php 8.5 with the same preload.
+#[test]
+fn web_request_includes_a_preloaded_file_again_without_redeclaring() {
+    let fixture = Fixture(make_test_dir("web_preloaded_file_included_again"));
+    let preload = fixture.0.join("preload.php");
+    fs::write(&preload, "<?php\nrequire_once __DIR__ . '/ext.php';\n").unwrap();
+    fs::write(fixture.0.join("ext.php"), r#"<?php
+namespace App;
+interface Named {}
+class Ext implements Named { function hi(): string { return is_root(1) ? 'root' : 'no'; } }
+function is_root(int $x): bool { return $x === 1; }
+echo "[ran]";
+"#).unwrap();
+    let source = r#"<?php
+class Kernel { function run(): string { include_once __DIR__ . '/ext.php'; return (new App\Ext)->hi(); } }
+echo var_export(function_exists('App\is_root'), true), (new Kernel)->run(), (new Kernel)->run();
+echo App\is_root(2) ? 'y' : 'n';
+"#;
+    let preload_option = format!("opcache.preload={}", preload.display());
+    let binary = compile_web_with_flags(&fixture.0, source, "app", &[
+        "--ini", "opcache.enable_cli=1", "--ini", &preload_option,
+    ]);
+    let addr = format!("127.0.0.1:{}", free_port());
+    let mut server = spawn_server(&binary, &addr, "1");
+    for _ in 0..3 {
+        assert_eq!(body(&addr, "/"), "true[ran]rootrootn");
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+}
+
 /// The shipped portable application and native adapter compile and demonstrate independent requests.
 #[test]
 fn web_application_example_reuses_its_counter() {
