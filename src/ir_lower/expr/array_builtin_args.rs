@@ -196,7 +196,10 @@ pub(super) fn guard_ord_empty_string(
 fn release_inspected_string_arg(
     ctx: &mut LoweringContext<'_, '_>, value: LoweredValue, span: Span,
 ) {
+    // A read that TOOK the temporary's reference (the merge of a maybe-undefined variable clears
+    // the temporary right after loading it) is the owner, whatever the value's ownership says yet.
     let borrowed_temp_read = ctx.builder.value_ownership(value.value) != Ownership::Owned
+        && !ctx.value_is_taken_owned_temp(value.value)
         && ctx.builder.value_defining_instruction(value.value).is_some_and(|inst| {
             matches!(inst.op, Op::LoadLocal | Op::LoadRefCell)
                 && matches!(inst.immediate, Some(Immediate::LocalSlot(slot))

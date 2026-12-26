@@ -439,3 +439,41 @@ echo "done";
         out.stderr
     );
 }
+
+/// A builtin string parameter that inspects a mixed local which may be undefined releases the
+/// value it looked at, on every path. Expected output comes from `php -n` 8.5.10.
+#[test]
+fn test_guarded_string_argument_of_a_maybe_undefined_local_is_released() {
+    let source = r#"<?php
+function make(int $k): string|int|float|bool|array {
+    return [str_repeat('s', 3), 7 + $k, 1.5 + $k, $k > 0, [str_repeat('a', 2), $k]][$k % 5];
+}
+function run(int $rounds, bool $define): void {
+    for ($i = 0; $i < $rounds; $i++) {
+        if ($define) { $s = str_repeat('x', 3); $n = 2 + $i; $f = 2.5 + $i; $b = $i > 0; $a = [str_repeat('e', 2)]; }
+    }
+    echo @strlen($s), ' ', @str_repeat('-', $n), ' ', @round($f), ' ', @strtoupper($s), ' ',
+        @ucfirst($b), ' ', @count($a ?? []), ' ', @implode(',', $a ?? []), ' ', @number_format($f, 1), "\n";
+}
+for ($r = 0; $r < 5; $r++) { run(3, $argc > 0); run(0, $argc > 0); run(3, $argc > 1); }
+"#;
+    let output = compile_and_run_with_heap_debug(source);
+    assert!(output.success, "stdout={} stderr={}", output.stdout, output.stderr);
+    assert_eq!(output.stdout, r#"3 ---- 5 XXX 1 1 ee 4.5
+0  0   0  0.0
+0  0   0  0.0
+3 ---- 5 XXX 1 1 ee 4.5
+0  0   0  0.0
+0  0   0  0.0
+3 ---- 5 XXX 1 1 ee 4.5
+0  0   0  0.0
+0  0   0  0.0
+3 ---- 5 XXX 1 1 ee 4.5
+0  0   0  0.0
+0  0   0  0.0
+3 ---- 5 XXX 1 1 ee 4.5
+0  0   0  0.0
+0  0   0  0.0
+"#);
+    assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
+}
