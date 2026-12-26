@@ -21,7 +21,6 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use http_body_util::BodyExt;
 use hyper::body::{Body, Bytes, Frame, SizeHint};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -34,6 +33,7 @@ use crate::handler_broker::{BrokerMode, HandlerBroker, HandlerResponse, Prestart
 use crate::handler_ipc::{HandlerRequest, ResponseFrame, MAX_REQUEST_BODY_BYTES};
 use crate::listener::{ListenSource, Listener};
 use crate::probe_route;
+use crate::request_body::{self, BodyLimit, ReceivedBody};
 use crate::session::upload_progress;
 use crate::static_files;
 
@@ -66,8 +66,8 @@ pub(crate) const RECYCLE_EXIT_CODE: i32 = 86;
 /// because the trusted-proxy allowlist owns a shared allocation.
 #[derive(Clone)]
 pub struct WorkerConfig {
-    /// Max request body in bytes; `0` = unlimited (over-limit → HTTP 413).
-    pub max_body: usize,
+    /// Max request body in bytes; `0` = unlimited (see `BodyLimit` for what a longer body does).
+    pub max_body: BodyLimit,
     /// Body receive deadline in seconds; `0` = unlimited (deadline → HTTP 408).
     pub body_read_secs: u64,
     /// Response backpressure deadline in seconds; `0` = unlimited.
@@ -349,8 +349,8 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                         .collect();
                     // The body must be fully collected (async) BEFORE the blocking handler
                     // runs, since handler() cannot yield on the current-thread runtime.
-                    // Collect with a size cap (0 = unlimited); an over-limit body
-                    // short-circuits to 413 without ever running the PHP handler.
+                    // Collect with a size cap (0 = unlimited); `request_body` says which
+                    // over-limit body is dropped like php does and which one answers 413.
                     //
                     // For a tracked `session.upload_progress` multipart upload, the body
                     // is drained frame-by-frame so progress can be written to the session
@@ -358,16 +358,28 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                     // handler sees. Non-tracked requests keep the simple fast path.
                     let body = if crate::worker::request_declares_body(req.headers()) {
                         let collect_body = async {
-                            if let Some(mut tracker) = upload_progress::begin(
-                                req.headers().get("content-type").and_then(|v| v.to_str().ok()),
-                                req.headers().get("cookie").and_then(|v| v.to_str().ok()),
-                                req.headers().get("content-length").and_then(|v| v.to_str().ok()),
-                                &query,
-                            ) {
-                                drain_with_progress(req.into_body(), max_body, &mut tracker).await
+                            let header = |name: &str| {
+                                req.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string)
+                            };
+                            let declared = header("content-length");
+                            let tracker = if max_body.will_drop(&method, declared.as_deref()) {
+                                None
                             } else {
-                                crate::worker::collect_limited(req.into_body(), max_body).await
-                            }
+                                upload_progress::begin(
+                                    header("content-type").as_deref(),
+                                    header("cookie").as_deref(),
+                                    declared.as_deref(),
+                                    &query,
+                                )
+                            };
+                            request_body::receive(
+                                req.into_body(),
+                                max_body,
+                                &method,
+                                declared.as_deref(),
+                                tracker,
+                            )
+                            .await
                         };
                         let collected = if body_read_secs == 0 {
                             Ok(collect_body.await)
@@ -388,8 +400,10 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                             }
                         }
                     } else {
-                        Vec::new()
+                        ReceivedBody::default()
                     };
+                    let body_warning = body.warning(max_body);
+                    let body = body.bytes;
                     if body.len() > MAX_REQUEST_BODY_BYTES {
                         reject(413);
                         return Ok::<_, Infallible>(fixed_response(413, b"Payload Too Large"));
@@ -402,6 +416,7 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                         query,
                         headers,
                         body,
+                        body_warning,
                         remote_addr: facts.remote_addr,
                         remote_port: facts.remote_port,
                         server_addr: peer.server_addr(),
@@ -471,34 +486,6 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
         }
     });
     crate::handler_broker::finish_worker_recycle();
-}
-
-/// Drains the request body frame-by-frame while feeding an upload-progress
-/// `Tracker`, returning the fully buffered body (byte-identical to what the
-/// simple `collect()` path would produce). Each received data frame is appended
-/// to the buffer and passed to `tracker.update`, which writes throttled progress
-/// snapshots into the session file. The existing `max_body` cap is preserved:
-/// an over-limit body returns `Err(())` so the caller short-circuits to 413
-/// without running the handler. Once the body is fully drained, `tracker.complete`
-/// performs the final progress write (or cleanup removal).
-async fn drain_with_progress(
-    mut body: hyper::body::Incoming,
-    max_body: usize,
-    tracker: &mut upload_progress::Tracker,
-) -> Result<Vec<u8>, ()> {
-    let mut buf: Vec<u8> = Vec::new();
-    while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|_| ())?;
-        if let Ok(data) = frame.into_data() {
-            buf.extend_from_slice(&data);
-            if max_body > 0 && buf.len() > max_body {
-                return Err(());
-            }
-            tracker.update(&buf);
-        }
-    }
-    tracker.complete(&buf);
-    Ok(buf)
 }
 
 /// Dispatches a request to the prestarted broker and prepares its streaming body.

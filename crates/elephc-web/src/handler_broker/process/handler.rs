@@ -53,6 +53,7 @@ pub(super) unsafe fn execute_handler_request(handler: extern "C" fn(), mut strea
         query,
         headers,
         body,
+        body_warning,
         remote_addr,
         remote_port,
         server_addr,
@@ -101,6 +102,7 @@ pub(super) unsafe fn execute_handler_request(handler: extern "C" fn(), mut strea
                 .then(|| request_state::cstring(request_scheme.as_bytes())),
             https,
             protocol: request_state::cstring(protocol.as_bytes()),
+            body_warning,
         },
     );
     request_state::begin_response_stream(stream.as_raw_fd());

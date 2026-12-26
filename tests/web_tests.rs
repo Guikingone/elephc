@@ -3718,6 +3718,58 @@ fn web_body_size_limit_returns_413() {
     assert!(big.starts_with("HTTP/1.1 413"), "over-limit body should be 413: {:?}", big);
 }
 
+/// Verifies that a POST past the default 8 MiB limit runs the program as php does past
+/// `post_max_size`: no `$_POST`, no `$_FILES`, the declared length in `$_SERVER`, and php's startup
+/// warning first. The next request on the worker is unaffected, and another method, which php does
+/// not limit, is refused instead of running with an empty body.
+#[test]
+fn web_post_past_the_default_limit_runs_without_its_body() {
+    let src = "<?php echo '[', count($_POST), count($_FILES), ' ', \
+               strlen(file_get_contents('php://input')), ' ', $_SERVER['CONTENT_LENGTH'], ' ', \
+               count($_GET), ']';";
+    let form = ("Content-Type", "application/x-www-form-urlencoded");
+    let multipart = ("Content-Type", "multipart/form-data; boundary=B");
+    let fields = format!("a={}&b=2", "x".repeat(9 * 1024 * 1024));
+    let upload = format!(
+        "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"f\"\r\n\r\n{}\r\n--B--\r\n",
+        "x".repeat(9 * 1024 * 1024)
+    );
+    for isolation in ["worker", "pool"] {
+        let dir = make_test_dir(&format!("web_post_max_{isolation}"));
+        let bin = if isolation == "worker" {
+            compile_web(&dir, src, "app")
+        } else {
+            compile_isolated_web(&dir, src, "app", isolation)
+        };
+        let addr = format!("127.0.0.1:{}", free_port());
+        let mut child = Command::new(&bin)
+            .args(["--listen", &addr, "--workers", "1"])
+            .spawn_group()
+            .expect("spawn");
+        wait_until_ready(&addr);
+        let big = http_request(&addr, "POST", "/?z=1", &[form], &fields);
+        let big_upload = http_request(&addr, "POST", "/?z=1", &[multipart], &upload);
+        let small = http_request(&addr, "POST", "/?z=1", &[form], "a=1&b=2");
+        let put = http_request(&addr, "PUT", "/", &[form], &fields);
+        let _ = child.kill();
+        let _ = child.wait();
+        for (response, length) in [(&big, fields.len()), (&big_upload, upload.len())] {
+            assert!(response.starts_with("HTTP/1.1 200"), "{isolation}: {response:?}");
+            assert!(
+                response.ends_with(&format!(
+                    "<br />\n<b>Warning</b>:  PHP Request Startup: POST Content-Length of {length} \
+                     bytes exceeds the limit of 8388608 bytes in <b>Unknown</b> on line <b>0</b><br />\n\
+                     [00 0 {length} 1]"
+                )),
+                "{isolation}: {response:?}"
+            );
+        }
+        assert!(small.ends_with("[20 7 7 1]"), "{isolation}: {small:?}");
+        assert!(!small.contains("Warning"), "{isolation}: {small:?}");
+        assert!(put.starts_with("HTTP/1.1 413"), "{isolation}: {put:?}");
+    }
+}
+
 /// Verifies a client that advertises a body and then trickles no remaining
 /// bytes is terminated by the configured body-read deadline with HTTP 408.
 #[test]

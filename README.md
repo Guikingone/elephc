@@ -497,6 +497,8 @@ elephc build --web --web-lifecycle=application bootstrap.php # retain one applic
 # docs/beyond-php/web-edge.md
 
 # Bound what one request may cost: bytes, and the time it may take to send them.
+# Without --max-body-size, a POST over 8 MiB runs without its body, like php past
+# post_max_size; with it, a longer body gets a 413.
 # Both apply in every isolation mode. `--body-read-timeout 0` removes the deadline
 # everywhere; `--max-body-size 0` removes the cap only in the default worker
 # isolation, since `pool` and `request` still refuse a body over the 64 MiB the

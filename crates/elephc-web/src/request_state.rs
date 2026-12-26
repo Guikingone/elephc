@@ -793,6 +793,18 @@ pub(crate) struct RequestMeta {
     pub https: bool,
     /// HTTP protocol string, e.g. "HTTP/1.1".
     pub protocol: CString,
+    /// php's startup warning for a body dropped for its length, empty otherwise.
+    pub body_warning: String,
+}
+
+/// The current request's warning about its dropped body, until the program's prelude reports it.
+static mut REQ_BODY_WARNING: String = String::new();
+
+/// Takes the current request's warning about a dropped body, `None` when its body was kept.
+pub(crate) fn take_body_warning() -> Option<String> {
+    // SAFETY: request statics are touched by one handler at a time in every owning process.
+    let warning = unsafe { core::mem::take(&mut *core::ptr::addr_of_mut!(REQ_BODY_WARNING)) };
+    (!warning.is_empty()).then_some(warning)
 }
 
 /// Stores the bound server address and port once per worker process.
@@ -931,6 +943,7 @@ pub(crate) fn set_request(
         ));
         core::ptr::write(core::ptr::addr_of_mut!(REQ_REMOTE_PORT), meta.remote_port as i64);
         core::ptr::write(core::ptr::addr_of_mut!(REQ_SERVER_PORT), meta.server_port as i64);
+        *core::ptr::addr_of_mut!(REQ_BODY_WARNING) = meta.body_warning;
         drop(core::ptr::replace(
             core::ptr::addr_of_mut!(REQ_PROTOCOL),
             Some(meta.protocol),
@@ -1352,6 +1365,7 @@ mod tests {
                 request_scheme: Some(cstring(b"https")),
                 https: true,
                 protocol: cstring(b"HTTP/1.1"),
+                body_warning: "too long".to_string(),
             },
         );
         unsafe {
@@ -1363,6 +1377,8 @@ mod tests {
             assert_eq!(CStr::from_ptr(elephc_web_header_name(0)).to_str().unwrap(), "Content-Type");
             assert_eq!(CStr::from_ptr(elephc_web_header_value(0)).to_str().unwrap(), "text/plain");
             assert_eq!(elephc_web_body_len(), 5);
+            assert_eq!(take_body_warning().as_deref(), Some("too long"));
+            assert_eq!(take_body_warning(), None, "reported once");
             let body = std::slice::from_raw_parts(elephc_web_body_ptr(), 5);
             assert_eq!(body, b"hello");
             assert_eq!(CStr::from_ptr(elephc_web_remote_addr()).to_str().unwrap(), "10.0.0.7");

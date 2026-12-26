@@ -23,6 +23,7 @@ mod isolated_worker;
 mod listener;
 mod multipart;
 mod probe_route;
+mod request_body;
 mod request_env;
 mod request_state;
 mod server;

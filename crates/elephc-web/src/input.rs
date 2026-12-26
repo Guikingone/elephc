@@ -251,10 +251,14 @@ unsafe fn text(ptr: *const c_char) -> String {
 static mut COOKIE_QUERY: Option<CString> = None;
 
 /// Records the request's `max_input_vars` from the ini's raw text. The prelude calls it first
-/// thing for every request, before any input is read.
+/// thing for every request, before any input is read, so a POST body dropped for its length is
+/// reported here: php does it before it reads the query string.
 #[no_mangle]
 pub unsafe extern "C" fn elephc_web_input_limits(raw_max_vars: *const c_char) {
     set_max_input_vars(&text(raw_max_vars));
+    if let Some(warning) = crate::request_state::take_body_warning() {
+        report_startup_warning(&warning);
+    }
 }
 
 /// Records the request's `max_input_nesting_level` from the ini's raw text, for the `$_FILES`

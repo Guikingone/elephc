@@ -18,7 +18,7 @@ use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use http_body_util::{BodyExt, Full};
+use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -30,6 +30,7 @@ use crate::forwarded::{self, TrustedProxies};
 use crate::listener::{ListenSource, Listener};
 use crate::probe_route;
 use crate::request_state;
+use crate::request_body::{self, BodyLimit, ReceivedBody};
 use crate::session::upload_progress;
 use crate::static_files;
 
@@ -124,8 +125,8 @@ static MAX_EXEC_SECS: AtomicU32 = AtomicU32::new(0);
 /// because the trusted-proxy allowlist owns a shared allocation.
 #[derive(Clone)]
 pub struct WorkerConfig {
-    /// Max request body in bytes; `0` = unlimited (over-limit → HTTP 413).
-    pub max_body: usize,
+    /// Max request body in bytes; `0` = unlimited (see `BodyLimit` for what a longer body does).
+    pub max_body: BodyLimit,
     /// Recycle the worker after this many requests; `0` = never.
     pub max_requests: usize,
     /// Log one line per request to stderr.
@@ -411,8 +412,8 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     };
                     // The body must be fully collected (async) BEFORE the blocking handler
                     // runs, since handler() cannot yield on the current-thread runtime.
-                    // Collect with a size cap (0 = unlimited); an over-limit body
-                    // short-circuits to 413 without ever running the PHP handler.
+                    // Collect with a size cap (0 = unlimited); `request_body` says which
+                    // over-limit body is dropped like php does and which one answers 413.
                     //
                     // For a tracked `session.upload_progress` multipart upload, the body
                     // is drained frame-by-frame so progress can be written to the session
@@ -430,16 +431,26 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                     let request_has_body = request_declares_body(req.headers());
                     let body = if request_has_body {
                         let collect_body = async {
-                            if let Some(mut tracker) = upload_progress::begin(
-                                content_type.as_deref(),
-                                req_cookie.as_deref(),
-                                content_length.as_deref(),
-                                &query_text,
-                            ) {
-                                drain_with_progress(req.into_body(), max_body, &mut tracker).await
+                            let request_method = req.method().as_str().to_string();
+                            let declared = content_length.as_deref();
+                            let tracker = if max_body.will_drop(&request_method, declared) {
+                                None
                             } else {
-                                collect_limited(req.into_body(), max_body).await
-                            }
+                                upload_progress::begin(
+                                    content_type.as_deref(),
+                                    req_cookie.as_deref(),
+                                    declared,
+                                    &query_text,
+                                )
+                            };
+                            request_body::receive(
+                                req.into_body(),
+                                max_body,
+                                &request_method,
+                                declared,
+                                tracker,
+                            )
+                            .await
                         };
                         let collected = if body_read_secs == 0 {
                             Ok(collect_body.await)
@@ -481,8 +492,10 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                             }
                         }
                     } else {
-                        Vec::new()
+                        ReceivedBody::default()
                     };
+                    let body_warning = body.warning(max_body);
+                    let body = body.bytes;
                     let remote_addr = match &forwarded {
                         Some(facts) => request_state::cstring(facts.remote_addr.as_bytes()),
                         None => peer
@@ -507,6 +520,7 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                         request_scheme,
                         https: forwarded.as_ref().is_some_and(|facts| facts.https),
                         protocol,
+                        body_warning,
                     };
                     request_state::set_request(method, uri, path, query, headers, body, meta);
                     probe_route::set(&probe_route);
@@ -685,80 +699,6 @@ fn gzip_bytes(data: &[u8]) -> Option<Vec<u8>> {
     encoder.finish().ok()
 }
 
-/// Drains the request body frame-by-frame while feeding an upload-progress
-/// `Tracker`, returning the fully buffered body (byte-identical to what the
-/// simple `collect()` path would produce). Each received data frame is appended
-/// to the buffer and passed to `tracker.update`, which writes throttled progress
-/// snapshots into the session file. The existing `max_body` cap is preserved:
-/// an over-limit body returns `Err(())` so the caller short-circuits to 413
-/// without running the handler. Once the body is fully drained, `tracker.complete`
-/// performs the final progress write (or cleanup removal).
-async fn drain_with_progress(
-    mut body: hyper::body::Incoming,
-    max_body: usize,
-    tracker: &mut upload_progress::Tracker,
-) -> Result<Vec<u8>, ()> {
-    let mut buf: Vec<u8> = Vec::new();
-    while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|_| ())?;
-        if let Ok(data) = frame.into_data() {
-            buf.extend_from_slice(&data);
-            if max_body > 0 && buf.len() > max_body {
-                return Err(());
-            }
-            tracker.update(&buf);
-        }
-    }
-    tracker.complete(&buf);
-    Ok(buf)
-}
-
-/// Bytes currently buffered by in-flight body collections of this worker process.
-static BUFFERED_BODY_BYTES: AtomicUsize = AtomicUsize::new(0);
-
-/// How many maximal request bodies a worker may buffer at the same time.
-const BUFFERED_BODIES_PER_WORKER: usize = 16;
-
-/// Returns the bytes a collection reserved to the worker-wide budget when it ends.
-struct BodyBudgetGuard(usize);
-
-impl Drop for BodyBudgetGuard {
-    /// Releases the reservation, whether the collection finished, failed or was cancelled.
-    fn drop(&mut self) {
-        BUFFERED_BODY_BYTES.fetch_sub(self.0, Ordering::Relaxed);
-    }
-}
-
-/// Reserves `extra` bytes of the worker budget (`limit` = 0 means unlimited); false past it.
-fn reserve_body_bytes(guard: &mut BodyBudgetGuard, extra: usize, limit: usize) -> bool {
-    let total = BUFFERED_BODY_BYTES.fetch_add(extra, Ordering::Relaxed).saturating_add(extra);
-    guard.0 += extra;
-    limit == 0 || total <= limit
-}
-
-/// Collects a request body into one `Vec` with a single copy, failing past `max_body`
-/// bytes (`0` = unlimited) before the over-limit chunk is appended. Every in-flight
-/// collection also draws on a worker-wide budget of `BUFFERED_BODIES_PER_WORKER` times
-/// `max_body`, so many slow clients cannot together buffer an unbounded amount.
-pub(crate) async fn collect_limited(mut body: hyper::body::Incoming, max_body: usize) -> Result<Vec<u8>, ()> {
-    let budget = max_body.saturating_mul(BUFFERED_BODIES_PER_WORKER);
-    let mut guard = BodyBudgetGuard(0);
-    let mut buf: Vec<u8> = Vec::new();
-    while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|_| ())?;
-        if let Ok(data) = frame.into_data() {
-            if max_body > 0 && buf.len().saturating_add(data.len()) > max_body {
-                return Err(());
-            }
-            if !reserve_body_bytes(&mut guard, data.len(), budget) {
-                return Err(());
-            }
-            buf.extend_from_slice(&data);
-        }
-    }
-    Ok(buf)
-}
-
 /// Runs one request's PHP handler and returns the response bytes it produced.
 ///
 /// Resets the per-request capture state first, arms the execution-timeout
@@ -789,21 +729,6 @@ fn run_handler(handler: extern "C" fn()) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The worker-wide body budget refuses a reservation past its limit and gives the bytes back on drop.
-    #[test]
-    fn body_budget_refuses_past_the_limit_and_releases_on_drop() {
-        let before = BUFFERED_BODY_BYTES.load(Ordering::Relaxed);
-        {
-            let mut a = BodyBudgetGuard(0);
-            let mut b = BodyBudgetGuard(0);
-            let limit = before + 100;
-            assert!(reserve_body_bytes(&mut a, 60, limit));
-            assert!(!reserve_body_bytes(&mut b, 60, limit), "second reservation exceeds the budget");
-            assert!(reserve_body_bytes(&mut a, 1, 0), "limit 0 is unlimited");
-        }
-        assert_eq!(BUFFERED_BODY_BYTES.load(Ordering::Relaxed), before);
-    }
 
     /// The `Accept-Encoding` probe is case-insensitive and allocation-free.
     #[test]

@@ -15,6 +15,7 @@ use crate::forwarded::TrustedProxies;
 use crate::handler_broker::BrokerMode;
 use crate::isolated_worker::WorkerConfig as IsolatedWorkerConfig;
 use crate::listener::ListenAddr;
+use crate::request_body::BodyLimit;
 use crate::worker::WorkerConfig;
 
 use super::IsolationMode;
@@ -32,7 +33,8 @@ Options:
   --trusted-proxy LIST   Comma-separated IPs/CIDRs (or 'unix') allowed to send
                          Forwarded / X-Forwarded-* headers; repeatable
   --workers N            Number of prefork worker processes (default: CPU count)
-  --max-body-size BYTES  Max request body in bytes; 0 = unlimited (default: 8388608)
+  --max-body-size BYTES  Refuse longer request bodies with 413; 0 = unlimited (default:
+                         8388608, past which a POST runs without its body like php)
   --max-file-uploads N   Max non-empty file parts per multipart request, php's
                          max_file_uploads; 0 = accept none (default: 20)
   --body-read-timeout N  Max seconds to receive a request body; 0 = unlimited (default: 30)
@@ -64,7 +66,8 @@ Options:
                          Handler processes per worker (default: 1)
   --max-handler-requests N
                          Pool requests before replacing one handler (default: 1000; pool only; 0 = never)
-  --max-body-size BYTES  Max request body in bytes; 0 = unlimited (default: 8388608)
+  --max-body-size BYTES  Refuse longer request bodies with 413; 0 = unlimited (default:
+                         8388608, past which a POST runs without its body like php)
   --max-file-uploads N   Max non-empty file parts per multipart request, php's
                          max_file_uploads; 0 = accept none (default: 20)
   --body-read-timeout N  Max seconds to receive a request body; 0 = unlimited (default: 30)
@@ -102,8 +105,8 @@ pub(super) struct ServerArgs {
     handler_concurrency: usize,
     /// Requests served by one pool child before planned replacement.
     max_handler_requests: usize,
-    /// Max request body in bytes; `0` means unlimited.
-    max_body: usize,
+    /// Max request body in bytes as the operator gave it; `0` means unlimited.
+    max_body: Option<usize>,
     /// Non-empty file parts accepted per multipart request (php's `max_file_uploads`).
     pub(super) max_file_uploads: usize,
     /// Body receive deadline in seconds; `0` means unlimited.
@@ -125,10 +128,18 @@ pub(super) struct ServerArgs {
 }
 
 impl ServerArgs {
+    /// The request body limit: php's default unless `--max-body-size` set one.
+    fn body_limit(&self) -> BodyLimit {
+        BodyLimit {
+            max: self.max_body.unwrap_or(DEFAULT_MAX_BODY),
+            explicit: self.max_body.is_some(),
+        }
+    }
+
     /// Builds the original in-process worker configuration.
     pub(super) fn worker_config(&self) -> WorkerConfig {
         WorkerConfig {
-            max_body: self.max_body,
+            max_body: self.body_limit(),
             max_requests: self.max_requests,
             access_log: self.access_log,
             max_exec_secs: self.max_exec_secs,
@@ -142,7 +153,7 @@ impl ServerArgs {
     /// Builds the broker-backed worker configuration for pool or request mode.
     pub(super) fn isolated_worker_config(&self, mode: BrokerMode) -> IsolatedWorkerConfig {
         IsolatedWorkerConfig {
-            max_body: self.max_body,
+            max_body: self.body_limit(),
             body_read_secs: self.body_read_secs,
             response_write_secs: self.response_write_secs,
             max_requests: self.max_requests,
@@ -233,7 +244,7 @@ pub(super) fn parse_args(
     let mut workers: usize = default_workers();
     let mut handler_concurrency: usize = 1;
     let mut max_handler_requests: usize = 1000;
-    let mut max_body: usize = DEFAULT_MAX_BODY;
+    let mut max_body: Option<usize> = None;
     let mut max_file_uploads: usize = crate::uploads::DEFAULT_MAX_FILE_UPLOADS;
     let mut body_read_secs = DEFAULT_BODY_READ_SECS;
     let mut response_write_secs = DEFAULT_RESPONSE_WRITE_SECS;
@@ -292,7 +303,7 @@ pub(super) fn parse_args(
             "--max-body-size" => {
                 i += 1;
                 match parse_flag_value("--max-body-size", args.get(i)) {
-                    Some(value) => max_body = value,
+                    Some(value) => max_body = Some(value),
                     None => return ParsedArgs::Exit(2),
                 }
             }

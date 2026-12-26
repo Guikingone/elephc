@@ -54,7 +54,7 @@ The produced binary accepts these arguments at runtime:
 | `--listen host:port \| unix:/path` | Yes | — | TCP address to bind, or a Unix-domain socket path. Missing `--listen` prints an error to stderr and exits non-zero. Unix socket paths are limited to 100 bytes; a stale socket file is replaced, but a regular file at the path is refused. |
 | `--trusted-proxy LIST` | No | — | Comma-separated IPv4/IPv6 addresses, CIDRs, or `unix` allowed to supply `Forwarded` / `X-Forwarded-*`; repeatable. Without it, forwarded headers do not change `$_SERVER`. |
 | `--workers N` | No | CPU count | Number of worker processes to prefork. Minimum 1. |
-| `--max-body-size N` | No | `8388608` (8 MiB) | Max request body in bytes. A request whose body exceeds the cap gets `413 Payload Too Large` and the PHP handler never runs. `0` removes the cap in `worker` only: `pool` and `request` hand the body to a separate handler process over the broker protocol, which refuses anything above its own 64 MiB frame limit with the same `413`. |
+| `--max-body-size N` | No | `8388608` (8 MiB) | Max request body in bytes. When the flag is given, a request whose body exceeds the cap gets `413 Payload Too Large` and the PHP handler never runs. Without the flag, a `POST` past the default runs as with php past `post_max_size` (see *Request body cap*). `0` removes the cap in `worker` only: `pool` and `request` hand the body to a separate handler process over the broker protocol, which refuses anything above its own 64 MiB frame limit with the same `413`. |
 | `--max-file-uploads N` | No | `20` | Non-empty file parts accepted per `multipart/form-data` request, PHP's `max_file_uploads`; later parts are skipped without being written. `0` accepts none. See [`$_FILES`](#request-input). |
 | `--max-requests N` | No | `0` (never) | Recycle each worker after N completed requests. It stops accepting, drains active HTTP connections, and exits after isolated handlers/brokers are reaped; the master then respawns it. |
 | `--access-log` | No | off | Log one line per request to stderr (`<ip> "<method> <path>" <status> <ms>`). |
@@ -450,8 +450,15 @@ worker so the master reconstructs a clean worker/broker pair.
 - **Planned recycling** — `--max-requests` stops new accepts at the quota, asks
   keep-alive connections to close after their current responses, drains in-flight
   work, and reaps the isolated broker before the worker exits for replacement.
-- **Request body cap** — see `--max-body-size`; oversized bodies are rejected with
-  `413` before the handler runs.
+- **Request body cap** — a `POST` body over 8 MiB behaves like one over php's
+  `post_max_size`: the handler runs with an empty `$_POST` and `$_FILES`, and
+  `POST Content-Length of N bytes exceeds the limit of 8388608 bytes` is reported as a
+  startup warning, so a framework shows its own error. The body is read to its end and
+  dropped as it arrives, without being buffered, so `php://input` is empty too (php
+  still lets a program read it there). Every other method over the cap gets `413`,
+  because php does not limit those and an empty body would lose data silently. An
+  explicit `--max-body-size` refuses every longer body with `413` before the handler
+  runs.
 - **Slow-connection bound** — HTTP/1.1 keep-alive is enabled, but a connection that
   does not send the next request's headers within 30 s is closed. Isolated modes
   additionally bound body reads and stalled response writes by default.

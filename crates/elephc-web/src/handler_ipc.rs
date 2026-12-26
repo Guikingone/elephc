@@ -44,6 +44,8 @@ pub(crate) struct HandlerRequest {
     pub(crate) query: String,
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) body: Vec<u8>,
+    /// php's startup warning for a body dropped for its length, empty otherwise.
+    pub(crate) body_warning: String,
     pub(crate) remote_addr: String,
     pub(crate) remote_port: u16,
     pub(crate) server_addr: String,
@@ -125,6 +127,7 @@ fn validate_request(request: &HandlerRequest) -> io::Result<()> {
         request.server_addr.as_bytes(),
         request.protocol.as_bytes(),
         request.request_scheme.as_bytes(),
+        request.body_warning.as_bytes(),
     ] {
         account_bytes(&mut metadata, value.len(), MAX_REQUEST_METADATA_BYTES)?;
     }
@@ -172,6 +175,7 @@ pub(crate) async fn write_request_async(
         request.server_addr.as_bytes(),
         request.protocol.as_bytes(),
         request.request_scheme.as_bytes(),
+        request.body_warning.as_bytes(),
     ] {
         let len = u32::try_from(value.len()).map_err(|_| invalid_data("request metadata is too large"))?;
         writer.write_all(&len.to_be_bytes()).await?;
@@ -223,6 +227,7 @@ pub(crate) fn read_request(reader: &mut impl Read) -> io::Result<HandlerRequest>
     let server_addr = wire_string(read_bytes(reader, &mut metadata, MAX_REQUEST_METADATA_BYTES)?);
     let protocol = wire_string(read_bytes(reader, &mut metadata, MAX_REQUEST_METADATA_BYTES)?);
     let request_scheme = wire_string(read_bytes(reader, &mut metadata, MAX_REQUEST_METADATA_BYTES)?);
+    let body_warning = wire_string(read_bytes(reader, &mut metadata, MAX_REQUEST_METADATA_BYTES)?);
     let mut remote_port = [0u8; 2];
     let mut server_port = [0u8; 2];
     reader.read_exact(&mut remote_port)?;
@@ -236,6 +241,7 @@ pub(crate) fn read_request(reader: &mut impl Read) -> io::Result<HandlerRequest>
         query,
         headers,
         body,
+        body_warning,
         remote_addr,
         remote_port: u16::from_be_bytes(remote_port),
         server_addr,

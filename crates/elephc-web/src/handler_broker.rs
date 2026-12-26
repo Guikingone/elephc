@@ -480,6 +480,7 @@ mod tests {
             query: String::new(),
             headers: Vec::new(),
             body: Vec::new(),
+            body_warning: String::new(),
             remote_addr: "127.0.0.1".to_string(),
             remote_port: 1,
             server_addr: "127.0.0.1".to_string(),
