@@ -70,8 +70,30 @@ pub(crate) fn collect_trait_property_origins(program: &Program) -> TraitProperty
     collect_class_trait_origins(program, &traits, &mut origins);
     let mut marked = HashSet::default();
     collect_class_binding_marks(program, &mut marked);
+    // The activation events come first: a hoisted conditional class stands at the top level, but
+    // php binds it when its statement runs.
+    collect_activation_events(program, &mut origins.binding.activated_by_event);
     collect_runtime_bound(program, true, &marked, &mut HashSet::default(), &mut origins.binding);
     origins
+}
+
+/// Collects the lowercased names of the class-likes whose hoisted conditional declaration left an
+/// activation event, wherever the event sits.
+fn collect_activation_events(program: &[crate::parser::ast::Stmt], out: &mut crate::fast_hash::FastSet<String>) {
+    for statement in program {
+        match &statement.kind {
+            StmtKind::ClassLikeActivate { name, .. } => {
+                out.insert(php_symbol_key(name.trim_start_matches('\\')));
+            }
+            StmtKind::NamespaceBlock { body, .. } | StmtKind::Synthetic(body) | StmtKind::IncludeOnceGuard { body, .. } => {
+                collect_activation_events(body, out)
+            }
+            _ => {}
+        }
+        for body in nested_statement_bodies(statement) {
+            collect_activation_events(body, out);
+        }
+    }
 }
 
 /// Collects the classes and traits a class-binding mark stands for (see
@@ -156,6 +178,11 @@ fn collect_runtime_bound(
                 binding.bound_elsewhere.insert(php_symbol_key(name.trim_start_matches('\\')));
                 binding.runtime_bound.insert(name.clone());
             }
+            StmtKind::ClassDecl { name, .. } | StmtKind::TraitDecl { name, .. }
+                if binding.activated_by_event.contains(&php_symbol_key(name.trim_start_matches('\\'))) =>
+            {
+                binding.runtime_bound.insert(name.clone());
+            }
             StmtKind::ClassDecl { name, extends, implements, trait_uses, .. } => {
                 let runtime = &mut binding.runtime_bound;
                 let parent_bound = extends.as_ref().is_none_or(|parent| {
@@ -167,9 +194,6 @@ fn collect_runtime_bound(
                 } else {
                     runtime.insert(name.clone());
                 }
-            }
-            StmtKind::ClassLikeActivate { name, .. } => {
-                binding.activated_by_event.insert(php_symbol_key(name.trim_start_matches('\\')));
             }
             StmtKind::TraitDecl { name, trait_uses, .. } => {
                 if top_level && trait_uses.is_empty() {

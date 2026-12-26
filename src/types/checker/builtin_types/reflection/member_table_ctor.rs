@@ -920,21 +920,45 @@ pub(super) fn apply_parameter_table(class: &mut FlattenedClass) {
     replace_body(
         class,
         "getDeclaringClass",
-        vec![
-            s_if(
+        {
+            let mut body = vec![s_if(
                 e_binop(e_this_prop("__class_name"), BinOp::StrictEq, e_str("")),
                 vec![s_return(crate::synthetic_class::e_null())],
                 vec![],
                 None,
-            ),
-            s_return(e_new("ReflectionClass", vec![e_this_prop("__class_name")])),
-        ],
+            )];
+            body.extend(declaring_class_body("__class_name"));
+            body
+        },
     );
-    // `getClass()` (deprecated): the class a class-typed parameter names, null for any other type.
+    // `getClass()` (deprecated): the one class the parameter's type names, alone or beside
+    // builtin types, and null for a type naming none or several.
+    let named_class = vec![
+        s_if(
+            e_binop(e_var("name"), BinOp::StrictNotEq, e_str("")),
+            vec![s_return(crate::synthetic_class::e_null())],
+            vec![],
+            None,
+        ),
+        s_assign("name", e_method_call(e_var("candidate"), "getName", vec![])),
+    ];
+    let mut answer = vec![s_if(
+        e_binop(e_var("name"), BinOp::StrictEq, e_str("")),
+        vec![s_return(crate::synthetic_class::e_null())],
+        vec![],
+        None,
+    )];
+    answer.push(s_if(
+        e_binop(e_var("name"), BinOp::StrictEq, e_str("iterable")),
+        vec![s_assign("name", e_str("Traversable"))],
+        vec![],
+        None,
+    ));
+    answer.extend(class_reflector_body(|| e_var("name")));
     replace_body(
         class,
         "getClass",
-        vec![
+        [vec![
             s_assign("type", e_this_prop("__type")),
             s_if(
                 e_call("is_int", vec![e_var("type")]),
@@ -942,22 +966,40 @@ pub(super) fn apply_parameter_table(class: &mut FlattenedClass) {
                 vec![],
                 None,
             ),
+            s_assign("candidates", e_array(vec![e_var("type")])),
             s_if(
-                crate::synthetic_class::e_instance_of(e_var("type"), "ReflectionNamedType"),
-                vec![s_if(
-                    crate::synthetic_class::e_not(e_method_call(e_var("type"), "isBuiltin", vec![])),
-                    vec![s_return(e_new(
-                        "ReflectionClass",
-                        vec![e_method_call(e_var("type"), "getName", vec![])],
-                    ))],
-                    vec![],
-                    None,
-                )],
+                crate::synthetic_class::e_instance_of(e_var("type"), "ReflectionUnionType"),
+                vec![s_assign("candidates", e_method_call(e_var("type"), "getTypes", vec![]))],
                 vec![],
                 None,
             ),
-            s_return(crate::synthetic_class::e_null()),
-        ],
+            s_assign("name", e_str("")),
+            crate::synthetic_class::s_foreach(
+                e_var("candidates"),
+                None,
+                "candidate",
+                vec![s_if(
+                    crate::synthetic_class::e_instance_of(e_var("candidate"), "ReflectionNamedType"),
+                    vec![s_if(
+                        // `iterable` is `Traversable|array`: it names a class.
+                        e_binop(
+                            crate::synthetic_class::e_not(e_method_call(e_var("candidate"), "isBuiltin", vec![])),
+                            BinOp::Or,
+                            e_binop(
+                                e_method_call(e_var("candidate"), "getName", vec![]),
+                                BinOp::StrictEq,
+                                e_str("iterable"),
+                            ),
+                        ),
+                        named_class,
+                        vec![],
+                        None,
+                    )],
+                    vec![],
+                    None,
+                )],
+            ),
+        ], answer].concat(),
     );
     replace_body(
         class,
@@ -977,16 +1019,22 @@ pub(super) fn apply_parameter_table(class: &mut FlattenedClass) {
     );
 }
 
-/// `getDeclaringClass()` of a member: php's class factory answers a `ReflectionEnum` for an enum.
+/// `getDeclaringClass()` of a member, from the slot that holds the class name.
 fn declaring_class_body(property: &str) -> Vec<Stmt> {
+    class_reflector_body(|| e_this_prop(property))
+}
+
+/// Returns a new reflector of the class `name` reads: php's class factory answers a
+/// `ReflectionEnum` for an enum.
+fn class_reflector_body(name: impl Fn() -> Expr) -> Vec<Stmt> {
     vec![
         s_if(
-            e_call("enum_exists", vec![e_this_prop(property)]),
-            vec![s_return(e_new("ReflectionEnum", vec![e_this_prop(property)]))],
+            e_call("enum_exists", vec![name()]),
+            vec![s_return(e_new("ReflectionEnum", vec![name()]))],
             vec![],
             None,
         ),
-        s_return(e_new("ReflectionClass", vec![e_this_prop(property)])),
+        s_return(e_new("ReflectionClass", vec![name()])),
     ]
 }
 

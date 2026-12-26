@@ -210,6 +210,7 @@ pub(crate) fn emit_class_activation_deprecations(
     let class_name = class_name.trim_start_matches('\\');
     if !super::initializer_reads::is_bound_elsewhere(class_name) {
         emit_serializable_deprecation(ctx, class_name, statement);
+        emit_binding_snapshot(ctx, class_name, statement);
     }
 }
 
@@ -243,7 +244,12 @@ pub(crate) fn emit_class_statement_deprecations(
             super::initializer_reads::emit_initializer_reads(ctx, default, Some(class_name), &frame);
         });
     }
-    emit_binding_snapshot(ctx, class_name, statement);
+    // A hoisted conditional declaration copies its parent's and traits' values at its event.
+    if !super::initializer_reads::is_activated_by_event(class_name)
+        || super::initializer_reads::is_bound_elsewhere(class_name)
+    {
+        emit_binding_snapshot(ctx, class_name, statement);
+    }
 }
 
 /// Reports whether initializing `class_name` raises a deferred error or a deprecation.

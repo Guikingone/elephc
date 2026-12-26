@@ -15,7 +15,7 @@
     "crates/elephc-ffi/src/parser.rs:159:parser-call": "let tokens = tokenize(&clean)?;",
     "crates/elephc-ffi/src/parser.rs:1854:parser-call": "fn tokenize(code: &str) -> Result<Vec<Token>, ParseError> {",
     "crates/elephc-ffi/src/parser.rs:233:parser-call": "let tokens = tokenize(&clean)?;",
-    "crates/elephc-highlight/src/render.rs:183:php-text": "&& self.source[cursor..cursor + 5].eq_ignore_ascii_case(b\"<?php\")",
+    "crates/elephc-highlight/src/render.rs:189:php-text": "&& self.source[cursor..cursor + 5].eq_ignore_ascii_case(b\"<?php\")",
     "crates/elephc-magician/src/repl.rs:22:php-text": "const HELP: &str = \"Enter PHP without <?php. Expressions display their result.\\n\\",
     "crates/elephc-phar/src/model.rs:131:php-text": "pub(super) const PHAR_DEFAULT_STUB: &[u8] = b\"<?php __HALT_COMPILER(); ?>\\r\\n\";",
     "crates/elephc-readline/src/editor.rs:792:parser-call": ".and_then(|line| crate::history::tokenize(line).last().map(|word| word.to_vec()));",

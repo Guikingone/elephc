@@ -61,3 +61,36 @@ probe();
         )
     );
 }
+
+/// `ReflectionParameter::getClass()` answers the one class a type names (an enum as a
+/// `ReflectionEnum`, `iterable` as `Traversable`), and `getDeclaringClass()` an enum's reflector.
+#[test]
+fn test_parameter_reflectors_answer_the_enum_and_the_one_named_class() {
+    let out = compile_and_run(
+        r#"<?php
+enum Suit: string { case H = "h"; function m(Suit $a, ?Suit $b, stdClass $c, int $d, Suit|int $e, self $f) {} }
+class K { function m(K $k, self $s) {} }
+function f(Suit $a, ?K $k, K|Suit|null $u, string|int $v, Countable&Traversable $w, iterable $x, ?iterable $y, callable $z) {}
+foreach ([new ReflectionMethod('Suit', 'm'), new ReflectionMethod('K', 'm'), new ReflectionFunction('f')] as $r) foreach ($r->getParameters() as $p) {
+  try { $c = @$p->getClass(); } catch (Throwable $e) { $c = $e; }
+  $d = @$p->getDeclaringClass(); echo $p->getName(), " ", $c ? get_class($c) . ":" . ($c instanceof Throwable ? $c->getMessage() : $c->getName()) : "null", " ", $d ? get_class($d) . ":" . $d->getName() : "null", "\n"; }
+"#,
+    );
+    assert_eq!(out, r#"a ReflectionEnum:Suit ReflectionEnum:Suit
+b ReflectionEnum:Suit ReflectionEnum:Suit
+c ReflectionClass:stdClass ReflectionEnum:Suit
+d null ReflectionEnum:Suit
+e ReflectionEnum:Suit ReflectionEnum:Suit
+f ReflectionEnum:Suit ReflectionEnum:Suit
+k ReflectionClass:K ReflectionClass:K
+s ReflectionClass:K ReflectionClass:K
+a ReflectionEnum:Suit null
+k ReflectionClass:K null
+u null null
+v null null
+w null null
+x ReflectionClass:Traversable null
+y ReflectionClass:Traversable null
+z null null
+"#);
+}

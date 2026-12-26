@@ -243,3 +243,29 @@ end
 "##
     );
 }
+
+/// A class bound under a runtime condition or in a function body copies its parent's defaults
+/// when its statement runs: already evaluated, they raise nothing again.
+#[test]
+fn test_conditional_classes_copy_evaluated_parent_defaults() {
+    let out = compile_and_run(
+        r##"<?php
+set_error_handler(function (int $l, string $m): bool { echo "  ", substr($m, 0, strpos($m, " is deprecated")), "\n"; return true; });
+class P { public $a = DATE_RFC7231; }
+if ($argc) { class C0 extends P {} }
+echo "nc0\n"; new C0;
+echo "np\n"; new P;
+if ($argc) { class C extends P {} }
+echo "nc\n"; new C;
+function f() { class C7 extends P {} } f();
+echo "nc7\n"; new C7;
+"##,
+    );
+    assert_eq!(out, r##"nc0
+  Constant DATE_RFC7231
+  Constant DATE_RFC7231
+np
+nc
+nc7
+"##);
+}

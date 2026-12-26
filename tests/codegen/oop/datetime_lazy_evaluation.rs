@@ -939,6 +939,7 @@ end
 /// The same binding rules in `eval()`, where a class php-src binds while compiling the `eval()` code copies its parent's defaults as they were before that code ran. (`eval()`; eval reports every notice at the `eval()` line, so lines are not compared.)
 #[test]
 fn test_eval_classes_bound_at_their_statement_copy_already_evaluated_defaults() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php set_error_handler(function (int $l, string $m): bool { echo "  ", substr($m, 0, strpos($m, " is deprecated")), "\n"; return true; });
 eval(<<<'PHPCODE'
@@ -1019,6 +1020,7 @@ end
 /// In `eval()` a class constant, an enum case, and a property default are evaluated when php-src evaluates them: an initializer that throws does so at that moment and again on the next attempt, a backed enum checks its case values when it initializes (not on `cases()`), and the self-reference `Error` names the class as php-src's visited-constant check reaches it.
 #[test]
 fn test_eval_constant_expressions_evaluate_and_throw_where_php_does() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 eval(<<<'PHPCODE'
@@ -1094,6 +1096,7 @@ Error: Cannot declare self-referencing constant self::X
 /// An `eval()` reflector evaluates nothing when it is built: `getValue()`, `getBackingValue()`, and `getDefaultValue()` evaluate the reflected initializer, raising its notices or its `Error`, when they are called.
 #[test]
 fn test_eval_reflectors_evaluate_on_getter_calls() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 eval(<<<'PHPCODE'
@@ -1329,6 +1332,7 @@ end
 /// In `eval()` an undefined constant, a trait constant read through the trait, and a throwing trait initialization throw PHP's `Error`, naming the class as the fetch spells it inside a constant expression and by its declared name in ordinary code; a trait whose initialization threw initializes again on the next `get_class_vars()`.
 #[test]
 fn test_eval_undefined_and_trait_constants_throw_php_errors() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 eval(<<<'PHPCODE'
@@ -1382,6 +1386,7 @@ end
 /// are not compared.)
 #[test]
 fn test_eval_reflectors_handed_to_compiled_code_evaluate_on_call() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php set_error_handler(function (int $l, string $m): bool { echo "  ", substr($m, 0, strpos($m, " is deprecated")), "\n"; return true; });
 $r = eval(<<<'PHPCODE'
@@ -1671,6 +1676,7 @@ end
 /// The same parameter-default caching in `eval()`, with `define()`d constants, where each copy of a trait method, each alias, and each closure keeps its own cache. (`eval()`; eval reports every notice at the `eval()` line, so lines are not compared.)
 #[test]
 fn test_eval_parameter_default_caching_follows_refcounted_results() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 set_error_handler(function (int $l, string $m): bool { if ($l === E_DEPRECATED) { echo "  ", substr($m, 0, strpos($m, " is deprecated")), "\n"; } return true; });
