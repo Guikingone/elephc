@@ -77,8 +77,8 @@ pub(crate) fn declarations() -> Program {
 /// stands.
 fn magic_callable_helper() -> Stmt {
     function(MAGIC_CALLABLE_HELPER_NAME)
-        // Typed `object`, not untyped: the backend calls this with the bare receiver pointer it
-        // holds in its selector slot, which is an object operand rather than a boxed `mixed`.
+        // `object` is a boxed cell, which the backend builds from the receiver it holds in its
+        // selector slot.
         .param("object", TypeExpr::Named(crate::names::Name::unqualified("object")))
         .param("method", TypeExpr::Str)
         .returns(t_nullable(t_class("Closure")))

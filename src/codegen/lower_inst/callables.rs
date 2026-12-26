@@ -2292,15 +2292,24 @@ fn emit_magic_call_forwarder(ctx: &mut FunctionContext<'_>, done_label: &str) ->
     let object_arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
     let name_ptr_arg = abi::int_arg_reg_name(ctx.emitter.target, 1);
     let name_len_arg = abi::int_arg_reg_name(ctx.emitter.target, 2);
-    abi::emit_load_temporary_stack_slot(ctx.emitter, object_arg, MIXED_RECEIVER_PAYLOAD_OFFSET);
-    abi::emit_load_temporary_stack_slot(ctx.emitter, name_ptr_arg, MIXED_METHOD_PAYLOAD_OFFSET);
-    abi::emit_load_temporary_stack_slot(ctx.emitter, name_len_arg, MIXED_METHOD_PAYLOAD_OFFSET + 8);
+    let result_reg = abi::int_result_reg(ctx.emitter);
+    // The helper's `object $object` is a boxed cell: lend it one for the call.
+    abi::emit_load_temporary_stack_slot(ctx.emitter, result_reg, MIXED_RECEIVER_PAYLOAD_OFFSET);
+    crate::codegen::emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Object(String::new()));
+    abi::emit_push_reg(ctx.emitter, result_reg);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, object_arg, 0);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, name_ptr_arg, 16 + MIXED_METHOD_PAYLOAD_OFFSET);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, name_len_arg, 16 + MIXED_METHOD_PAYLOAD_OFFSET + 8);
     abi::emit_call_label(
         ctx.emitter,
         &function_symbol(crate::magic_call_prelude::MAGIC_CALLABLE_HELPER_NAME),
     );
+    abi::emit_push_reg(ctx.emitter, result_reg);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, result_reg, 16);
+    abi::emit_decref_if_refcounted(ctx.emitter, &PhpType::Mixed);
+    abi::emit_pop_reg(ctx.emitter, result_reg);
+    abi::emit_release_temporary_stack(ctx.emitter, 16);
     // The helper answered a boxed `?Closure`: keep the box, read the descriptor out of it.
-    let result_reg = abi::int_result_reg(ctx.emitter);
     abi::emit_push_reg(ctx.emitter, result_reg);
     abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
     match ctx.emitter.target.arch {
