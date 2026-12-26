@@ -138,12 +138,13 @@ pub(super) fn dynamic_new_class_candidate(
     arg_count: Option<usize>,
     op_name: &str,
 ) -> Option<ClassCandidate> {
-    if let Some(arg_count) = arg_count {
-        if let Some(candidate) =
-            spl_runtime_storage_dynamic_new_candidate(class_name, class_info, arg_count)
-        {
-            return Some(ClassCandidate { candidate, check_site_arguments: false });
-        }
+    // The runtime-container form knows no arity here. `SplFixedArray`'s constructor is a runtime
+    // allocator with no emitted body, so without this the class was no candidate at all and the
+    // by-name fallback built an array of size 0 whatever the site passed.
+    if let Some(candidate) =
+        spl_runtime_storage_dynamic_new_candidate(class_name, class_info, arg_count.unwrap_or(0))
+    {
+        return Some(ClassCandidate { candidate, check_site_arguments: false });
     }
     if class_interfaces_require_missing_method_symbols(ctx, class_name, class_info) {
         return None;

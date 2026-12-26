@@ -339,16 +339,16 @@ supported_target_cases!(property_element_unset_native_xml_protocol,
 
 /// A known quiet-read name emits only matching slots while runtime names keep every candidate.
 fn verify_property_element_unset_known_name_bounds_slot_dispatch(target: &str) {
-    for (name, known) in [("'quietItems'", true), ("$name", false)] {
+    for (name, known) in [("'items'", true), ("$name", false)] {
         let source = format!(r#"<?php
 class QuietCandidateOwner {{
-    public array $quietItems = [];
+    public array $items = [];
     public array $other = [];
     public array $third = [];
 }}
 function quietCandidateRead(object $owner, string $name): void {{ unset($owner->{{{name}}}['key']); }}
 $xmlCapability = new SimpleXMLElement('<r/>'); unset($xmlCapability);
-quietCandidateRead(new QuietCandidateOwner(), 'quietItems');
+quietCandidateRead(new QuietCandidateOwner(), 'items');
 "#);
         let module = super::lower_source_at_for_target(&source, Path::new("main.php"),
             Path::new("."), Target::parse(target).unwrap());
@@ -356,10 +356,13 @@ quietCandidateRead(new QuietCandidateOwner(), 'quietItems');
         let body = assembly.split_once("@fn name=quietCandidateRead symbol=").unwrap().1
             .split_once("@endfn name=quietCandidateRead").unwrap().0;
         let labels = body.lines().filter(|line| line.ends_with(':') && line.contains("unset_prop_slot")).count();
+        // A boxed `object` receiver lowers the native and the ordinary path separately, and each
+        // reads the property once.
+        let reads = body.lines().filter(|line| line.ends_with(':') && line.contains("unset_prop_done")).count();
         if known {
-            assert_eq!(labels, 1, "{target}: literal reads must skip unrelated slots");
+            assert_eq!(labels, reads, "{target}: literal reads must skip unrelated slots");
         } else {
-            assert!(labels >= 3, "{target}: runtime names must retain every declared slot");
+            assert!(reads > 0 && labels >= 3 * reads, "{target}: runtime names must retain every declared slot");
         }
     }
 }

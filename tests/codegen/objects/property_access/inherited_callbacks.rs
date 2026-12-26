@@ -33,6 +33,8 @@ echo $callback(); unset($callback); echo ":done";');
 /// before the `Error` reaches the catch block, so the destructor output precedes ":caught".
 #[test]
 fn test_eval_failed_method_closure_releases_temporary_receiver() {
+    // These lifetimes are the interpreter's: a literal `eval()` is compiled without it.
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 class FailedMethodClosureLifetime {
     public function __destruct() { echo ':drop'; }
@@ -48,6 +50,8 @@ catch (Error $error) { echo ":caught"; }');
 /// destructor fires only when the closure is unset. PHP outputs "value:drop:done".
 #[test]
 fn test_eval_method_closure_retains_receiver_until_closure_release() {
+    // These lifetimes are the interpreter's: a literal `eval()` is compiled without it.
+    let _eval = with_eval();
     let out = compile_and_run(r#"<?php
 class MethodClosureLifetime {
     public function value(): string { return 'value'; }

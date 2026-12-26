@@ -1260,8 +1260,9 @@ fn lower_initialized_static_property_isset(
     property: &str,
     arg: &Expr,
 ) -> LoweredValue {
-    if let Some(error) = crate::ir_lower::property_default_errors::for_receiver(ctx, receiver, arg.span) {
-        return error;
+    if crate::ir_lower::property_default_errors::for_receiver(ctx, receiver, arg.span).is_some() {
+        // The class initialization throws; the caller still branches on a boolean.
+        return emit_bool_literal(ctx, false, Some(arg.span));
     }
     let temp_name = ctx.declare_hidden_temp(PhpType::Bool);
     let uninitialized_block = ctx

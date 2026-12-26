@@ -1649,6 +1649,41 @@ impl Checker {
         }
     }
 
+    /// Records the promotion sites of `new $class($local)`, whose constructor is known only at run
+    /// time: every user constructor that can keep the argument's reference answers for the site.
+    ///
+    /// Only an array local qualifies: every parameter that can hold it reads a boxed cell. A
+    /// scalar would need a raw cell for `int &$n` and a boxed one for `&$n`, and the site cannot
+    /// know which constructor runs, so its arms keep converting it themselves.
+    pub(super) fn record_dynamic_constructor_promotion_sites(&mut self, args: &[Expr], env: &TypeEnv) {
+        let names_array_local = |arg: &Expr| {
+            let place = if let ExprKind::NamedArg { value, .. } = &arg.kind { value } else { arg };
+            let ExprKind::Variable(name) = &place.kind else { return false };
+            env.get(name).is_some_and(|ty| {
+                matches!(ty, PhpType::Array(_) | PhpType::AssocArray { .. }) || *ty == PhpType::php_array()
+            })
+        };
+        if !args.iter().any(names_array_local) {
+            return;
+        }
+        let constructors = self
+            .classes
+            .iter()
+            .filter_map(|(name, info)| {
+                let constructor = info.methods.get("__construct")?;
+                constructor
+                    .ref_params
+                    .iter()
+                    .any(|by_ref| *by_ref)
+                    .then(|| (name.clone(), constructor.clone()))
+            })
+            .collect::<Vec<_>>();
+        for (class_name, constructor) in constructors {
+            let callee_scope = self.method_body_scope(&class_name, "__construct");
+            self.record_property_bound_promotion_sites(&constructor, args, callee_scope.as_deref());
+        }
+    }
+
     /// Marks each local passed to a `?ptr<T>` by-reference parameter as a pointer-word local, so
     /// an earlier `$p = null` keeps address 0 in a pointer slot instead of boxed `Mixed`.
     fn record_pointer_word_ref_locals(&mut self, signature: &crate::types::FunctionSig, args: &[Expr]) {

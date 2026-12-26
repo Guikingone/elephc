@@ -193,6 +193,7 @@ fn apply_static_method(
             .is_none_or(|owner| method_contract_is_source(checker, owner, &method_key, true));
     if overrides_source {
         if let Some(parent_sig) = state.static_sigs.get(&method_key) {
+            widen_undeclared_override_parameters(&mut sig, parent_sig);
             adopt_ancestor_parameter_storage(&mut sig, parent_sig);
             adopt_ancestor_return_storage(&mut sig, parent_sig);
         }
@@ -381,7 +382,7 @@ fn apply_instance_method(
     // `mixed`: `Twig\Node::__construct(array $nodes = [], ...)` turned every
     // `ConstantExpression::__construct($value, int $lineno)` call into "parameter $value
     // expects Array(Mixed)".
-    // A BUILTIN ancestor's declaration is not adopted: an untyped override of
+    // An ancestor's declaration is not adopted for a by-value parameter: an untyped override of
     // `DateTime::add(DateInterval $interval)` (Carbon's `add($unit, $value = 1, ...)`) is called
     // directly with strings and ints, which the adopted `DateInterval` storage refused, and the
     // whole Carbon class was left to the interpreter. Ancestor-typed sites still reach such an
@@ -393,6 +394,7 @@ fn apply_instance_method(
         .is_none_or(|owner| method_contract_is_source(checker, owner, &method_key, false));
     if method_key != "__construct" && ancestor_is_source {
         if let Some(parent_sig) = state.method_sigs.get(&method_key) {
+            widen_undeclared_override_parameters(&mut sig, parent_sig);
             adopt_ancestor_parameter_storage(&mut sig, parent_sig);
             adopt_ancestor_return_storage(&mut sig, parent_sig);
         }
@@ -644,20 +646,13 @@ fn adopt_ancestor_return_storage(
     sig.return_type = ancestor.return_type.clone();
 }
 
-/// Gives an override's UNDECLARED parameters the storage the ancestor declared for them.
+/// Gives an override's undeclared BY-REFERENCE parameters the storage the ancestor declared.
 ///
-/// A virtual call site is typed against the ancestor: `$container->load($file)` on a receiver
-/// typed `Container` materializes whatever `Container::load(string $file)` declares — a raw
-/// string. If the override writes `load($file)` with no type, its own frame expects a boxed
-/// `mixed`, and the raw string arrives where a cell pointer belongs. Symfony's generated DI
-/// container is exactly this pair, and the argument came back EMPTY: every service lookup asked
-/// the container to `require` a file whose name it had lost.
-///
-/// PHP's contravariance is what makes adopting the ancestor's type safe: an override may only
-/// WIDEN a parameter, so every value that can reach it already satisfies the ancestor's
-/// declaration. Only undeclared parameters are touched — an override that declares its own type
-/// has already been checked against the ancestor by `validate_override_signature`, and its
-/// declaration is the one its body was checked against.
+/// Runs after `widen_undeclared_override_parameters`, which declares every by-value one `mixed`:
+/// php reads an untyped parameter as `mixed`, so `m($t)` overriding `m(T $t)` takes an `int`, and
+/// a site typed against the ancestor boxes its argument for such an override through the class-id
+/// ladder (`override_arity::wider_override_classes`). A by-reference argument passes its own cell,
+/// which no ladder arm can rebox, so both sides must agree on what the cell holds.
 ///
 /// An ancestor's VARIADIC parameter is never adopted: its storage is the packed array of every
 /// surplus argument, not the value of the override's parameter at that position. Twig's
@@ -691,7 +686,7 @@ fn adopt_ancestor_parameter_storage(
     }
 }
 
-/// Declares `mixed` every untyped override parameter whose BUILTIN ancestor declares a type.
+/// Declares `mixed` every untyped by-value override parameter whose ancestor declares a type.
 ///
 /// The parameter is reached both by direct calls on the subclass (Carbon's `add('day', 3)`) and,
 /// through the class-id ladder, by sites typed against the builtin (`DateTime::add($interval)`).

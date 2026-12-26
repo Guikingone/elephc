@@ -1033,7 +1033,13 @@ pub(super) fn emit_dynamic_new_mixed_spl_fixed_array_from_container(
 ) -> Result<()> {
     let target = ctx.emitter.target;
     let result_reg = abi::int_result_reg(ctx.emitter);
-    ctx.load_value_to_reg(arg_container, abi::int_arg_reg_name(target, 0))?;
+    let container_ty = ctx.value_php_type(arg_container)?.codegen_repr();
+    ctx.load_value_to_reg(arg_container, result_reg)?;
+    // The reader takes a boxed array; the site hands over a raw one unless its spread was mixed.
+    let owns_box = !matches!(container_ty, PhpType::Mixed | PhpType::Union(_));
+    emit_box_current_value_as_mixed(ctx.emitter, &container_ty);
+    abi::emit_push_reg(ctx.emitter, result_reg); // [container]
+    abi::emit_reg_move(ctx.emitter, abi::int_arg_reg_name(target, 0), result_reg);
     abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 1), 0);
     abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 2), -1);
     abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 3), 0);
@@ -1043,8 +1049,12 @@ pub(super) fn emit_dynamic_new_mixed_spl_fixed_array_from_container(
     abi::emit_push_reg(ctx.emitter, result_reg); // [size][cell]
     abi::emit_load_temporary_stack_slot(ctx.emitter, result_reg, 16);
     abi::emit_call_label(ctx.emitter, "__rt_decref_mixed"); // release the boxed argument
-    abi::emit_pop_reg(ctx.emitter, abi::int_arg_reg_name(target, 1)); // [cell]
-    abi::emit_release_temporary_stack(ctx.emitter, 16);
+    if owns_box {
+        abi::emit_load_temporary_stack_slot(ctx.emitter, result_reg, 32);
+        abi::emit_call_label(ctx.emitter, "__rt_decref_mixed"); // release the container's box
+    }
+    abi::emit_pop_reg(ctx.emitter, abi::int_arg_reg_name(target, 1)); // [cell][container]
+    abi::emit_release_temporary_stack(ctx.emitter, 32);
     abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(target, 0), class_id as i64);
     abi::emit_call_label(ctx.emitter, "__rt_spl_fixed_new");
     emit_box_current_owned_value_as_mixed(ctx.emitter, &PhpType::Object("SplFixedArray".to_string()));

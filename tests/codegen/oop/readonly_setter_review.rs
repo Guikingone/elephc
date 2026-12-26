@@ -358,6 +358,8 @@ echo isset($object->x) ? "bad" : "U";
 /// Lexical `self` setter and storage types resolve against their own declaring classes.
 #[test]
 fn test_readonly_setter_tenth_review_eval_self_owner() {
+    // The failing declaration is the interpreter's to report, at run time.
+    let _eval = with_eval();
     let out = compile_and_run_capture(r#"<?php
 echo "before";
 eval('abstract class EvalSelfBase { abstract public self $x { set; } }

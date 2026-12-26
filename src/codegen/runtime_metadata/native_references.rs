@@ -164,8 +164,8 @@ echo $a, $b, $borrowed->value, NativeBindingRowsChild::$label;
                 "{target}: hidden and visible property bindings remain physically distinct");
             assert!(output.contains(&format!("{}:\n", descriptor_symbol(child.class_id, 0, true))),
                 "{target}: static declarations retain their own descriptor namespace");
-            assert!(!output.contains(&format!("_native_reference_source_rows_{}:", borrowed.class_id)),
-                "{target}: borrowed frames cannot publish owned native cell bindings");
+            assert!(output.contains(&format!("_native_reference_source_rows_{}:", borrowed.class_id)),
+                "{target}: a promoted reference publishes the binding of the cell it shares");
             let callback = module.functions.iter_mut().find(|function|
                 function.flags.is_native_reference_validator).unwrap();
             callback.params.pop();

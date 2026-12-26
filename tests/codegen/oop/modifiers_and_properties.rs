@@ -172,6 +172,8 @@ fn test_asymmetric_latest_review_abstract_set_readonly_native_parent() {
 /// An abstract readonly child cannot narrow the native abstract parent's public setter.
 #[test]
 fn test_asymmetric_latest_review_native_abstract_setter_narrowing() {
+    // The failing declaration is the interpreter's to report, at run time.
+    let _eval = with_eval();
     let out = compile_and_run_capture(r#"<?php
 abstract class Base { abstract public int $x { get; set; } }
 echo (new ReflectionClass(Base::class))->isAbstract() ? 'before' : 'bad';
@@ -184,6 +186,8 @@ eval('abstract class Child extends Base { public readonly int $x; } echo "bad";'
 
 /// Exercises one readonly addition with one compilation per independently scheduled case.
 fn check_asymmetric_fifth_review_eval_readonly_addition(parent: &str, child: &str, native_parent: bool) {
+    // The failing declaration is the interpreter's to report, at run time.
+    let _eval = with_eval();
     let parent = format!("class Base {{ {parent} }}");
     let source = if native_parent {
         format!("<?php {parent} $base = new Base(); echo 'before'; eval('class Child extends Base {{ {child} }} echo \"bad\";');")

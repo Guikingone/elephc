@@ -1517,6 +1517,12 @@ pub(super) fn mixed_receiver_by_ref_signature(
     shape.declared_params.iter_mut().for_each(|declared| *declared = false);
     for (index, ty) in agreed.into_iter().enumerate() {
         if let (Some(Some(ty)), true) = (ty, shape.ref_params.get(index).copied().unwrap_or(false)) {
+            // A homonym that takes something else there would receive the converted value: an
+            // object handed to `getType(object $t)` was cast to string for `getType(string &$v)`.
+            // Such a by-reference method has its own arm (`selected_native_methods`).
+            if !every_homonym_declares_scalar(ctx, &key, index, &ty) {
+                continue;
+            }
             shape.params[index].1 = ty;
             shape.declared_params[index] = true;
         }
@@ -1524,6 +1530,36 @@ pub(super) fn mixed_receiver_by_ref_signature(
     shape.return_type = PhpType::Mixed;
     shape.declared_return = false;
     Some(shape)
+}
+
+/// Whether every class with method `key` declares the scalar `ty` for parameter `index`, so an
+/// argument converted to `ty` before the dispatch is what whichever callee runs expects.
+fn every_homonym_declares_scalar(
+    ctx: &LoweringContext<'_, '_>,
+    key: &str,
+    index: usize,
+    ty: &PhpType,
+) -> bool {
+    super::method_metadata::classes_with_method(ctx, key).iter().all(|class_name| {
+        ctx.classes.get(*class_name)
+            .and_then(|class_info| class_info.methods.get(key))
+            .is_none_or(|sig| declared_scalar_param(sig, index).as_ref() == Some(ty))
+    })
+}
+
+/// Whether `sig` binds one of the first `arg_count` arguments to a scalar by reference while a
+/// homonym method takes something else there: its argument plan then fits no other receiver.
+pub(super) fn binds_scalar_unlike_homonyms(
+    ctx: &LoweringContext<'_, '_>,
+    key: &str,
+    sig: &FunctionSig,
+    arg_count: usize,
+) -> bool {
+    sig.ref_params.iter().take(arg_count).enumerate().any(|(index, by_ref)| {
+        *by_ref
+            && declared_scalar_param(sig, index)
+                .is_some_and(|ty| !every_homonym_declares_scalar(ctx, key, index, &ty))
+    })
 }
 
 /// Folds one candidate into the per-position scalar agreement: a position keeps a type only while

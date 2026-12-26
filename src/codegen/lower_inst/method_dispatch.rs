@@ -1281,7 +1281,12 @@ fn method_candidates(
     // of every mixed call site scanning the whole class table (a top codegen cost on Symfony).
     let classes_by_method = ctx.module.classes_by_method();
     let declaring = classes_by_method.get(&method_key).map(Vec::as_slice).unwrap_or(&[]);
-    for class_name in declaring {
+    let inheritors = lexical_private_inheritors(ctx, &method_key);
+    let receivers = declaring.iter().map(|class_name| (class_name, class_name)).chain(
+        inheritors.iter().flat_map(|(scope, classes)| classes.iter().map(move |class| (class, scope))),
+    );
+    // `class_name` declares the method; `receiver_class` is the runtime class it answers for.
+    for (receiver_class, class_name) in receivers {
         // `Phar::__toString` reaches the optional elephc-phar bridge. A program that never
         // uses Phar does not link that bridge, so including the builtin class in a shared
         // `Mixed` string ladder would leave an undefined symbol at link time.
@@ -1291,7 +1296,7 @@ fn method_candidates(
             continue;
         }
         if let Some(ancestor) = ancestor {
-            if !class_is_same_or_subclass(ctx, class_name, ancestor) {
+            if !class_is_same_or_subclass(ctx, receiver_class, ancestor) {
                 continue;
             }
         }
@@ -1395,8 +1400,10 @@ fn method_candidates(
             Err(_) if surplus => continue,
             Err(error) => return Err(error),
         };
-        let class_id = class_info.class_id;
-        let class_name = class_name.clone();
+        let class_name = receiver_class.clone();
+        let Some(class_id) = ctx.module.class_infos.get(&class_name).map(|info| info.class_id) else {
+            continue;
+        };
         candidates.push(MixedMethodCandidate {
             class_id,
             class_name,
@@ -1410,6 +1417,36 @@ fn method_candidates(
     }
     candidates.sort_by_key(|candidate| candidate.class_id);
     Ok(candidates)
+}
+
+/// The class this function belongs to and its descendants, when it declares `method_key` private.
+///
+/// A subclass's flattened table omits an ancestor's private methods, yet a call from the
+/// ancestor's own code reaches them on a subclass instance (`types::private_scope`). Through a
+/// `mixed` receiver the ladder had no arm for the subclass: `Call to undefined method`.
+fn lexical_private_inheritors(
+    ctx: &FunctionContext<'_>,
+    method_key: &str,
+) -> Option<(String, Vec<String>)> {
+    let (scope, _) = ctx.function.name.rsplit_once("::")?;
+    let scope = scope.trim_start_matches('\\');
+    let visibility = ctx.module.class_infos.get(scope)?.method_visibilities.get(method_key)?;
+    if *visibility != crate::parser::ast::Visibility::Private {
+        return None;
+    }
+    let mut inheritors: Vec<String> = ctx
+        .module
+        .class_infos
+        .iter()
+        .filter(|(name, info)| {
+            info.parent.is_some()
+                && !info.methods.contains_key(method_key)
+                && class_is_same_or_descendant(ctx, name, scope)
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    inheritors.sort_unstable();
+    Some((scope.to_string(), inheritors))
 }
 
 /// The lowered helper evaluating one default of the implementation `class_name` runs, when its

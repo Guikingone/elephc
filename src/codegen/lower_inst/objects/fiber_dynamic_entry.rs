@@ -413,7 +413,7 @@ pub(in crate::codegen::lower_inst) fn lower_dynamic_object_new_mixed(
     // The runtime-argument-container form describes most classes by a table record instead of
     // one compare-and-construct arm each (see `dynamic_new_table`).
     let (table_candidates, candidates) = if uses_runtime_arg_container {
-        super::dynamic_new_table::split_table_candidates(candidates, true)
+        super::dynamic_new_table::split_table_candidates(candidates)
     } else {
         (Vec::new(), candidates)
     };
@@ -679,7 +679,7 @@ pub(in crate::codegen::lower_inst) fn lower_dynamic_object_new_without_construct
     super::constructorless_refusals::emit_constructorless_abstract_refusals(ctx, inst);
     let candidates = dynamic_new_without_constructor_mixed_candidates(ctx, inst)?;
     let (table_candidates, candidates) =
-        super::dynamic_new_table::split_table_candidates(candidates, false);
+        super::dynamic_new_table::split_table_candidates(candidates);
     let table = if table_candidates.is_empty() {
         None
     } else {

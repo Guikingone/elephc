@@ -84,8 +84,9 @@ echo get_class($number), ":", $number->get() + 1, "|",
             "{flags:?}"
         );
     }
+    // php never reads a docblock: the templates compile as the plain classes they are.
     let report = instantiation_report(source, &[]);
-    assert!(report.contains("[Box<int>, Box<string>]"), "{report}");
+    assert!(report.contains("generics: 0 instantiations"), "{report}");
 }
 
 /// A class's type parameter and a method's type parameter bind independently.
@@ -114,10 +115,7 @@ echo $left->get(), "|", $right->get(), "|", get_class($mapped), ":", $mapped->ge
 "#;
     assert_eq!(compile_and_run(source), "7|seven|Box:eight|Box:9");
     let report = instantiation_report(source, &[]);
-    assert!(
-        report.contains("Box<int>::map<string>") && report.contains("Box<string>::map<int>"),
-        "{report}"
-    );
+    assert!(report.contains("generics: 0 instantiations"), "{report}");
 }
 
 /// Static, named, variadic and defaulted calls use the existing method-template argument rules.
@@ -503,9 +501,16 @@ echo id("seven");
 #[test]
 fn test_star_banner_comment_keeps_the_docblock_above_it() {
     let banner = "<?php\n/** @template T */\n/***\n * banner\n */\n\
-                  class Box { public function __construct(public T $v) {} }\n\
-                  $b = new Box<int>(7);\necho get_class($b), \":\", $b->v;\n";
-    assert_eq!(compile_cli_file_and_run_with_flags(banner, &[]), "Box:7");
+                  class Box { /** @param T $v */ public function __construct(public $v) {} }\n\
+                  $b = new Box(7);\necho get_class($b), \":\", $b->v;\n";
+    let (stderr, stdout, _) = compile_cli_files_with_env_and_run(
+        &[("main.php", banner)],
+        "main.php",
+        &[("ELEPHC_GENERICS_STATS", "1")],
+    );
+    assert_eq!(stdout, "Box:7");
+    let line = generics_stats_line(&stderr);
+    assert!(line.contains(" doc_templates=1 "), "{line}");
     let bound = "/**\n * @template T of int\n * @param T $v\n * @return T\n */\n/*** kept */\n";
     for source in [
         format!("<?php\n{bound}function id($v) {{ return $v; }}\necho id(\"seven\");\n"),

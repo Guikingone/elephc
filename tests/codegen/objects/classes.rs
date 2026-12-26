@@ -2337,3 +2337,30 @@ t(fn() => e4("Exception")); t(fn() => e4("MyEx")); t(fn() => s2("MyInfo")); t(fn
         "ArgumentCountError: Exception::__construct() expects at most 3 arguments, 4 given\nArgumentCountError: Exception::__construct() expects at most 3 arguments, 4 given\nArgumentCountError: SplFileInfo::__construct() expects exactly 1 argument, 2 given\nU /tmp\nU ok\n"
     );
 }
+
+/// `new $class` on the SPL containers runs their runtime constructors, `SplFixedArray`'s size
+/// included, for a constant and a computed class name.
+#[test]
+fn test_dynamic_new_of_spl_containers_with_a_computed_name() {
+    let out = compile_and_run(
+        r#"<?php
+$cls = "SplFixedArray"; $a = new $cls(2); echo $a->getSize(), get_class($a), "\n"; $a[0] = "x"; echo count($a) . ":" . $a[0], "\n";
+$c2 = $argc ? "SplFixedArray" : "ArrayObject"; $b = new $c2(3); echo $b->getSize(), count($b), "\n"; $b[1] = 'y'; echo $b[1], "\n";
+foreach (['SplObjectStorage', 'SplStack', 'SplQueue', 'ArrayIterator', 'SplMinHeap', 'SplPriorityQueue'] as $k) { $o = new $k; echo $k, count($o), "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        r##"2SplFixedArray
+2:x
+33
+y
+SplObjectStorage0
+SplStack0
+SplQueue0
+ArrayIterator0
+SplMinHeap0
+SplPriorityQueue0
+"##
+    );
+}

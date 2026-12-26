@@ -3569,7 +3569,7 @@ echo "function:" . $functionParam->getClass()->getName();
     );
     assert_eq!(
         out.stdout,
-        "dep:ReflectParamClassDep|nullable:ReflectParamClassDep|id:null|unionObject:null|intersection:null|plain:null|direct:ReflectParamClassDep|function:ReflectParamClassDep"
+        "dep:ReflectParamClassDep|nullable:ReflectParamClassDep|id:null|unionObject:ReflectParamClassDep|intersection:null|plain:null|direct:ReflectParamClassDep|function:ReflectParamClassDep"
     );
 }
 

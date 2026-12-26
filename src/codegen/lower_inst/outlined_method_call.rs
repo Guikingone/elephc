@@ -133,6 +133,13 @@ pub(super) fn try_lower_outlined_mixed_method_call(
         operands.push((ctx.value_ir_type(*operand)?, php_type));
     }
     let method_name = method_name_data(ctx, inst)?.to_string();
+    // An arm that reaches a private method of this function's own class exists in this lexical
+    // scope only: the shared helper has none.
+    if candidates.iter().any(|candidate| {
+        !super::method_resolution::class_declares_method(ctx, &candidate.class_name, &method_name)
+    }) {
+        return Ok(false);
+    }
     let strict_php = instruction_strict_php_profile(inst);
     let mut key = format!("{}:{}:{}", METHOD_CALL_PREFIX, method_name, strict_php);
     for (ir_type, php_type) in &operands {

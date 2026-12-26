@@ -217,3 +217,64 @@ E:5
 R:5
 "#);
 }
+
+/// An untyped parameter of an override is `mixed`, whatever type the ancestor declares: the
+/// override runs with any value, through its own class or a site typed at the ancestor.
+#[test]
+fn test_untyped_override_parameter_accepts_what_the_ancestor_refuses() {
+    let out = compile_and_run(
+        r#"<?php
+class T {}
+class A { public function m(T $t): string { return "A::m"; } }
+class C extends A { public function m($t): string { return "in C " . gettype($t); } }
+$c = new C();
+try { echo $c->m(5), "\n"; } catch (TypeError $e) { echo explode(", called in", $e->getMessage())[0], "\n"; }
+$d = $argc ? new C : new A;
+try { echo $d->m("s"), "\n"; } catch (TypeError $e) { echo explode(", called in", $e->getMessage())[0], "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        r##"in C integer
+in C string
+"##
+    );
+}
+
+/// Sites typed at an interface, an abstract class or a parent reach an override that leaves its
+/// parameters untyped, by instance, static, callable and by-reference calls.
+#[test]
+fn test_untyped_override_parameters_dispatch_from_ancestor_typed_sites() {
+    let out = compile_and_run(
+        r#"<?php
+interface L { function load(string $f, bool $lazy = true); }
+abstract class Base implements L { public function load(string $f, bool $lazy = true) { return "base:$f"; }
+ public function go(string $x) { return $this->load($x) . $this->load($x, false); }
+ public static function st(int $i, array $a = []) { return "b$i" . count($a); } public static function viaS(int $i) { return static::st($i, [1]); } }
+class K extends Base { public function load($f, $lazy = true) { if ($lazy) return "K:" . $f . strlen($f); return parent::load($f, $lazy); }
+ public static function st($i, $a = []) { return gettype($i) . $i . json_encode($a) . parent::st(7, $a); } }
+class K2 extends K { public function load($f, $lazy = null) { return var_export($lazy, true) . parent::load($f, $lazy ?? true); } }
+abstract class R { public function r(array &$a, string $s) { $a[] = $s; } }
+class R2 extends R { public function r(&$a, $s) { $a[] = $s; parent::r($a, $s . '!'); } }
+foreach ([new K, new K2] as $k) { echo $k->go("ab"), "\n"; } echo (new K)->load(12), "\n";
+function d(L $l, Base $b) { return $l->load("q") . $b->load("w", false); } echo d(new K2, new K), "\n";
+echo K::st("s"), K::viaS(4), Base::viaS(3), "\n";
+$a = [1]; $r = new R2; $r->r($a, "t"); echo json_encode($a), "\n";
+$f = [new K, 'load']; echo $f("cc"), call_user_func_array([new K2, 'load'], ["dd", false]), "\n"; $m = (new K)->load(...); echo $m("ee"), "\n";
+echo implode(",", array_map([new K, 'load'], ["x", "yy"])), "\n";
+"#,
+    );
+    assert_eq!(
+        out,
+        r##"K:ab2base:ab
+NULLK:ab2falsebase:ab
+K:122
+NULLK:q1base:w
+strings[]b70integer4[1]b71b31
+[1,"t","t!"]
+K:cc2falsebase:dd
+K:ee2
+K:x1,K:yy2
+"##
+    );
+}

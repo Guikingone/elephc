@@ -406,3 +406,33 @@ echo $w;
     );
     assert_eq!(out, "5:6");
 }
+
+/// A local passed to a promoted by-reference constructor parameter keeps sharing its array with
+/// the object, whether the class is named or computed at run time.
+#[test]
+fn test_dynamic_new_promoted_reference_shares_the_callers_array() {
+    let out = compile_and_run(
+        r#"<?php
+class PromA { public function __construct(private array &$list) {} function add($v) { $this->list[] = $v; } function dump() { echo json_encode($this->list), "\n"; } }
+function pick(string ...$c) { return $c[count($c) - 1]; }
+$l = [1]; $o = new PromA($l); $o->add(2); echo json_encode($l), "\n"; $l[] = 3; echo json_encode($l), "\n"; $o->dump(); $o->add(4); echo json_encode($l), "\n"; $o->dump();
+echo "--\n";
+$c = pick('PromA'); $m = [1]; $o = new $c($m); $o->add(2); echo json_encode($m), "\n"; $m[] = 3; echo json_encode($m), "\n"; $o->dump(); $o->add(4); echo json_encode($m), "\n"; $o->dump();
+"#,
+    );
+    assert_eq!(
+        out,
+        r##"[1,2]
+[1,2,3]
+[1,2,3]
+[1,2,3,4]
+[1,2,3,4]
+--
+[1,2]
+[1,2,3]
+[1,2,3]
+[1,2,3,4]
+[1,2,3,4]
+"##
+    );
+}

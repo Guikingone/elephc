@@ -44,8 +44,29 @@ pub(super) fn lower_new_dynamic_planned_dispatch(
     if candidates.is_empty() {
         return None;
     }
+    promote_retained_reference_arguments(ctx, args);
 
     Some(lower_new_dynamic_planned_value(ctx, name_value, &candidates, args, expr))
+}
+
+/// Gives every array local a candidate constructor may keep by reference its managed cell before the
+/// dispatch, so the cell exists on whichever branch runs and after the branches merge.
+fn promote_retained_reference_arguments(ctx: &mut LoweringContext<'_, '_>, args: &[Expr]) {
+    for arg in args {
+        let place = if let ExprKind::NamedArg { value, .. } = &arg.kind { value } else { arg };
+        let ExprKind::Variable(name) = &place.kind else { continue };
+        if !ctx.property_bound_promotion_is_authorized(place.span) {
+            continue;
+        }
+        // Array parameters read their cell as a boxed value. A scalar beside the array in the
+        // same call keeps the conversion of its own arm.
+        let ty = ctx.local_type(name);
+        if ty == PhpType::php_array()
+            || matches!(ty.codegen_repr(), PhpType::Array(_) | PhpType::AssocArray { .. })
+        {
+            ctx.promote_local_mixed_ref_cell(name, Some(place.span));
+        }
+    }
 }
 
 /// Dispatches a retained runtime class name without consuming it on nonmatching branches.

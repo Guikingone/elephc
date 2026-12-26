@@ -44,15 +44,15 @@ fn disabled() -> bool {
 }
 
 /// Whether one candidate can be described by a table record.
-fn eligible(candidate: &DynamicNewCandidate, container_form: bool) -> bool {
+fn eligible(candidate: &DynamicNewCandidate) -> bool {
     if candidate.class_name == "stdClass" {
         return false;
     }
     // The runtime-backed SPL payloads come from their own allocators: they have no declared slot
-    // layout for a template to fill, and a list built that way faulted on its first push. The
-    // fixed array's constructor allocates its storage, so the container form may use the table.
+    // layout for a template to fill, a list built that way faulted on its first push and a fixed
+    // array ignored its size.
     if is_spl_doubly_linked_list_family(&candidate.class_name)
-        || (!container_form && candidate.class_name == "SplFixedArray")
+        || candidate.class_name == "SplFixedArray"
     {
         return false;
     }
@@ -69,21 +69,20 @@ fn eligible(candidate: &DynamicNewCandidate, container_form: bool) -> bool {
 /// Returns `None` (everything stays an arm) when the switch is off or too few classes qualify.
 pub(super) fn split_table_candidates(
     candidates: Vec<DynamicNewCandidate>,
-    container_form: bool,
 ) -> (Vec<DynamicNewCandidate>, Vec<DynamicNewCandidate>) {
     if disabled() {
         return (Vec::new(), candidates);
     }
     let eligible_count = candidates
         .iter()
-        .filter(|candidate| eligible(candidate, container_form))
+        .filter(|candidate| eligible(candidate))
         .count();
     if eligible_count < MIN_TABLE_CLASSES {
         return (Vec::new(), candidates);
     }
     candidates
         .into_iter()
-        .partition(|candidate| eligible(candidate, container_form))
+        .partition(|candidate| eligible(candidate))
 }
 
 /// Builds the record table and returns its label.

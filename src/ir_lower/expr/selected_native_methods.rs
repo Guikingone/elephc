@@ -76,8 +76,8 @@ fn receiver_admits(ctx: &LoweringContext<'_, '_>, ty: &PhpType, class: &str) -> 
 /// Includes accessible native classes while leaving different or eval-only signatures untouched.
 ///
 /// Every candidate lowers the whole argument list again, so a class is selected only when its own
-/// argument plan differs from the shared dispatch: a variadic, a call with surplus arguments, or
-/// the program's `__call` classes, which all share ONE arm. A Symfony program declares dozens of
+/// argument plan differs from the shared dispatch: a variadic, a call with surplus arguments, a
+/// scalar bound by reference where a homonym method takes something else, or the program's `__call` classes, which all share ONE arm. A Symfony program declares dozens of
 /// `__call` classes; one arm each made three-line methods take seconds to lower.
 fn candidates(
     ctx: &LoweringContext<'_, '_>, object_ty: &PhpType, method: &str, select_all: bool,
@@ -108,6 +108,7 @@ fn candidates(
         let Some(signature) = class_method_signature(ctx, &name, selected_key) else { continue; };
         let own_plan = (signature.variadic.is_some()
             && !crate::func_args::sig_collects_surplus_args(signature))
+            || (!magic && super::method_calls::binds_scalar_unlike_homonyms(ctx, &key, signature, arg_count))
             || (select_all && (magic || helper || key == "__invoke"
                 || (signature.variadic.is_none() && arg_count > signature.params.len())));
         if !own_plan || !receiver_admits(ctx, object_ty, &name) { continue; }
