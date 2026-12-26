@@ -339,6 +339,9 @@ pub(super) fn strict_type_accepts(
         return true;
     }
     match (expected, actual) {
+        (PhpType::Union(members), PhpType::Iterable) if !members.contains(&PhpType::Iterable) => {
+            strict_type_accepts(checker, expected, &PhpType::php_iterable(), allow_int_to_float)
+        }
         (PhpType::Bool, PhpType::False) => true,
         (PhpType::Float, PhpType::Int) => allow_int_to_float,
         (PhpType::Union(expected_members), PhpType::Union(actual_members)) => actual_members

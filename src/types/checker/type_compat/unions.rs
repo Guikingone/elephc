@@ -196,6 +196,11 @@ impl Checker {
                 && self.type_accepts(expected, &PhpType::Array(Box::new(PhpType::Mixed)))
                 && self.type_accepts(expected, &PhpType::Object(String::new()));
         }
+        // `iterable` is `array|Traversable`: a union that names both takes it whole.
+        if matches!(actual, PhpType::Iterable) && matches!(expected, PhpType::Union(_)) {
+            return self.type_accepts(expected, &PhpType::php_iterable())
+                || matches!(expected, PhpType::Union(members) if members.contains(&PhpType::Iterable));
+        }
         match expected {
             PhpType::Mixed => true,
             PhpType::Bool if matches!(actual, PhpType::False) => true,

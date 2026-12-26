@@ -744,7 +744,7 @@ fn whole_archive_bridges(forced: &[String], web: bool) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_eval_bridge_library, whole_archive_bridges};
+    use super::{ensure_eval_bridge_library, evals_are_compiled_only, whole_archive_bridges};
 
     #[test]
     fn web_mode_whole_archives_only_its_entrypoint_in_addition_to_explicit_bridges() {

@@ -449,8 +449,14 @@ pub(super) fn lower_desugared_dynamic_method_call(
     };
     if let ExprKind::StringLiteral(method_name) = &method.kind {
         if let Some(receiver) = object_static_method_receiver_for_expr(ctx, object, method_name) {
+            // The object names the class at run time: `$p::m()` runs the override of a subclass
+            // instance, and `static` is that subclass.
             let object_value = lower_expr(ctx, object);
-            let call = lower_static_method_call(ctx, &receiver, method_name, &args[1..], expr);
+            let pins = pin_in_flight_owners(ctx, &[object_value.value], expr.span);
+            let call = lower_object_static_method_call(
+                ctx, object_value.value, &receiver, method_name, &args[1..], expr,
+            );
+            unpin_in_flight_owners(ctx, pins, expr.span);
             release_owning_receiver_temporary(ctx, object_value, expr.span);
             return Some(call);
         }

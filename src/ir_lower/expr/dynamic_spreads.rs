@@ -106,7 +106,9 @@ pub(super) fn lower_boxed_spread_args(
             StagedSpreadArgument::Positional(value) => bind_positional(ctx, &state, value),
         }
     }
-    if !hidden {
+    // A function php source declares ignores the arguments beyond its parameters.
+    let ignores_surplus = super::scalar_param_guards::param_decl_site(builtin, 0).is_some();
+    if !hidden && !ignores_surplus {
         let count = ctx.load_local(&state.next, Some(span));
         let max = emit_i64_at_span(ctx, state.slots.len() as i64, span);
         let valid = compare_ints(ctx, count.value, max.value, CmpPredicate::Sle, span);
@@ -162,6 +164,12 @@ pub(super) fn lower_boxed_spread_args(
                 ctx.builder.position_at_end(missing);
                 let line = ctx.call_site_span.unwrap_or(span).line;
                 let file = ctx.source_path().unwrap_or("unknown").to_string();
+                let required = super::argument_count_errors::required_count(sig);
+                let expected = if required < state.slots.len() {
+                    format!("at least {required}")
+                } else {
+                    format!("exactly {required}")
+                };
                 let text = |text: String| Expr::new(ExprKind::StringLiteral(text), span);
                 let concat = |left: Expr, right: Expr| Expr::new(ExprKind::BinaryOp {
                     left: Box::new(left), op: BinOp::Concat, right: Box::new(right),
@@ -171,12 +179,11 @@ pub(super) fn lower_boxed_spread_args(
                         text(format!("Too few arguments to function {callee}(), ")),
                         Expr::new(ExprKind::Variable(bound.clone()), span),
                     ),
-                    text(format!(
-                        " passed in {file} on line {line} and exactly {} expected",
-                        state.slots.len(),
-                    )),
+                    text(format!(" passed in {file} on line {line} and {expected} expected")),
                 );
-                throw_expression(ctx, "ArgumentCountError", message, span);
+                // PHP reports the error where the missing parameter is declared.
+                let site = super::scalar_param_guards::param_decl_site(&callee, index).unwrap_or(span);
+                throw_expression(ctx, "ArgumentCountError", message, site);
                 ctx.builder.position_at_end(ok);
             }
             _ => require(ctx, ready, "ArgumentCountError", "Too few arguments for unpacked call", span),
@@ -326,11 +333,14 @@ fn emit_unpassed_parameter_checks(
         let position = emit_i64_at_span(ctx, index as i64, span);
         let last = ctx.load_local(&bound, Some(span));
         let trailing = compare_ints(ctx, position.value, last.value, CmpPredicate::Sge, span);
-        let message = match &ctx.call_description {
-            Some(callee) => format!("{callee}(): Argument #{} (${}) not passed", index + 1, sig.params[index].0),
-            None => "Too few arguments for unpacked call".to_string(),
+        let (message, site) = match &ctx.call_description {
+            Some(callee) => (
+                format!("{callee}(): Argument #{} (${}) not passed", index + 1, sig.params[index].0),
+                super::scalar_param_guards::param_decl_site(callee, index),
+            ),
+            None => ("Too few arguments for unpacked call".to_string(), None),
         };
-        require(ctx, trailing, "ArgumentCountError", &message, span);
+        require(ctx, trailing, "ArgumentCountError", &message, site.unwrap_or(span));
         branch(ctx, ok);
         ctx.builder.position_at_end(ok);
     }

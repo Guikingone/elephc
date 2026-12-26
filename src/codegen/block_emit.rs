@@ -1750,7 +1750,13 @@ fn emit_generator_function(
     let guard_name = crate::names::generator_parameter_guard_name(&function.name);
     let guard_symbol = module.closures.iter().find(|helper| helper.name == guard_name)
         .map(|helper| function_symbol(&helper.name));
-    emit_generator_constructor(emitter, entry_label, &callback_label, &param_types, guard_symbol.as_deref());
+    let boxes_result = function
+        .signature
+        .as_ref()
+        .is_some_and(|signature| signature.return_type.codegen_repr() == PhpType::Mixed);
+    emit_generator_constructor(
+        emitter, entry_label, &callback_label, &param_types, guard_symbol.as_deref(), boxes_result,
+    );
     emit_endfn_marker(emitter, &function.name);
     emit_generator_body(
         module,
@@ -1836,13 +1842,15 @@ fn gen_arg_frame_size(n: usize) -> usize {
 /// the Generator class id and `callback_label` as the coroutine entry wrapper),
 /// boxes each caller-visible parameter into the generator's `start_args` slots
 /// (so the values survive until the body lazily starts, owned by the generator),
-/// then returns the object.
+/// then returns the object. `boxes_result` returns it in an owned Mixed cell instead: an override
+/// whose ancestor returns boxed storage (`mixed`, `iterable`) is read that way by every caller.
 fn emit_generator_constructor(
     emitter: &mut Emitter,
     entry_label: &str,
     callback_label: &str,
     param_types: &[PhpType],
     parameter_guard: Option<&str>,
+    boxes_result: bool,
 ) {
     use crate::codegen::runtime::{generator_start_arg_offset, FIBER_START_ARG_COUNT_OFFSET};
     let target = emitter.target;
@@ -1979,6 +1987,12 @@ fn emit_generator_constructor(
             ));
             emitter.instruction("mov rax, r12");                                // return the Generator object to the caller
         }
+    }
+    if boxes_result {
+        crate::codegen::emit_box_current_owned_value_as_mixed(
+            emitter,
+            &PhpType::Object("Generator".to_string()),
+        );
     }
     abi::load_at_offset(emitter, gen_cache, GEN_SAVE_OFF); // restore the caller's callee-saved generator-object cache register
     abi::emit_frame_restore(emitter, frame_size);

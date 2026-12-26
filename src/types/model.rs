@@ -128,6 +128,19 @@ impl PhpType {
         ])
     }
 
+    /// Represents PHP's `iterable` as the `array|Traversable` it stands for, a boxed payload.
+    ///
+    /// `PhpType::Iterable` is a raw heap pointer, but a declared `array` result travels boxed. A
+    /// method whose implementation is only known at run time uses this storage instead, so that
+    /// an implementation or an override declaring `array` hands back what the caller reads.
+    pub(crate) fn php_iterable() -> Self {
+        Self::Union(vec![
+            Self::Array(Box::new(Self::Mixed)),
+            Self::AssocArray { key: Box::new(Self::Mixed), value: Box::new(Self::Mixed) },
+            Self::Object("Traversable".to_string()),
+        ])
+    }
+
     /// Identifies the exact non-null PHP array contract, not a union that also permits scalars.
     /// Returns the representation a `new static` candidate's parameter is compared with.
     ///

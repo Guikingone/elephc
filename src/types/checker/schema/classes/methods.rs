@@ -184,6 +184,19 @@ fn apply_static_method(
             ),
         ));
     }
+    // `static::m()` and `$object::m()` typed at the ancestor read an override's result too.
+    let overrides_source = state.static_method_visibilities.get(&method_key)
+        .is_some_and(|visibility| *visibility != crate::parser::ast::Visibility::Private)
+        && state
+            .static_method_declaring_classes
+            .get(&method_key)
+            .is_none_or(|owner| method_contract_is_source(checker, owner, &method_key, true));
+    if overrides_source {
+        if let Some(parent_sig) = state.static_sigs.get(&method_key) {
+            adopt_ancestor_parameter_storage(&mut sig, parent_sig);
+            adopt_ancestor_return_storage(&mut sig, parent_sig);
+        }
+    }
     state.static_sigs.insert(method_key.clone(), sig);
     if let Some(return_type) = method
         .return_type

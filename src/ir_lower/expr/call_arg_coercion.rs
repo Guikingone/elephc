@@ -3060,10 +3060,8 @@ fn throw_runtime_class_binding_error(
         crate::types::diagnostic_names::php_type_name(expected)
     );
     let tail = format!(", called in {} on line {}", source, arg.span.line);
+    // Boxing consumes the refused argument when the expression owned it.
     let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, span);
-    if boxed.value != value.value && ctx.value_is_owning_temporary(value) {
-        crate::ir_lower::ownership::release_if_owned(ctx, value, span);
-    }
     let operand = definite_argument_errors::root_thunk_operand(ctx, boxed, arg.span);
     let thunk = definite_argument_errors::register_runtime_type_binding_thunk(
         ctx, callable, &prefix, &tail, decl,

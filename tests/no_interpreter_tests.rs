@@ -2717,7 +2717,13 @@ fn no_interpreter_computed_template_include_runs_in_the_callers_scope() {
     .unwrap();
     fs::write(
         dir.join("lib/Resources/views/page.html.php"),
-        "<html><head><meta charset=\"<?= $this->charset; ?>\"><style><?= $this->include('assets/page.css'); ?></style></head>\n<body><h1><?= $this->escape($status); ?></h1>\n<?php $count = 0; foreach ($items as $index => $item) { $count++; ?>\n<li data-i=\"<?= $index; ?>\"><?= $this->escape($item); ?></li>\n<?php } ?>\n<p><?= $count, ' item', 1 === $count ? '' : 's'; ?><?= isset($missing) ? ' missing' : ''; ?></p>\n</body></html>\n",
+        "<html><head><meta charset=\"<?= $this->charset; ?>\"><?= $this->include('views/count.html.php', $context); ?><style><?= $this->include('assets/page.css'); ?></style></head>\n<body><h1><?= $this->escape($status); ?></h1>\n<?php $count = 0; foreach ($items as $index => $item) { $count++; ?>\n<li data-i=\"<?= $index; ?>\"><?= $this->escape($item); ?></li>\n<?php } ?>\n<p><?= $count, ' item', 1 === $count ? '' : 's'; ?><?= isset($missing) ? ' missing' : ''; ?></p>\n</body></html>\n",
+    )
+    .unwrap();
+    // Reads `$context`, a parameter of the including method, as Symfony's exception page does.
+    fs::write(
+        dir.join("lib/Resources/views/count.html.php"),
+        "<?php $context['items'][] = 'mine'; ?><i><?= count($context), count($items), count($context['items']); ?></i>\n",
     )
     .unwrap();
     fs::write(dir.join("lib/Resources/assets/page.css"), "body { color: #333; }\n").unwrap();

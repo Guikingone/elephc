@@ -7459,10 +7459,13 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         // owned Mixed result of a call (`f($e->getPrevious())` against `?Throwable $p` left the
         // previous exception one reference high, so it was never destroyed). An array-element read
         // (`$l[$i]->isEq($r[$i])` against `?Node`) is the owned result of a runtime call too.
+        // So is the merged value of `$c ? new C() : null`, `??` or `match`, which the expression
+        // takes out of a hidden temporary: a PHP local's load is not one, and stays a borrow.
         if !matches!(
             self.builder.value_defining_op(source),
             Some(Op::MixedBox | Op::MethodCall | Op::Call | Op::StaticMethodCall | Op::PropGet | Op::RuntimeCall)
-        ) {
+        ) && !self.value_is_owned_temp_load(source)
+        {
             return None;
         }
         let php_type = self.builder.value_php_type(source);

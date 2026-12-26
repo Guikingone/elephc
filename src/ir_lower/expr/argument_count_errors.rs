@@ -39,7 +39,7 @@ pub(super) fn throw_argument_count_error(
 }
 
 /// The number of leading parameters of `sig` a call must bind.
-fn required_count(sig: &FunctionSig) -> usize {
+pub(super) fn required_count(sig: &FunctionSig) -> usize {
     let regular = crate::types::call_args::regular_param_count(sig);
     sig.defaults[..regular.min(sig.defaults.len())]
         .iter()

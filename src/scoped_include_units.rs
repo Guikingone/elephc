@@ -17,8 +17,8 @@
 //! - The closure cannot write back into the caller. The rewrite is therefore only done where
 //!   nothing could observe a write: the site is the one include of a function body, outside any
 //!   loop and closure, the body holds no aliasing statement and reads its scope by no name-based
-//!   function, and no variable the template mentions is mentioned by the caller from the
-//!   site's statement on. Every other site keeps the ordinary include.
+//!   function, and no variable the template mentions is a by-reference parameter or is
+//!   mentioned by the caller once the template has run. Every other site keeps the include.
 //! - Candidate templates are the files under the directory the site's path starts with as a
 //!   literal (`dirname(__DIR__).'/Resources/'.$name` names `.../Resources/`). The site looks the
 //!   run-time path up by `realpath()`; a path naming no compiled template takes the ordinary
@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use crate::errors::CompileError;
 use crate::names::{Name, NameKind, DYNAMIC_INCLUDE_FUNCTION};
 use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
-use crate::parser::ast::{BinOp, Expr, ExprKind, Program, Stmt, StmtKind};
+use crate::parser::ast::{BinOp, Expr, ExprKind, Program, Stmt, StmtKind, TypeExpr};
 use crate::span::Span;
 
 /// The parameter a scoped unit receives its caller's variables in.
@@ -99,13 +99,12 @@ fn rewrite_in_declarations(stmts: &mut [Stmt], state: &mut State<'_>) {
     for stmt in stmts {
         match &mut stmt.kind {
             StmtKind::FunctionDecl { params, body, .. } => {
-                let params: Vec<String> = params.iter().map(|param| param.0.clone()).collect();
+                let params = by_reference_names(params);
                 rewrite_body(body, &params, Receiver::Function, state);
             }
             StmtKind::ClassDecl { methods, .. } => {
                 for method in methods.iter_mut().filter(|method| method.has_body) {
-                    let params: Vec<String> =
-                        method.params.iter().map(|param| param.0.clone()).collect();
+                    let params = by_reference_names(&method.params);
                     let receiver = if method.is_static { Receiver::Static } else { Receiver::Instance };
                     rewrite_body(&mut method.body, &params, receiver, state);
                 }
@@ -131,6 +130,11 @@ fn rewrite_in_declarations(stmts: &mut [Stmt], state: &mut State<'_>) {
             _ => {}
         }
     }
+}
+
+/// The parameters a write of the template would reach the caller's caller through.
+fn by_reference_names(params: &[(String, Option<TypeExpr>, Option<Expr>, bool)]) -> Vec<String> {
+    params.iter().filter(|param| param.3).map(|param| param.0.clone()).collect()
 }
 
 /// The path operand of a run-time include, when `node` is one that is not `_once`.
@@ -169,6 +173,28 @@ fn count_includes(stmts: &[Stmt]) -> usize {
     count
 }
 
+/// `stmt` without the path of its include, which is read before the template runs.
+fn without_include_path(stmt: &Stmt) -> Stmt {
+    let mut stmt = stmt.clone();
+    walk_nodes_mut(std::slice::from_mut(&mut stmt), &mut |node| {
+        let path = match node {
+            NodeMut::Expr(Expr { kind: ExprKind::FunctionCall { name, args }, .. })
+                if is_dynamic_include(name) =>
+            {
+                args.first_mut()
+            }
+            NodeMut::Stmt(Stmt { kind: StmtKind::Include { path, .. }, .. }) => Some(path),
+            _ => None,
+        };
+        if let Some(path) = path {
+            path.kind = ExprKind::Null;
+        }
+    });
+    stmt
+}
+
+/// Rewrites the one include of `body` when a scoped unit answers it as php would.
+/// `params` are the by-reference parameters.
 fn rewrite_body(body: &mut [Stmt], params: &[String], receiver: Receiver, state: &mut State<'_>) {
     if count_includes(body) != 1 || !body_admits_a_scoped_site(body) {
         return;
@@ -185,10 +211,13 @@ fn rewrite_body(body: &mut [Stmt], params: &[String], receiver: Receiver, state:
     let Some(path) = path else {
         return;
     };
-    // Every name the caller mentions from the site's statement on: a template mentioning one of
-    // them could write it, and the caller would then read the value php leaves there.
+    // Every name the caller mentions once the template has run: a template mentioning one of them
+    // could write it, and the caller would then read the value php leaves there. A by-value
+    // parameter nobody reads again is no such name: Symfony's `exception_full.html.php` hands the
+    // `$context` parameter of `HtmlErrorRenderer::include()` on to the next template.
     let mut caller_names: BTreeSet<String> = params.iter().cloned().collect();
-    collect_names(&body[index..], &mut caller_names);
+    collect_names(&[without_include_path(&body[index])], &mut caller_names);
+    collect_names(&body[index + 1..], &mut caller_names);
     let templates = candidate_templates(&path, &caller_names, state);
     if templates.is_empty() {
         return;

@@ -168,6 +168,13 @@ pub(crate) fn build_method_sig(
             &mut sig.params,
         );
     }
+    // An abstract or interface method runs a body chosen at run time: see `php_iterable`.
+    if (method.is_abstract || !method.has_body)
+        && method.span.line != 0
+        && sig.return_type == PhpType::Iterable
+    {
+        sig.return_type = PhpType::php_iterable();
+    }
     Ok(sig)
 }
 

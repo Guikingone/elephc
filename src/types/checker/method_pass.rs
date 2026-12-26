@@ -10,7 +10,7 @@
 
 use crate::errors::CompileError;
 use crate::names::php_symbol_key;
-use crate::parser::ast::ClassMethod;
+use crate::parser::ast::{ClassMethod, TypeExpr};
 use crate::types::{traits::FlattenedClass, FunctionSig, PhpType, TypeEnv};
 
 use super::cell_widening;
@@ -1456,12 +1456,28 @@ impl Checker {
                 })
         };
         let method_key = php_symbol_key(&method.name);
-        // An override keeps the storage its ancestors agreed on.
-        let effective_return = if method.is_static {
-            effective_return
-        } else {
-            self.ancestor_return_storage(&class.name, &method_key, effective_return.clone())
+        // The callers of an overridden method read whichever body the vtable runs. An override of
+        // an `iterable` method may declare `array`, which returns boxed; and a generator body
+        // hands back a raw object, whatever boxed storage its declaration promises.
+        let effective_return = match method.return_type.as_ref() {
+            Some(hint)
+                if (matches!(hint, TypeExpr::Iterable)
+                    || crate::types::checker::yield_validation::body_contains_yield(&method.body))
+                    && self.method_overridden_by_descendant(&class.name, &method_key, method.is_static) =>
+            {
+                let context = format!("Method '{}::{}'", class.name, method.name);
+                match self.resolve_declared_return_type_hint(hint, method.span, &context) {
+                    Ok(PhpType::Iterable) => PhpType::php_iterable(),
+                    Ok(declared) if declared.codegen_repr() == PhpType::Mixed => declared,
+                    _ => effective_return,
+                }
+            }
+            _ => effective_return,
         };
+        // An override keeps the storage its ancestors agreed on.
+        let effective_return = self.ancestor_return_storage(
+            &class.name, &method_key, method.is_static, effective_return.clone(),
+        );
         // A subclass copies the method signature before body inference runs. Calls through
         // that subclass must use the implementing method's return ABI, or a boxed result can
         // be read as a scalar even though both names dispatch to the same body.
@@ -1618,6 +1634,7 @@ impl Checker {
         &self,
         class_name: &str,
         method_key: &str,
+        is_static: bool,
         effective: PhpType,
     ) -> PhpType {
         if method_key == "__construct" {
@@ -1629,10 +1646,16 @@ impl Checker {
         let Some(parent_info) = self.classes.get(&parent) else {
             return effective;
         };
-        if parent_info.method_visibilities.get(method_key) == Some(&crate::parser::ast::Visibility::Private) {
+        // `static::m()` and `$object::m()` enter a static override through the same kind of slot.
+        let (visibilities, methods) = if is_static {
+            (&parent_info.static_method_visibilities, &parent_info.static_methods)
+        } else {
+            (&parent_info.method_visibilities, &parent_info.methods)
+        };
+        if visibilities.get(method_key) == Some(&crate::parser::ast::Visibility::Private) {
             return effective;
         }
-        let Some(ancestor) = parent_info.methods.get(method_key) else {
+        let Some(ancestor) = methods.get(method_key) else {
             return effective;
         };
         // An untyped ancestor whose storage is boxed binds its overrides the same way a declared
