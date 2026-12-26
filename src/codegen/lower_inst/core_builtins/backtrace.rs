@@ -665,10 +665,32 @@ pub(in crate::codegen) fn emit_function_frame_reader(
     // A real symbol, so Mach-O never folds it into its function's addend, but file-local:
     // only the prologue in this object takes its address.
     ctx.emitter.label(label);
+    if body_is_compiler_supplied(ctx) {
+        crate::codegen_support::runtime::emit_internal_reader_mark(ctx.emitter);
+    }
     ctx.set_reads_suspended_frame(true);
     let emitted = emit_frame_reader_callback(ctx, materialize);
     ctx.set_reads_suspended_frame(false);
     emitted
+}
+
+/// Whether this body is an internal function, a method of an internal class, or a closure written
+/// in one: php runs those in C, so a trace names only the outermost of a nested run of them.
+fn body_is_compiler_supplied(ctx: &FunctionContext<'_>) -> bool {
+    if ctx.function.flags.is_internal {
+        return true;
+    }
+    let class = match &ctx.function.lexical_class {
+        Some(class) => class.as_str(),
+        None => match ctx.function.name.rsplit_once("::") {
+            Some((class, _)) => class,
+            None => return false,
+        },
+    };
+    ctx.module
+        .class_infos
+        .get(class.trim_start_matches('\\'))
+        .is_some_and(|class| class.is_internal)
 }
 
 /// Emits one callback body that reads the suspended PHP frame's live locals.

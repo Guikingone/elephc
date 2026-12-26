@@ -176,10 +176,20 @@ pub(super) fn emit_regular_throwable_creation_line(
     let offset = crate::codegen_support::throwable_layout::ordinary_creation_line_offset_by_id(
         class_id, &ctx.module.class_infos,
     ).expect("ordinary Throwable must reserve its construction metadata");
-    let creation_line = ctx.function.value(source).and_then(|value| {
+    let span = ctx.function.value(source).and_then(|value| {
         let ValueDef::Instruction { inst, .. } = value.def else { return None };
         ctx.function.instruction(inst)?.span
-    }).map_or(0, |span| span.source_line());
+    });
+    if span.is_some_and(|span| !span.is_from_source()) {
+        // A prelude body has no line of its own: php names the user statement that reached it.
+        let scratch = abi::secondary_scratch_reg(ctx.emitter);
+        let site = abi::php_site_symbol(&ctx.emitter.target);
+        abi::emit_load_symbol_to_reg(ctx.emitter, scratch, &site, 0);
+        abi::emit_load_from_address(ctx.emitter, scratch, scratch, 8);
+        abi::emit_store_to_address(ctx.emitter, scratch, object_reg, offset);
+        return;
+    }
+    let creation_line = span.map_or(0, |span| span.source_line());
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             abi::emit_load_int_immediate(ctx.emitter, "x9", i64::from(creation_line));
@@ -401,7 +411,11 @@ pub(super) fn emit_throwable_creation_site(
         object_reg,
         file.as_ref().map(|(label, len)| (label.as_str(), *len)),
     );
+    // A `new` in a prelude body reports the user statement that reached it, as the compact layout does.
+    let runtime_line = ctx.current_instruction_span().is_some_and(|span| !span.is_from_source());
     match ctx.emitter.target.arch {
+        Arch::AArch64 if runtime_line => emit_throwable_runtime_line_aarch64(ctx, object_reg, "x9"),
+        Arch::X86_64 if runtime_line => emit_throwable_runtime_line_x86_64(ctx, object_reg, "r10"),
         Arch::AArch64 => emit_throwable_creation_line_aarch64(ctx, object_reg, "x9", creation_line),
         Arch::X86_64 => emit_throwable_creation_line_x86_64(ctx, object_reg, creation_line),
     }

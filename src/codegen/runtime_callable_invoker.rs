@@ -93,7 +93,7 @@ pub(in crate::codegen) const CALLABLE_PROFILE_LANGUAGE_CALL: i64 = 1;
 pub(in crate::codegen) const INVOKER_DESCRIPTOR_OFFSET: usize = 8;
 const INVOKER_CONCAT_OFFSET: usize = 16;
 /// Spill slot for the boxed argument container across the eval exception-boundary `setjmp`.
-const INVOKER_ARG_ARRAY_OFFSET: usize = 24;
+pub(in crate::codegen) const INVOKER_ARG_ARRAY_OFFSET: usize = 24;
 /// Invocation profile: weak class id/global -1, or strict -class_id-3/global -2.
 pub(in crate::codegen) const INVOKER_SCOPE_OFFSET: usize = 32;
 /// Pointer to this signature's parameter-name table (see [`emit_invoker_name_table`]), or zero.

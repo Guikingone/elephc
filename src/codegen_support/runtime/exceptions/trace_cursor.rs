@@ -13,12 +13,48 @@
 //!   continues with the chain its resumer parked when it switched away.
 //! - The coroutine whose chain is being walked is kept in `_trace_walk_fiber`. Walks never nest:
 //!   a frame reader materializes one frame and runs no PHP code.
+//! - php runs its internal functions in C, so a trace names only the one user code called. A prelude
+//!   body calling another prelude body has two records here: the cursor passes over an activation
+//!   whose nearest enclosing PHP activation is compiler-supplied as well.
 //! - Exception unwinding must not use this cursor: a stack's records are released on that stack.
 
 use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
 use crate::codegen_support::runtime::fibers::{FIBER_CALLER_OFFSET, FIBER_OWN_CALL_FRAME_OFFSET};
+
+/// The operand that marks the frame reader of a compiler-supplied PHP body.
+const INTERNAL_READER_MARK: u32 = 0xE1EC;
+
+/// Emits the no-op that opens the frame reader of a compiler-supplied PHP body.
+///
+/// The marker is an instruction inside the reader, not a word before it: Mach-O dead stripping
+/// moves every symbol on its own, so data placed ahead of the label belongs to another atom.
+pub(crate) fn emit_internal_reader_mark(emitter: &mut Emitter) {
+    match emitter.target.arch {
+        Arch::AArch64 => emitter.instruction(&format!("movz xzr, #{INTERNAL_READER_MARK}")), // mark a compiler-supplied body's reader
+        Arch::X86_64 => emitter.instruction(&format!("nop DWORD PTR [rax + 0x5A00{INTERNAL_READER_MARK:04X}]")), // mark a compiler-supplied body's reader
+    }
+}
+
+/// Emits the test that compares the reader in `x9`/`r11` with the marker, clobbering
+/// `x9`/`x11`, and branches to `unmarked` for the frame of a user function.
+fn emit_branch_unless_internal(emitter: &mut Emitter, unmarked: &str) {
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            let word = 0xD280_0000_u32 | (INTERNAL_READER_MARK << 5) | 31;
+            emitter.instruction("ldr w9, [x9]");                                // the reader's first instruction
+            emitter.instruction(&format!("movz w11, #{}", word & 0xFFFF));      // low half of the marker's encoding
+            emitter.instruction(&format!("movk w11, #{}, lsl #16", word >> 16)); // high half of the marker's encoding
+            emitter.instruction("cmp w9, w11");                                 // is this a compiler-supplied body?
+            emitter.instruction(&format!("b.ne {unmarked}"));                   // no: a user function
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("cmp DWORD PTR [r11 + 3], 0x5A00{INTERNAL_READER_MARK:04X}")); // is this a compiler-supplied body?
+            emitter.instruction(&format!("jne {unmarked}"));                    // no: a user function
+        }
+    }
+}
 
 /// Emits both cursor helpers.
 ///
@@ -67,5 +103,64 @@ pub fn emit_trace_cursor(emitter: &mut Emitter) {
     abi::emit_load_symbol_to_reg(emitter, record, "_fiber_main_saved_call_frame", 0);
     abi::emit_jump(emitter, "__rt_trace_record_check");
     emitter.label("__rt_trace_record_done");
+    emit_skip_nested_internal(emitter);
     emitter.instruction("ret");                                                 // the record, or zero at the end of the walk
+}
+
+/// Emits the step from a compiler-supplied activation to the enclosing one it was called by.
+///
+/// Records without a reader (ownership guards, cleanup-only activations) are returned unchanged,
+/// as the walkers skip them, and are passed over while looking for the enclosing activation. The
+/// search stays on the record's own stack: a coroutine body is entered by its resumer, not called.
+fn emit_skip_nested_internal(emitter: &mut Emitter) {
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("cbz x0, __rt_trace_record_visible");           // the walk ended
+            emitter.instruction("ldr x9, [x0, #16]");                           // an ownership guard stores its own address here
+            emitter.instruction("cmp x9, x0");                                  // is this record a guard?
+            emitter.instruction("b.eq __rt_trace_record_visible");              // the walker skips it
+            emitter.instruction("ldr x9, [x0, #24]");                           // the activation's frame reader
+            emitter.instruction("cbz x9, __rt_trace_record_visible");           // the walker skips a frameless activation
+            emitter.instruction("str x11, [sp, #-16]!");                        // the marker comparison needs a third register
+            emit_branch_unless_internal(emitter, "__rt_trace_record_shown");
+            emitter.instruction("mov x10, x0");                                 // look for the activation that called this one
+            emitter.label("__rt_trace_record_enclosing");
+            emitter.instruction("ldr x10, [x10]");                              // the next record outwards
+            emitter.instruction("cbz x10, __rt_trace_record_shown");            // called from the top level
+            emitter.instruction("ldr x9, [x10, #16]");                          // an ownership guard stores its own address here
+            emitter.instruction("cmp x9, x10");                                 // is this record a guard?
+            emitter.instruction("b.eq __rt_trace_record_enclosing");            // it is not a caller
+            emitter.instruction("ldr x9, [x10, #24]");                          // the activation's frame reader
+            emitter.instruction("cbz x9, __rt_trace_record_enclosing");         // a frameless activation is not a caller
+            emit_branch_unless_internal(emitter, "__rt_trace_record_shown");
+            emitter.instruction("mov x0, x10");                                 // php has one frame here: the enclosing one
+            emitter.instruction("b __rt_trace_record_enclosing");               // which may be nested itself
+            emitter.label("__rt_trace_record_shown");
+            emitter.instruction("ldr x11, [sp], #16");                          // restore the borrowed register
+        }
+        Arch::X86_64 => {
+            emitter.instruction("test rax, rax");                               // did the walk end?
+            emitter.instruction("jz __rt_trace_record_visible");                // nothing to inspect
+            emitter.instruction("cmp QWORD PTR [rax + 16], rax");               // an ownership guard stores its own address here
+            emitter.instruction("je __rt_trace_record_visible");                // the walker skips it
+            emitter.instruction("mov r11, QWORD PTR [rax + 24]");               // the activation's frame reader
+            emitter.instruction("test r11, r11");                               // does it have a frame?
+            emitter.instruction("jz __rt_trace_record_visible");                // the walker skips a frameless activation
+            emit_branch_unless_internal(emitter, "__rt_trace_record_visible");
+            emitter.instruction("mov r10, rax");                                // look for the activation that called this one
+            emitter.label("__rt_trace_record_enclosing");
+            emitter.instruction("mov r10, QWORD PTR [r10]");                    // the next record outwards
+            emitter.instruction("test r10, r10");                               // is there one on this stack?
+            emitter.instruction("jz __rt_trace_record_visible");                // called from the top level
+            emitter.instruction("cmp QWORD PTR [r10 + 16], r10");               // an ownership guard stores its own address here
+            emitter.instruction("je __rt_trace_record_enclosing");              // it is not a caller
+            emitter.instruction("mov r11, QWORD PTR [r10 + 24]");               // the activation's frame reader
+            emitter.instruction("test r11, r11");                               // does it have a frame?
+            emitter.instruction("jz __rt_trace_record_enclosing");              // a frameless activation is not a caller
+            emit_branch_unless_internal(emitter, "__rt_trace_record_visible");
+            emitter.instruction("mov rax, r10");                                // php has one frame here: the enclosing one
+            emitter.instruction("jmp __rt_trace_record_enclosing");             // which may be nested itself
+        }
+    }
+    emitter.label("__rt_trace_record_visible");
 }

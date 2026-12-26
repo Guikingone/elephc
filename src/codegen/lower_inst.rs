@@ -93,6 +93,7 @@ mod runtime_array_liveness;
 mod spl_storage_write_fetch;
 mod string_write_offsets;
 mod runtime_class_messages;
+mod invoked_callee_throw;
 mod literal_parameter_guards;
 pub(in crate::codegen) use literal_parameter_guards::{
     declared_parameter_contract, nullable_scalar_type_name, DECLARED_PARAMETER_REFUSAL,

@@ -78,6 +78,9 @@ pub(crate) const CALLABLE_SIG_DECL_SITE_OFFSET: usize = 112;
 pub(crate) const CALLABLE_DESC_ENVIRONMENT_OFFSET: usize = 40;
 #[allow(dead_code)]
 pub(crate) const CALLABLE_DESC_INVOCATION_OFFSET: usize = 48;
+/// Byte offset, inside the invocation record, of the callee's backtrace description
+/// (`{function, class, call type}` string pairs, as `__rt_backtrace_frame_hash` reads them), or 0.
+pub(crate) const CALLABLE_INVOCATION_FRAME_INFO_OFFSET: usize = 64;
 #[allow(dead_code)]
 pub(crate) const CALLABLE_DESC_INVOKER_OFFSET: usize = 56;
 pub(crate) const CALLABLE_DESC_STATIC_SIZE: usize = 64;
@@ -283,7 +286,7 @@ fn static_descriptor_from_spec(
             spec.hidden_params,
         ))
     };
-    let invocation_word = DataWord::Symbol(invocation_record(data, &spec.invocation));
+    let invocation_word = DataWord::Symbol(invocation_record(data, &spec.invocation, spec.php_name));
     let invoker_word = spec
         .invoker_label
         .map(|label| DataWord::Symbol(label.to_string()))
@@ -683,7 +686,9 @@ fn environment_record(
 fn invocation_record(
     data: &mut DataSection,
     invocation: &CallableDescriptorInvocation,
+    php_name: Option<&str>,
 ) -> String {
+    let frame_info = optional_symbol(php_name.map(|name| frame_info_record(data, invocation.shape, name)));
     let (receiver_word, receiver_len) = optional_string_word(data, invocation.receiver_name.as_deref());
     let (method_word, method_len) = optional_string_word(data, invocation.method_name.as_deref());
     let (aux_word, aux_len) = optional_string_word(data, invocation.aux_name.as_deref());
@@ -699,7 +704,29 @@ fn invocation_record(
             .scope_family
             .as_ref()
             .map_or(DataWord::U64(0), |label| DataWord::Symbol(label.clone())),
+        frame_info,
     ])
+}
+
+/// Builds the backtrace description of a callee from its PHP name (`f`, `C::m`, `{closure:…}`).
+///
+/// A closure's label may itself contain `::` (`{closure:C::m():3}`), so only a separator before
+/// the label splits the class off.
+fn frame_info_record(data: &mut DataSection, shape: CallableDescriptorShape, name: &str) -> String {
+    let name = name.trim_start_matches('\\');
+    let head = name.find('{').unwrap_or(name.len());
+    let (class, function) = match name[..head].rfind("::") {
+        Some(at) => (Some(&name[..at]), &name[at + 2..]),
+        None => (None, name),
+    };
+    let call_type = if matches!(shape, CallableDescriptorShape::StaticMethod) { "::" } else { "->" };
+    let (function_label, function_len) = data.add_string(function.as_bytes());
+    let mut words = vec![DataWord::Symbol(function_label), DataWord::U64(function_len as u64)];
+    for text in [class, class.map(|_| call_type)] {
+        let (word, len) = optional_string_word(data, text);
+        words.extend([word, DataWord::U64(len)]);
+    }
+    data.add_words(words)
 }
 
 /// Builds the parameter-name metadata table.

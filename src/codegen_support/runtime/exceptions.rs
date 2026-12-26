@@ -72,6 +72,7 @@ pub(crate) use matches::{ABSENT_MESSAGE, ABSENT_MESSAGE_SYMBOL};
 pub use rethrow_current::emit_rethrow_current;
 pub use throwable_trace::emit_throwable_capture_trace;
 pub use trace_cursor::emit_trace_cursor;
+pub(crate) use trace_cursor::emit_internal_reader_mark;
 pub use ref_cell_release::emit_local_ref_cell_release;
 pub use previous::emit_throwable_previous;
 #[cfg(test)]

@@ -415,10 +415,11 @@ fn refuse_loaded_type_with_site(
     }
     abi::emit_call_label(emitter, "__rt_concat");
     abi::emit_call_label(emitter, "__rt_str_persist");
-    throw_type_error(
-        emitter,
-        matches!(prefix, ArgumentPrefix::Table(_, true) | ArgumentPrefix::Global(true)),
-    );
+    if matches!(prefix, ArgumentPrefix::Table(_, true) | ArgumentPrefix::Global(true)) {
+        abi::emit_jump(emitter, super::invoked_callee_throw::INVOKED_CALLEE_TYPE_ERROR);
+    } else {
+        throw_type_error(emitter, false);
+    }
 }
 
 /// Transfers the persisted diagnostic to a compact TypeError and the standard unwinder.
@@ -433,6 +434,22 @@ pub(in crate::codegen) fn emit_throw_persisted_message(
     class_id_symbol: &str,
     capture_trace: bool,
 ) {
+    emit_persisted_message_throwable(emitter, class_id_symbol);
+    let object = abi::int_result_reg(emitter);
+    if capture_trace {
+        // php fills the trace at creation: Symfony's `PropertyAccessor` reads it.
+        abi::emit_push_reg(emitter, object);
+        abi::emit_call_label(emitter, "__rt_throwable_capture_trace");
+        abi::emit_pop_reg(emitter, object);
+    }
+    abi::emit_store_reg_to_symbol(emitter, object, "_exc_value", 0);
+    // Unwind the argument owners before the PHP catch.
+    abi::emit_jump(emitter, "__rt_throw_current");
+}
+
+/// Builds the Throwable of [`emit_throw_persisted_message`] in the integer result register: it owns
+/// the persisted message and its line is still unknown.
+pub(super) fn emit_persisted_message_throwable(emitter: &mut Emitter, class_id_symbol: &str) {
     let (ptr, len) = abi::string_result_regs(emitter);
     abi::emit_push_reg_pair(emitter, ptr, len);
     // -- construct a managed Throwable while preserving the diagnostic --
@@ -453,14 +470,6 @@ pub(in crate::codegen) fn emit_throw_persisted_message(
             emitter.instruction(&format!(
                 "str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET
             ));
-            if capture_trace {
-                // php fills the trace at creation: Symfony's `PropertyAccessor` reads it.
-                abi::emit_push_reg(emitter, "x0");
-                abi::emit_call_label(emitter, "__rt_throwable_capture_trace");
-                abi::emit_pop_reg(emitter, "x0");
-            }
-            abi::emit_store_reg_to_symbol(emitter, "x0", "_exc_value", 0);
-            emitter.instruction("b __rt_throw_current");                        // unwind argument owners before the PHP catch
         }
         Arch::X86_64 => {
             crate::codegen_support::throwable_layout::emit_allocate(
@@ -483,13 +492,6 @@ pub(in crate::codegen) fn emit_throw_persisted_message(
             emitter.instruction(&format!(
                 "mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET
             ));
-            if capture_trace {
-                abi::emit_push_reg(emitter, "rax");
-                abi::emit_call_label(emitter, "__rt_throwable_capture_trace");
-                abi::emit_pop_reg(emitter, "rax");
-            }
-            abi::emit_store_reg_to_symbol(emitter, "rax", "_exc_value", 0);
-            emitter.instruction("jmp __rt_throw_current");                      // unwind argument owners before the PHP catch
         }
     }
 }
@@ -700,7 +702,11 @@ pub(in crate::codegen) fn emit_declared_parameter_refusal(
     table_offset: usize,
     table_reg: &str,
     capture_trace: bool,
+    source_path: Option<&str>,
 ) {
+    if capture_trace {
+        super::invoked_callee_throw::emit(emitter, data, source_path);
+    }
     emit_parameter_refusal(
         emitter, data, descriptor_offset, table_reg, DECLARED_PARAMETER_REFUSAL,
         ArgumentPrefix::Table(table_offset, capture_trace),

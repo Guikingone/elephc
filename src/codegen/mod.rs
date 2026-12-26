@@ -794,6 +794,7 @@ fn finalize_user_asm(
         runtime_callable_invoker::INVOKER_TABLE_OFFSET,
         table_reg,
         module.required_runtime_features.eval_bridge || frame::module_materializes_backtrace(module),
+        module.source_path.as_deref(),
     );
     lower_inst::emit_invoker_called_in_routine(&mut emitter, &mut data);
     lower_inst::emit_dynamic_new_too_few_routine(

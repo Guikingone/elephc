@@ -103,6 +103,7 @@ pub(crate) fn curl_abi_slots() -> &'static [(&'static str, &'static str)] {
 /// reaching `__rt_report_uncaught_exception`.
 pub(crate) use exceptions::UNCAUGHT_EXIT_STATUS;
 pub(crate) use exceptions::emit_creation_line_load;
+pub(crate) use exceptions::emit_internal_reader_mark;
 /// Invokes unary cleanup while accumulating destructor exceptions in the caller's frame slot.
 pub(crate) use exceptions::emit_guarded_cleanup_call;
 pub(crate) use exceptions::RELEASE_SLOT_KINDS;
