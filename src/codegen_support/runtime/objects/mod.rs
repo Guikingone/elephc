@@ -12,6 +12,10 @@ mod call_destructor;
 mod shutdown_destructors;
 pub(crate) use shutdown_destructors::emit_shutdown_destructors;
 mod class_alias;
+mod lazy_objects;
+pub(crate) use lazy_objects::{emit_branch_unless_lazy, emit_lazy_objects, emit_lazy_touch, emit_lazy_touch_in_frame,
+    emit_lazy_touch_result, LazyOp,
+};
 mod dump_dynamic_props;
 mod enum_debug;
 mod export_props;

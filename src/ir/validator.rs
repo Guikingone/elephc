@@ -553,6 +553,8 @@ fn validate_instruction_effects_with_operand(
     // handler, which may throw: lowering marks exactly those casts as throw points.
     let throwing_boundary_cast = inst.op == Op::Cast
         && inst.effects == Op::Cast.default_effects() | Effects::MAY_THROW;
+    let lazy_property_access = inst.op.accesses_object_properties()
+        && inst.effects == inst.op.lazy_property_access_effects();
     let packed_field_store_refinement = inst.op == Op::PropSet
         && matches!(inst.immediate, Some(Immediate::Data(_)))
         && inst.effects == Op::PropSet.packed_field_access_effects();
@@ -560,6 +562,7 @@ fn validate_instruction_effects_with_operand(
         && !immutable_local_refinement
         && !packed_field_store_refinement
         && !throwing_boundary_cast
+        && !lazy_property_access
         && inst.effects != expected
     {
         return Err(ValidationError::EffectMismatch {

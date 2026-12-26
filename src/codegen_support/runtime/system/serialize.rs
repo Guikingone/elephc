@@ -698,6 +698,7 @@ fn emit_serialize_aarch64(emitter: &mut Emitter) {
 
     // -- __rt_serialize_object: append O:len:"Class":n:{<key><val>...} (x0=object ptr) --
     emitter.label_global("__rt_serialize_object");
+    crate::codegen_support::runtime::emit_lazy_touch(emitter, "__rt_serialize_object", true);
     emitter.instruction("sub sp, sp, #96");                                     // allocate the object frame
     emitter.instruction("stp x29, x30, [sp, #80]");                             // save frame pointer and return address
     emitter.instruction("add x29, sp, #80");                                    // set the frame pointer
@@ -1771,6 +1772,7 @@ fn emit_serialize_x86_64(emitter: &mut Emitter) {
 
     // -- __rt_serialize_object: append O:len:"Class":n:{<key><val>...} (rdi=object ptr) --
     emitter.label_global("__rt_serialize_object");
+    crate::codegen_support::runtime::emit_lazy_touch(emitter, "__rt_serialize_object", true);
     emitter.instruction("push rbp");                                            // save the caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish the object frame
     emitter.instruction("sub rsp, 64");                                         // reserve frame slots

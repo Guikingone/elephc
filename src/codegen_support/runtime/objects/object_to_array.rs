@@ -29,6 +29,7 @@ fn emit_object_to_array_aarch64(emitter: &mut Emitter) {
     emitter.instruction("mov x1, xzr");                                         // select visibility-mangled keys for an explicit array cast
     emitter.instruction("b __rt_object_to_array_common");                       // share the property walk with foreach conversion
     emitter.label_global("__rt_object_to_foreach_array");
+    crate::codegen_support::runtime::emit_lazy_touch(emitter, "__rt_object_to_foreach_array", false);
     emitter.instruction("mov x1, #1");                                          // select bare visible names for in-scope foreach iteration
     emitter.instruction("b __rt_object_to_array_common");                       // branch, never fall through: `.subsections_via_symbols` makes the shared body its own atom
     emitter.label_global("__rt_object_to_array_common");
@@ -135,6 +136,7 @@ fn emit_object_to_array_x86_64(emitter: &mut Emitter) {
     emitter.instruction("xor esi, esi");                                        // select visibility-mangled keys for an explicit array cast
     emitter.instruction("jmp __rt_object_to_array_common_x86");                 // share the property walk with foreach conversion
     emitter.label_global("__rt_object_to_foreach_array");
+    crate::codegen_support::runtime::emit_lazy_touch(emitter, "__rt_object_to_foreach_array", false);
     emitter.instruction("mov esi, 1");                                          // select bare visible names for in-scope foreach iteration
     emitter.instruction("jmp __rt_object_to_array_common_x86");                 // branch, never fall through: `.subsections_via_symbols` makes the shared body its own atom
     emitter.label_global("__rt_object_to_array_common_x86");

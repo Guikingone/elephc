@@ -104,6 +104,14 @@ pub fn emit_object_free_deep(emitter: &mut Emitter, features: RuntimeFeatures) {
     emitter.instruction("str w10, [x0, #-12]");                                 // restore the ordinary count of a resurrected receiver
     emitter.instruction("b __rt_object_free_deep_resurrected");                 // preserve its properties and pending throwable state
     emitter.label("__rt_object_free_deep_release");
+    // An uninitialized lazy object still owes the release of its template and initializer.
+    super::super::objects::emit_branch_unless_lazy(emitter, "x0", "__rt_object_free_deep_not_lazy");
+    emitter.instruction("orr w9, w10, #0x80000000");                            // no nested release may free the object meanwhile
+    emitter.instruction("str w9, [x0, #-12]");                                  // keep the guard across the release
+    super::deep_cleanup::invoke(emitter, "__rt_lazy_forget", "x0");
+    emitter.instruction("ldr x0, [sp, #0]");                                    // restore the object pointer
+    emitter.label("__rt_object_free_deep_not_lazy");
+    emitter.instruction("ldr w9, [x0, #-12]");                                  // reload the refcount word after the test's scratch use
     emitter.instruction("orr w9, w9, #0x80000000");                             // suppress recursive release while dismantling the final object graph
     emitter.instruction("str w9, [x0, #-12]");                                  // keep an in-progress allocation distinct from a free-list block
     emitter.instruction("ldr x0, [sp]");                                        // pass the final object identity after resurrection was ruled out
@@ -460,6 +468,12 @@ fn emit_object_free_deep_linux_x86_64(emitter: &mut Emitter, features: RuntimeFe
     emitter.instruction("mov DWORD PTR [rax - 12], r10d");                      // restore usable refcounts for a retained receiver
     emitter.instruction("jmp __rt_object_free_deep_resurrected_x");             // preserve resurrected identity while propagating pending exceptions
     emitter.label("__rt_object_free_deep_release");
+    // An uninitialized lazy object still owes the release of its template and initializer.
+    super::super::objects::emit_branch_unless_lazy(emitter, "rax", "__rt_object_free_deep_not_lazy");
+    emitter.instruction("or DWORD PTR [rax - 12], 0x80000000");                 // no nested release may free the object meanwhile
+    super::deep_cleanup::invoke(emitter, "__rt_lazy_forget", "rax");
+    emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // restore the object pointer
+    emitter.label("__rt_object_free_deep_not_lazy");
     emitter.instruction("or DWORD PTR [rax - 12], 0x80000000");                 // suppress recursive final release and preserve heap liveness during cleanup
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // pass the final object identity after resurrection was ruled out
     super::deep_cleanup::invoke(emitter, "__rt_weak_map_notify", "rdi");

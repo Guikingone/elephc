@@ -1012,6 +1012,8 @@ fn emit_dynamic_tail_wrapper_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x14, [x13]");                                      // load the descriptor flags word
     emitter.instruction("tst x14, #1");                                         // JsonSerializable classes dispatch to their method
     emitter.instruction("b.ne __rt_json_encode_object_miss");                   // keep the walker, which owns that dispatch
+    crate::codegen_support::runtime::emit_lazy_touch_result(emitter, "__rt_json_encode_object");
+    emitter.instruction("ldr x12, [x0]");                                       // reload the class id after a possible initialization
     abi::emit_symbol_address(emitter, "x11", "_class_object_dynamic_prop_flags");
     emitter.instruction("ldr x11, [x11, x12, lsl #3]");                         // does this class reserve a dynamic-property tail?
     emitter.instruction("cbz x11, __rt_json_encode_object_miss");               // no tail means no dynamic properties
@@ -1071,6 +1073,8 @@ fn emit_dynamic_tail_wrapper_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jz __rt_json_encode_object_miss_x");                     // a class without a descriptor keeps the walker
     emitter.instruction("test QWORD PTR [r11], 1");                             // JsonSerializable classes dispatch to their method
     emitter.instruction("jnz __rt_json_encode_object_miss_x");                    // keep the walker, which owns that dispatch
+    crate::codegen_support::runtime::emit_lazy_touch_result(emitter, "__rt_json_encode_object");
+    emitter.instruction("mov r10, QWORD PTR [rax]");                            // reload the class id after a possible initialization
     abi::emit_symbol_address(emitter, "r11", "_class_object_dynamic_prop_flags");
     emitter.instruction("mov r11, QWORD PTR [r11 + r10 * 8]");                  // does this class reserve a dynamic-property tail?
     emitter.instruction("test r11, r11");                                       // test the tail flag

@@ -70,6 +70,11 @@ pub mod __elephc_clone_override_reference_guard;
 // metadata access private instead of adding PHP-visible extension functions.
 #[allow(non_snake_case)]
 pub mod __elephc_diag_suppressed;
+#[allow(non_snake_case)]
+pub mod __elephc_lazy_key;
+#[allow(non_snake_case)]
+pub mod __elephc_lazy_op;
+#[allow(non_snake_case)]
 pub mod __elephc_object_is_enum;
 #[allow(non_snake_case)]
 pub mod __elephc_object_prop_count;

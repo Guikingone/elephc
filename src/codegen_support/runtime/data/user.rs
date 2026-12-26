@@ -798,6 +798,22 @@ pub(crate) fn emit_runtime_data_user(
         "    .quad {}\n",
         max_class_id.map_or(0, |class_id| class_id + 1)
     ));
+    // The compiled half of lazy objects, absent from a program that makes none.
+    for (word, function) in [
+        ("_elephc_lazy_touch_fn", crate::lazy_object_prelude::TOUCH),
+        ("_elephc_lazy_forget_fn", crate::lazy_object_prelude::FORGET),
+    ] {
+        let target = if functions.contains_key(function) {
+            crate::names::function_symbol(function)
+        } else {
+            "0".to_string()
+        };
+        out.push_str(&format!(".globl {word}\n{word}:\n    .quad {target}\n"));
+    }
+    out.push_str(&format!(
+        ".globl _lazy_serialize_access\n_lazy_serialize_access:\n    .ascii \"\\000{}\"\n    .p2align 3\n",
+        crate::lazy_object_prelude::SERIALIZE_ACCESS.trim_start_matches('\0')
+    ));
     out.push_str(".globl _class_destruct_ptrs\n_class_destruct_ptrs:\n");
     if let Some(max_class_id) = max_class_id {
         let destruct_key = php_symbol_key("__destruct");
@@ -5274,7 +5290,7 @@ fn var_dump_descriptor_rows(
                         .copied()
                         .unwrap_or(8 + layout_index * 16),
                     tag: prop_value_tag(metadata, &prop_name, prop_ty, layout_index),
-                    type_name: var_dump_property_type_name(prop_ty),
+                    type_name: var_dump_slot_type_name(metadata, layout_index, &prop_name, prop_ty),
                 })
             })
             .collect();
@@ -5312,7 +5328,7 @@ fn var_dump_descriptor_rows(
                     .copied()
                     .unwrap_or(8 + layout_index * 16),
                 tag: prop_value_tag(metadata, prop_name, prop_ty, layout_index),
-                type_name: var_dump_property_type_name(prop_ty),
+                type_name: var_dump_slot_type_name(metadata, layout_index, prop_name, prop_ty),
             })
         })
         .collect()
@@ -5620,6 +5636,23 @@ fn print_r_property_slot_key(class_info: &ClassInfo, class_name: &str, index: us
         (Visibility::Protected, _) => format!("{}:protected", prop_name),
         (Visibility::Private, declaring) => format!("{}:{}:private", prop_name, declaring),
         (Visibility::Public, _) => prop_name.to_string(),
+    }
+}
+
+/// Returns the type text of a var_dump row, empty for an untyped property.
+///
+/// php lists an empty TYPED slot as `uninitialized(T)` and does not list an untyped property
+/// that `unset()` emptied, so the walker skips an absent row whose type text is empty.
+fn var_dump_slot_type_name(
+    metadata: &ClassInfo, layout_index: usize, prop_name: &str, prop_ty: &PhpType,
+) -> String {
+    if metadata.property_slot_is_declared(layout_index, prop_name) {
+        // A slot widened for a run-time reference keeps the type its source declared.
+        var_dump_property_type_name(
+            metadata.widened_property_declarations.get(&layout_index).unwrap_or(prop_ty),
+        )
+    } else {
+        String::new()
     }
 }
 

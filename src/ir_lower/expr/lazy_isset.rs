@@ -402,9 +402,7 @@ pub(super) fn lower_lazy_empty_without_native(
             let temp_name = ctx.declare_hidden_temp(receiver_type.clone());
             store_value_into_temp(ctx, &temp_name, receiver_type, receiver, args[0].span);
             let staged = Expr::new(ExprKind::Variable(temp_name.clone()), args[0].span);
-            let value = lower_array_access_with_missing_warning(
-                ctx, &staged, index, &args[0], false,
-            );
+            let value = lower_dimension_for_empty(ctx, &staged, index, &args[0]);
             let result = lower_empty_of_probed_value(ctx, value, name, expr);
             release_evaluated_once(ctx, Some(temp_name), args[0].span);
             return Some(result);
@@ -413,7 +411,7 @@ pub(super) fn lower_lazy_empty_without_native(
         // level BELOW the operand root, so the mode has to wrap the whole walk rather than the
         // outermost node.
         let value = lower_operand_in_quiet_property_fetch(ctx, &args[0], |ctx| {
-            lower_array_access_with_missing_warning(ctx, array, index, &args[0], false)
+            lower_dimension_for_empty(ctx, array, index, &args[0])
         });
         return Some(lower_empty_of_probed_value(ctx, value, name, expr));
     }
@@ -546,6 +544,24 @@ pub(super) fn lower_lazy_empty_without_native(
         name,
         expr,
     ))
+}
+
+/// Reads `$array[$index]` for `empty()`. A boxed receiver may hold an `ArrayAccess` object, which
+/// php asks `offsetExists` before `offsetGet`, exactly as `$array[$index] ?? null` does.
+fn lower_dimension_for_empty(
+    ctx: &mut LoweringContext<'_, '_>,
+    array: &Expr,
+    index: &Expr,
+    arg: &Expr,
+) -> LoweredValue {
+    if super::native_isset::program_may_hold_array_access_objects(ctx) {
+        let probed =
+            super::lazy_branches::lower_array_access_offset_exists_coalesce(ctx, array, index, arg);
+        if let Some(value) = probed {
+            return value;
+        }
+    }
+    lower_array_access_with_missing_warning(ctx, array, index, arg, false)
 }
 
 /// Lowers `empty($object->property)` when a known class keeps dynamic properties in a hash

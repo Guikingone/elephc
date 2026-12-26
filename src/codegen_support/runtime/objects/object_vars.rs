@@ -72,6 +72,10 @@ fn emit_object_to_hash_aarch64(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: object_to_hash ---");
     emitter.label_global("__rt_object_to_hash");
+    // get_object_vars(), foreach and json_encode() initialize a lazy object; an (array) cast does not.
+    emitter.instruction("cbnz x1, __rt_object_to_hash_start");                  // an (array) cast shows the object as it is
+    super::emit_lazy_touch_result(emitter, "__rt_object_to_hash");
+    emitter.label("__rt_object_to_hash_start");
 
     // Frame slots: object, mode, result, descriptor, index, count, scope,
     // key pointer/length, slot offset, tag, low/high payload, fp/lr.
@@ -398,6 +402,11 @@ fn emit_object_to_hash_x86_64(emitter: &mut Emitter) {
     emitter.blank();
     emitter.comment("--- runtime: object_to_hash ---");
     emitter.label_global("__rt_object_to_hash");
+    // get_object_vars(), foreach and json_encode() initialize a lazy object; an (array) cast does not.
+    emitter.instruction("test rdx, rdx");                                       // is this an (array) cast?
+    emitter.instruction("jnz __rt_object_to_hash_start");                       // it shows the object as it is
+    super::emit_lazy_touch_result(emitter, "__rt_object_to_hash");
+    emitter.label("__rt_object_to_hash_start");
     emitter.instruction("push rbp");                                            // preserve the caller frame before nested runtime calls
     emitter.instruction("mov rbp, rsp");                                        // establish a stable frame for projection spill slots
     emitter.instruction("sub rsp, 128");                                        // reserve the object-projection helper frame

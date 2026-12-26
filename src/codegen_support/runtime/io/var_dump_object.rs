@@ -553,6 +553,13 @@ pub fn emit_var_dump_open_object(emitter: &mut Emitter) {
     emitter.instruction("str x1, [sp, #8]");                                    // save the entry count printed in the header
 
     emitter.instruction("bl __rt_vd_pad");                                      // indent the object header line
+    // -- php labels an object whose initializer has not run --
+    emitter.instruction("ldr x0, [sp, #0]");                                    // reload the object pointer
+    crate::codegen_support::runtime::emit_branch_unless_lazy(emitter, "x0", "__rt_vd_open_obj_not_lazy");
+    abi::emit_symbol_address(emitter, "x1", "_vd_lazy_ghost_prefix");           // load the lazy label
+    emitter.instruction("mov x2, #11");                                         // len("lazy ghost ") = 11
+    emitter.instruction("bl __rt_vd_write");                                    // write `lazy ghost `
+    emitter.label("__rt_vd_open_obj_not_lazy");
     abi::emit_symbol_address(emitter, "x1", "_vd_object_prefix");               // load the `object(` prefix
     emitter.instruction("mov x2, #7");                                          // len("object(") = 7
     emitter.instruction("bl __rt_vd_write");                                    // write `object(`
@@ -665,6 +672,13 @@ fn emit_var_dump_open_object_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 16], rsi");                       // save the entry count printed in the header
 
     emitter.instruction("call __rt_vd_pad");                                    // indent the object header line
+    // -- php labels an object whose initializer has not run --
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // reload the object pointer
+    crate::codegen_support::runtime::emit_branch_unless_lazy(emitter, "rdi", "__rt_vd_open_obj_not_lazy_x86");
+    abi::emit_symbol_address(emitter, "rsi", "_vd_lazy_ghost_prefix");          // load the lazy label
+    emitter.instruction("mov edx, 11");                                         // len("lazy ghost ") = 11
+    emitter.instruction("call __rt_vd_write");                                  // write `lazy ghost `
+    emitter.label("__rt_vd_open_obj_not_lazy_x86");
     abi::emit_symbol_address(emitter, "rsi", "_vd_object_prefix");              // load the `object(` prefix
     emitter.instruction("mov edx, 7");                                          // len("object(") = 7
     emitter.instruction("call __rt_vd_write");                                  // write `object(`
@@ -1008,6 +1022,16 @@ pub fn emit_var_dump_object(emitter: &mut Emitter) {
     emitter.instruction("add x13, x14, x13");                                   // resolve the absolute property slot address
     emitter.instruction("str x13, [sp, #40]");                                  // save the slot pointer across the calls
 
+    // -- an untyped property that unset() emptied is not listed: its type text is empty --
+    emitter.instruction("ldr x9, [x11, #40]");                                  // load the declared type-name length
+    emitter.instruction("cbnz x9, __rt_vd_obj_listed");                         // a typed property is always listed
+    emitter.instruction("ldr x0, [x11, #24]");                                  // load the logical tag and native storage flags
+    crate::codegen_support::runtime::reference_cells::resolve_property_payload(emitter, "x13", "x0", "x14", "__rt_vd_obj_absent");
+    emit_uninit_sentinel_aarch64(emitter, "x15");                               // materialize the uninitialized-property marker
+    emitter.instruction("cmp x14, x15");                                        // is the property gone?
+    emitter.instruction("b.eq __rt_vd_obj_next");                               // php does not list it
+    emitter.instruction("ldr x11, [sp, #32]");                                  // reload the descriptor row pointer
+    emitter.label("__rt_vd_obj_listed");
     // -- emit `<indent>[KEY]=>\n` --
     emitter.instruction("ldr x1, [x11]");                                       // load the pre-rendered key pointer
     emitter.instruction("ldr x2, [x11, #8]");                                   // load the pre-rendered key length
@@ -1161,6 +1185,16 @@ fn emit_var_dump_object_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("add r10, QWORD PTR [rbp - 8]");                        // resolve the absolute property slot address
     emitter.instruction("mov QWORD PTR [rbp - 48], r10");                       // save the slot pointer across the calls
 
+    // -- an untyped property that unset() emptied is not listed: its type text is empty --
+    emitter.instruction("cmp QWORD PTR [r11 + 40], 0");                         // does the row carry a declared type name?
+    emitter.instruction("jne __rt_vd_obj_listed_x86");                          // a typed property is always listed
+    emitter.instruction("mov rcx, QWORD PTR [r11 + 24]");                       // load the logical tag and native storage flags
+    crate::codegen_support::runtime::reference_cells::resolve_property_payload(emitter, "r10", "rcx", "rax", "__rt_vd_obj_absent");
+    emitter.instruction("movabs r9, 0x7ffffffffffffffd");                       // materialize the uninitialized-property marker
+    emitter.instruction("cmp rax, r9");                                         // is the property gone?
+    emitter.instruction("je __rt_vd_obj_next_x86");                             // php does not list it
+    emitter.instruction("mov r11, QWORD PTR [rbp - 40]");                       // reload the descriptor row pointer
+    emitter.label("__rt_vd_obj_listed_x86");
     emitter.instruction("mov rdi, QWORD PTR [r11]");                            // load the pre-rendered key pointer
     emitter.instruction("mov rsi, QWORD PTR [r11 + 8]");                        // load the pre-rendered key length
     emitter.instruction("call __rt_var_dump_emit_object_key");                  // emit `<indent>[KEY]=>\n`

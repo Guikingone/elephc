@@ -83,6 +83,8 @@ pub(crate) fn lower_object_prop_count(
     ctx.emitter.comment("__elephc_object_prop_count()");
     emit_object_pointer_from_operand(ctx, expect_operand(inst, 0)?)?;
     emit_object_argument(ctx);
+    let label = ctx.next_label("var_export");
+    crate::codegen_support::runtime::emit_lazy_touch_in_frame(ctx.emitter, &label);
     abi::emit_call_label(ctx.emitter, "__rt_obj_prop_count");
     store_if_result(ctx, inst)
 }
@@ -107,6 +109,35 @@ pub(crate) fn lower_object_prop_name(
     ctx.emitter.comment("__elephc_object_prop_name()");
     emit_object_and_index_arguments(ctx, inst)?;
     abi::emit_call_label(ctx.emitter, "__rt_obj_prop_name");
+    store_if_result(ctx, inst)
+}
+
+/// Lowers `__elephc_lazy_key(value, index)` to `__rt_lazy_key`, a platform string pair.
+pub(crate) fn lower_lazy_key(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    super::ensure_arg_count(inst, "__elephc_lazy_key", 2)?;
+    emit_object_and_index_arguments(ctx, inst)?;
+    abi::emit_call_label(ctx.emitter, "__rt_lazy_key");
+    store_if_result(ctx, inst)
+}
+
+/// Lowers `__elephc_lazy_op(value, template, op, index)` to `__rt_lazy_op`.
+pub(crate) fn lower_lazy_op(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    super::ensure_arg_count(inst, "__elephc_lazy_op", 4)?;
+    let result = abi::int_result_reg(ctx.emitter);
+    for operand in [3, 2] {
+        let loaded = ctx.load_value_to_result(expect_operand(inst, operand)?)?;
+        super::super::coerce_loaded_local_to_result_type(ctx, &loaded, &PhpType::Int)?;
+        abi::emit_push_reg(ctx.emitter, result);
+    }
+    emit_object_pointer_from_operand(ctx, expect_operand(inst, 1)?)?;
+    abi::emit_push_reg(ctx.emitter, result);
+    emit_object_pointer_from_operand(ctx, expect_operand(inst, 0)?)?;
+    abi::emit_reg_move(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), result);
+    for argument in 1..4 {
+        let register = abi::int_arg_reg_name(ctx.emitter.target, argument);
+        abi::emit_pop_reg(ctx.emitter, register);
+    }
+    abi::emit_call_label(ctx.emitter, "__rt_lazy_op");
     store_if_result(ctx, inst)
 }
 

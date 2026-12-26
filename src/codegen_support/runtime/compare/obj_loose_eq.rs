@@ -57,6 +57,10 @@ fn emit_obj_loose_eq_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x10, [x1]");                                       // load the right runtime class id
     emitter.instruction("cmp x9, x10");                                         // PHP requires the same class before comparing properties
     emitter.instruction("b.ne __rt_ole_false");                                 // different classes are never loosely equal
+    crate::codegen_support::runtime::emit_lazy_touch_in_frame(emitter, "__rt_ole_left");
+    emitter.instruction("ldr x0, [sp, #8]");                                    // the right receiver may be lazy too
+    crate::codegen_support::runtime::emit_lazy_touch_in_frame(emitter, "__rt_ole_right");
+    emitter.instruction("ldr x0, [sp, #0]");                                    // restore the left receiver
     // -- comparing an object that is already being compared further up is PHP's nesting Error --
     super::stack_error::emit_guard_enter(emitter, "x0", "x2", "[sp, #64]", "__rt_ole");
     emitter.instruction("bl __rt_obj_prop_count");                              // count the left receiver's renderable properties
@@ -139,6 +143,10 @@ fn emit_obj_loose_eq_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov r11, QWORD PTR [rsi]");                            // load the right runtime class id
     emitter.instruction("cmp r10, r11");                                        // PHP requires the same class before comparing properties
     emitter.instruction("jne __rt_ole_false");                                  // different classes are never loosely equal
+    crate::codegen_support::runtime::emit_lazy_touch_in_frame(emitter, "__rt_ole_left");
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // the right receiver may be lazy too
+    crate::codegen_support::runtime::emit_lazy_touch_in_frame(emitter, "__rt_ole_right");
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // restore the left receiver
     // -- comparing an object that is already being compared further up is PHP's nesting Error --
     super::stack_error::emit_guard_enter(emitter, "rdi", "rdx", "QWORD PTR [rbp - 72]", "__rt_ole");
     abi::emit_call_label(emitter, "__rt_obj_prop_count"); // count the left receiver's renderable properties

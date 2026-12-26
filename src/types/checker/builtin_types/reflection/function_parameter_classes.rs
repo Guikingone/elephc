@@ -379,6 +379,95 @@ pub(super) fn builtin_reflection_class_new_instance_without_constructor_method()
     }
 }
 
+/// The `Closure $initializer, int $options = 0` tail shared by the two ghost methods.
+fn with_ghost_parameters(
+    method: crate::synthetic_class::MethodBuilder,
+) -> crate::synthetic_class::MethodBuilder {
+    method
+        .param("initializer", TypeExpr::Named(Name::unqualified("Closure")))
+        .param_default("options", TypeExpr::Int, int_lit(0).expect("int literal"))
+}
+
+/// `ReflectionClass::newLazyGhost()` over `crate::lazy_object_prelude`: two bare instances, one
+/// blanked and handed out, the other kept as the template of its default values.
+fn lazy_new_ghost_method() -> ClassMethod {
+    use crate::synthetic_class::{e_call, e_method_call, e_this, e_this_prop, e_var, s_assign, s_expr, s_return};
+    let bare = || e_method_call(e_this(), "newInstanceWithoutConstructor", vec![]);
+    with_ghost_parameters(crate::synthetic_class::method("newLazyGhost"))
+        .returns(object_type())
+        .body(vec![
+            s_expr(e_call(crate::lazy_object_prelude::GUARD, vec![e_this_prop("name")])),
+            s_assign("instance", bare()),
+            s_return(e_call(
+                crate::lazy_object_prelude::CREATE,
+                vec![e_var("instance"), bare(), e_var("initializer"), e_var("options")],
+            )),
+        ])
+        .build()
+}
+
+/// `ReflectionClass::resetAsLazyGhost()` over `crate::lazy_object_prelude`.
+fn lazy_reset_ghost_method() -> ClassMethod {
+    use crate::synthetic_class::{e_call, e_var, method, s_expr};
+    with_ghost_parameters(method("resetAsLazyGhost").param("object", object_type()))
+        .returns(TypeExpr::Void)
+        .body(vec![s_expr(e_call(
+            crate::lazy_object_prelude::RESET,
+            vec![e_var("object"), e_var("initializer"), e_var("options")],
+        ))])
+        .build()
+}
+
+/// `ReflectionClass::isUninitializedLazyObject()`: the header bit.
+fn lazy_status_method() -> ClassMethod {
+    use crate::synthetic_class::{e_binop, e_call, e_int, e_null, e_var, method, s_return};
+    let status = crate::codegen_support::runtime::LazyOp::Status as i64;
+    method("isUninitializedLazyObject")
+        .param("object", object_type())
+        .returns(TypeExpr::Bool)
+        .body(vec![s_return(e_binop(
+            e_call(
+                crate::lazy_object_prelude::OP,
+                vec![e_var("object"), e_null(), e_int(status), e_int(0)],
+            ),
+            crate::parser::ast::BinOp::StrictEq,
+            e_int(1),
+        ))])
+        .build()
+}
+
+/// `initializeLazyObject()`, which runs the initializer, or `markLazyObjectAsInitialized()`,
+/// which only takes the default values. Both answer the object.
+fn lazy_force_method(name: &str) -> ClassMethod {
+    use crate::synthetic_class::{e_bool, e_call, e_var, method, s_expr, s_return};
+    method(name)
+        .param("object", object_type())
+        .returns(object_type())
+        .body(vec![
+            s_expr(e_call(
+                crate::lazy_object_prelude::FORCE,
+                vec![e_var("object"), e_bool(name == "initializeLazyObject")],
+            )),
+            s_return(e_var("object")),
+        ])
+        .build()
+}
+
+/// Returns `ReflectionClass::getLazyInitializer()`, null for an object that is not lazy.
+pub(super) fn builtin_reflection_class_get_lazy_initializer_method() -> ClassMethod {
+    use crate::synthetic_class::{e_call, e_null, e_var, method, s_return};
+    let answer = if crate::lazy_object_prelude::enabled() {
+        e_call(crate::lazy_object_prelude::INITIALIZER, vec![e_var("object")])
+    } else {
+        e_null()
+    };
+    method("getLazyInitializer")
+        .param("object", object_type())
+        .returns(TypeExpr::Nullable(Box::new(TypeExpr::Named(Name::unqualified("callable")))))
+        .body(vec![s_return(answer)])
+        .build()
+}
+
 /// Returns a public `ReflectionClass::newLazyGhost()` method backed by eager initialization.
 ///
 /// The AOT object model does not defer property access, so it allocates without invoking the
@@ -396,6 +485,9 @@ pub(super) fn builtin_reflection_class_new_instance_without_constructor_method()
 pub(super) fn builtin_reflection_class_new_lazy_ghost_method() -> ClassMethod {
     let dummy_span = crate::span::Span::dummy();
     let instance = variable_expr("instance", dummy_span);
+    if crate::lazy_object_prelude::enabled() {
+        return lazy_new_ghost_method();
+    }
     ClassMethod {
         type_params: Vec::new(),
         name: "newLazyGhost".to_string(),
@@ -483,6 +575,9 @@ pub(super) fn builtin_reflection_class_reset_as_lazy_method(proxy: bool) -> Clas
     use crate::synthetic_class::{
         e_call, e_method_call, e_not, e_var, method, s_assign, s_expr, s_foreach, s_if, s_try,
     };
+    if !proxy && crate::lazy_object_prelude::enabled() {
+        return lazy_reset_ghost_method();
+    }
     let callback = if proxy { "factory" } else { "initializer" };
     let source = if proxy { "_real" } else { "object" };
     let copy_value = if proxy {
@@ -549,6 +644,9 @@ pub(super) fn builtin_reflection_class_reset_as_lazy_method(proxy: bool) -> Clas
 /// `Symfony\Component\DependencyInjection\ServicesResetter::isInitialized()` calls it on every
 /// service it considers resetting.
 pub(super) fn builtin_reflection_class_is_uninitialized_lazy_object_method() -> ClassMethod {
+    if crate::lazy_object_prelude::enabled() {
+        return lazy_status_method();
+    }
     let dummy_span = crate::span::Span::dummy();
     ClassMethod {
         type_params: Vec::new(),
@@ -582,6 +680,9 @@ pub(super) fn builtin_reflection_class_is_uninitialized_lazy_object_method() -> 
 /// there is nothing left to initialize or to mark. Ghosts of interpreter-declared classes are
 /// genuinely lazy, and the interpreter answers these methods for them before this body is reached.
 pub(super) fn builtin_reflection_class_lazy_object_identity_method(name: &str) -> ClassMethod {
+    if crate::lazy_object_prelude::enabled() {
+        return lazy_force_method(name);
+    }
     let dummy_span = crate::span::Span::dummy();
     ClassMethod {
         type_params: Vec::new(),

@@ -281,7 +281,8 @@ pub fn emit_obj_prop_cast_name(emitter: &mut Emitter) {
             emitter.instruction("add x13, x13, x1, lsl #5");                    // select the 32-byte property descriptor row
             emitter.instruction("ldr x14, [x13, #16]");                         // load the property slot byte offset
             emitter.instruction("add x14, x0, x14");                            // resolve the absolute property slot address
-            emitter.instruction("ldr x15, [x14, #8]");                          // load the slot high word containing the init marker
+            emitter.instruction("ldr x17, [x13, #24]");                         // read the logical tag and native storage flags
+            crate::codegen_support::runtime::reference_cells::resolve_property_payload(emitter, "x14", "x17", "x15", "__rt_obj_prop_cast_name_slot");
             emit_uninit_sentinel_aarch64(emitter, "x16");                       // materialize the typed-property uninitialized sentinel
             emitter.instruction("cmp x15, x16");                                // has this property received a value?
             emitter.instruction("b.eq __rt_obj_prop_cast_name_none");           // PHP omits uninitialized typed properties from casts
@@ -314,9 +315,10 @@ pub fn emit_obj_prop_cast_name(emitter: &mut Emitter) {
             emitter.instruction("add rax, 8");                                  // skip the leading property count word
             emitter.instruction("mov r10, QWORD PTR [rax + 16]");               // load the property slot byte offset
             emitter.instruction("add r10, rdi");                                // resolve the absolute property slot address
-            emitter.instruction("mov r10, QWORD PTR [r10 + 8]");                // load the slot high word containing the init marker
+            emitter.instruction("mov r9, QWORD PTR [rax + 24]");                // read the logical tag and native storage flags
+            crate::codegen_support::runtime::reference_cells::resolve_property_payload(emitter, "r10", "r9", "r11", "__rt_obj_prop_cast_name_slot_x86");
             emitter.instruction("movabs r8, 0x7ffffffffffffffd");               // materialize the typed-property uninitialized sentinel
-            emitter.instruction("cmp r10, r8");                                 // has this property received a value?
+            emitter.instruction("cmp r11, r8");                                 // has this property received a value?
             emitter.instruction("je __rt_obj_prop_cast_name_none_x86");         // PHP omits uninitialized typed properties from casts
             emitter.instruction("mov rdx, QWORD PTR [rax + 8]");                // return the visibility-mangled key length
             emitter.instruction("mov rax, QWORD PTR [rax]");                    // return the visibility-mangled key pointer

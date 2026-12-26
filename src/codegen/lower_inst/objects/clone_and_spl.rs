@@ -20,6 +20,7 @@ pub(in crate::codegen::lower_inst) fn lower_object_clone_shallow(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
 ) -> Result<()> {
+    super::lazy_gate::emit_lazy_clone_gate(ctx, expect_operand(inst, 0)?)?;
     lower_object_clone_shallow_layout(ctx, inst)?;
     emit_eval_clone_adoption(ctx, inst)
 }

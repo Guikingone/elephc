@@ -1310,7 +1310,9 @@ pub(super) fn array_access_runtime_call_result_type(
     expr: &Expr,
 ) -> PhpType {
     let array_ty = ctx.builder.value_php_type(array);
-    if let Some((class_name, _)) = singular_object_class(&array_ty) {
+    // `object` names no class: the value's own class answers at run time, boxed.
+    let class = singular_object_class(&array_ty).filter(|(class_name, _)| !class_name.is_empty());
+    if let Some((class_name, _)) = class {
         return array_access_offset_get_return_type(ctx, class_name)
             .unwrap_or_else(|| fallback_expr_type(expr));
     }

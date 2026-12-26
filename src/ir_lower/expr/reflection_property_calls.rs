@@ -102,6 +102,12 @@ pub(super) fn lower_reflection_property_value_call(
                 expr,
             )
         }
+        // The object may be lazy: the method body exempts the property before it writes.
+        "setrawvaluewithoutlazyinitialization"
+            if ctx.module_declares_function(crate::lazy_object_prelude::TOUCH) =>
+        {
+            None
+        }
         "setrawvalue" | "setrawvaluewithoutlazyinitialization" => {
             if let Some((declaring_class, property, _)) =
                 reflection_property_static_target(ctx, object_expr)

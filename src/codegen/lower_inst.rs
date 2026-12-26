@@ -277,6 +277,7 @@ pub(super) fn lower_instruction(ctx: &mut FunctionContext<'_>, inst_id: InstId) 
         // The block's `cond_br` emits this compare or overflow test and branches on its flags.
         return Ok(());
     }
+    objects::emit_lazy_object_gate(ctx, inst)?;
     // A closure bound to a RUNTIME scope enforces it before its property accesses.
     if matches!(
         inst.op,

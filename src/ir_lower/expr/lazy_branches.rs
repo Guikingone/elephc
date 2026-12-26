@@ -946,7 +946,7 @@ pub(super) fn release_discarded_branch_value(
 ///
 /// The receiver is evaluated once, including factories and coalescing assignments, and pinned
 /// across both method calls. Offsets with side effects still need a separate frozen argument.
-fn lower_array_access_offset_exists_coalesce(
+pub(super) fn lower_array_access_offset_exists_coalesce(
     ctx: &mut LoweringContext<'_, '_>,
     array: &Expr,
     index: &Expr,

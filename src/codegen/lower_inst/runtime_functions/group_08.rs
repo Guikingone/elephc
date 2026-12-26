@@ -49,6 +49,12 @@ pub(super) fn lower(
         RuntimeFnId::ElephcObjectIsEnum => Some({
             crate::codegen::lower_inst::builtins::object_props::lower_object_is_enum(ctx, inst)
         }),
+        RuntimeFnId::ElephcLazyKey => Some({
+            crate::codegen::lower_inst::builtins::object_props::lower_lazy_key(ctx, inst)
+        }),
+        RuntimeFnId::ElephcLazyOp => Some({
+            crate::codegen::lower_inst::builtins::object_props::lower_lazy_op(ctx, inst)
+        }),
         RuntimeFnId::ElephcObjectPropCount => Some({
             crate::codegen::lower_inst::builtins::object_props::lower_object_prop_count(ctx, inst)
         }),

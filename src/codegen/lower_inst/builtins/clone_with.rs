@@ -529,6 +529,7 @@ pub(super) fn emit_property_override_guard(
 
 /// Produces a boxed clone while retiring a temporary box made for a concrete object input.
 fn emit_boxed_shallow_clone(ctx: &mut FunctionContext<'_>, object: ValueId) -> Result<()> {
+    super::super::objects::emit_lazy_clone_gate(ctx, object)?;
     let object_ty = ctx.value_php_type(object)?.codegen_repr();
     match object_ty {
         PhpType::Object(_) => {

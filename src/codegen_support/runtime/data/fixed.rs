@@ -2385,6 +2385,7 @@ pub(crate) fn emit_runtime_data_fixed(
     // `__rt_object_handle_of`, so the printed `#N` and `spl_object_id()` can never
     // disagree. See `runtime::objects::handles` for the pool.
     out.push_str(".globl _vd_object_prefix\n_vd_object_prefix:\n    .ascii \"object(\"\n");
+    out.push_str(".globl _vd_lazy_ghost_prefix\n_vd_lazy_ghost_prefix:\n    .ascii \"lazy ghost \"\n");
     out.push_str(".globl _vd_object_mid\n_vd_object_mid:\n    .ascii \")#\"\n");
     out.push_str(".globl _vd_object_count_open\n_vd_object_count_open:\n    .ascii \" (\"\n");
     // `uninitialized(` opens the line var_dump prints for a typed property read

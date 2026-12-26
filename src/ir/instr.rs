@@ -2059,6 +2059,35 @@ impl Op {
         )
     }
 
+    /// Whether this instruction reads or writes the properties of the object in operand 0, which
+    /// initializes a lazy object first.
+    pub(crate) fn accesses_object_properties(self) -> bool {
+        matches!(
+            self,
+            Op::PropGet
+                | Op::NullsafePropGet
+                | Op::PropGetForWrite
+                | Op::PropSet
+                | Op::PropUnset
+                | Op::PropInitialized
+                | Op::PropIsset
+                | Op::LoadPropRefCell
+                | Op::LoadPropRefCellChecked
+                | Op::BindPropertyRefCell
+                | Op::BindPropRefCell
+                | Op::DynamicPropGet
+                | Op::DynamicPropSet
+                | Op::DynamicPropUnset
+                | Op::DynamicPropRefCell
+        )
+    }
+
+    /// The effects of a property access in a module that can make an object lazy: the access may
+    /// run an arbitrary initializer first.
+    pub(crate) fn lazy_property_access_effects(self) -> Effects {
+        self.default_effects() | Op::IteratorMethodCall.default_effects()
+    }
+
     /// Returns the conservative default effect set for this opcode.
     pub fn default_effects(self) -> Effects {
         use Effects as E;

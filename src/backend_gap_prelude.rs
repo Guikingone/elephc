@@ -1012,6 +1012,10 @@ pub fn inject_if_used(
     let needs_version_compare = usage.references("version_compare");
     // And so is a method call on an unknown receiver whose class declares `__call()` but not the
     // method: the dispatch ladder lists only the classes that declare it.
+    // So is what a lazy object keeps until its first use. The answer is published because the bodies
+    // of the Reflection methods that make and observe lazy objects depend on it.
+    let needs_lazy_objects = crate::lazy_object_prelude::program_makes_lazy_objects(&program);
+    crate::lazy_object_prelude::set_enabled(needs_lazy_objects);
     let needs_magic_call = crate::magic_call_prelude::program_declares_magic_call(&program);
     // Every boxed callable that resolves to nothing raises php's catchable error through one helper.
     let needs_invalid_callback = usage.dynamic_function_call
@@ -1040,6 +1044,7 @@ pub fn inject_if_used(
         && !needs_http_build_query
         && !needs_version_compare
         && !needs_magic_call
+        && !needs_lazy_objects
         && !needs_invalid_callback
         && !inject_randomizer
         && !needs_natural_order
@@ -1182,6 +1187,11 @@ pub fn inject_if_used(
     }
     if needs_version_compare {
         let declarations = crate::version_compare_prelude::declarations();
+        inventory.record_program(BACKEND_GAP_GROUP, &declarations);
+        combined.extend(declarations);
+    }
+    if needs_lazy_objects {
+        let declarations = crate::lazy_object_prelude::declarations();
         inventory.record_program(BACKEND_GAP_GROUP, &declarations);
         combined.extend(declarations);
     }

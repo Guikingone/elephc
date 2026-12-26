@@ -507,6 +507,8 @@ pub enum RuntimeFnId {
     ElephcDiagSuppressed,
     ElephcCloneApplyOne,
     ElephcCloneOverrideReferenceGuard,
+    ElephcLazyKey,
+    ElephcLazyOp,
     ElephcObjectIsEnum,
     ElephcObjectPropCount,
     ElephcObjectPropName,
@@ -2287,7 +2289,11 @@ impl RuntimeFnId {
                         | crate::ir::Effects::MAY_THROW.bits(),
                 )
             }
+            // Releasing a slot can run any destructor.
+            RuntimeFnId::ElephcLazyOp => crate::ir::Effects::all()
+                .difference(crate::ir::Effects::BLOCKING_IO.union(crate::ir::Effects::NETWORK_IO)),
             RuntimeFnId::ElephcObjectIsEnum
+            | RuntimeFnId::ElephcLazyKey
             | RuntimeFnId::ElephcObjectPropCount
             | RuntimeFnId::ElephcObjectPropName
             | RuntimeFnId::SplObjectId => crate::ir::Effects::READS_HEAP,
@@ -4837,6 +4843,8 @@ impl RuntimeFnId {
                 "__elephc_clone_override_reference_guard"
             }
             RuntimeFnId::ElephcObjectIsEnum => "__elephc_object_is_enum",
+            RuntimeFnId::ElephcLazyKey => "__elephc_lazy_key",
+            RuntimeFnId::ElephcLazyOp => "__elephc_lazy_op",
             RuntimeFnId::ElephcObjectPropCount => "__elephc_object_prop_count",
             RuntimeFnId::ElephcObjectPropName => "__elephc_object_prop_name",
             RuntimeFnId::ElephcObjectPropValue => "__elephc_object_prop_value",

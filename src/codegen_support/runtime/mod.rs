@@ -108,6 +108,8 @@ pub(crate) use exceptions::emit_guarded_cleanup_call;
 pub(crate) use exceptions::RELEASE_SLOT_KINDS;
 /// The PHP object-handle pool: binding a handle at allocation and reading one back.
 /// Every object-allocation site in codegen calls `emit_acquire_object_handle`.
+/// php 8.4 lazy objects: the header test and the slot primitives of `lazy_object_prelude`.
+pub(crate) use objects::{emit_branch_unless_lazy, emit_lazy_touch, emit_lazy_touch_in_frame, emit_lazy_touch_result, LazyOp};
 pub(crate) use objects::{
     emit_acquire_object_handle, object_handle_free_slots, object_handle_index_slots,
 };

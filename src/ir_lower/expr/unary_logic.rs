@@ -207,7 +207,7 @@ pub(super) fn lower_throw_expr(ctx: &mut LoweringContext<'_, '_>, inner: &Expr, 
     let value = if transferable {
         value
     } else {
-        crate::ir_lower::ownership::acquire_if_refcounted(ctx, value, Some(inner.span))
+        crate::ir_lower::stmt::retain_thrown_value(ctx, value, inner.span)
     };
     ctx.emit_void(
         Op::ThrowException,

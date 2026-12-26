@@ -25,9 +25,27 @@ pub(super) fn lower_throw(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) {
     let value = if transferable {
         value
     } else {
-        crate::ir_lower::ownership::acquire_if_refcounted(ctx, value, Some(expr.span))
+        retain_thrown_value(ctx, value, expr.span)
     };
     terminate_throw(ctx, value.value);
+}
+
+/// Takes the in-flight reference to a thrown value another owner keeps.
+///
+/// A local whose slot is boxed (`$e = f(); if ($e instanceof Throwable) throw $e;`) is unboxed into
+/// a reference of its own: it is retired once the in-flight one exists. Builder finalization drops
+/// that release when the slot stays concrete, because the load then only borrows from it.
+pub(in crate::ir_lower) fn retain_thrown_value(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    span: Span,
+) -> LoweredValue {
+    let provisional = ctx.value_is_owned_unboxed_local_load(value.value);
+    let retained = crate::ir_lower::ownership::acquire_if_refcounted(ctx, value, Some(span));
+    if provisional && retained.value != value.value {
+        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    }
+    retained
 }
 
 /// Lowers a `try`/`catch` statement into a runtime handler and explicit catch-dispatch blocks.

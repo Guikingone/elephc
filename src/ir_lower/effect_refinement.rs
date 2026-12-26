@@ -96,6 +96,8 @@ struct RefinementContext<'a> {
     parameters: &'a HashMap<String, Vec<CallParameter>>,
     /// True when the runtime eval bridge can register subclasses absent from `classes`.
     has_dynamic_class_barrier: bool,
+    /// True when the module can make an object lazy: a property access may run an initializer.
+    has_lazy_objects: bool,
     /// While a summary is computed, the callee keys it read from `summaries`.
     reads: Option<&'a std::cell::RefCell<Vec<String>>>,
 }
@@ -132,6 +134,7 @@ pub(super) fn refine_module(module: &mut Module) {
         summaries: &summaries,
         parameters: &parameters,
         has_dynamic_class_barrier,
+        has_lazy_objects: module.has_function_named(crate::lazy_object_prelude::TOUCH),
         reads: None,
     };
     for function in &mut module.functions {
@@ -207,6 +210,7 @@ fn fixed_point_summaries(
             summaries: &summaries,
             parameters,
             has_dynamic_class_barrier,
+            has_lazy_objects: module.has_function_named(crate::lazy_object_prelude::TOUCH),
             reads: Some(&recorder),
         };
         for (position, function) in targets.iter().enumerate() {
@@ -332,6 +336,7 @@ fn refine_function(function: &mut Function, context: &RefinementContext<'_>) {
         .iter()
         .map(|instruction| {
             let refinable = instruction.op.allows_effect_refinement()
+                || (context.has_lazy_objects && instruction.op.accesses_object_properties())
                 || function.is_packed_field_access(instruction);
             refinable.then(|| refined_instruction_effects(function, instruction, context))
         })
@@ -350,6 +355,12 @@ fn refined_instruction_effects(
     context: &RefinementContext<'_>,
 ) -> Effects {
     match instruction.op {
+        op if context.has_lazy_objects
+            && op.accesses_object_properties()
+            && !function.is_packed_field_access(instruction) =>
+        {
+            op.lazy_property_access_effects()
+        }
         Op::ArraySet | Op::HashSet | Op::DescriptorArgSet | Op::ArraySetMixedKey => {
             container_stores::effects(function, instruction).unwrap_or(instruction.effects)
         }
@@ -993,6 +1004,7 @@ mod tests {
             summaries: &summaries,
             parameters: &parameters,
             has_dynamic_class_barrier: false,
+            has_lazy_objects: false,
             reads: None,
         };
         for mode in [PropertyFetchMode::Read, PropertyFetchMode::Probe] {
@@ -1040,6 +1052,7 @@ mod tests {
             let index = ClassIndex::new(&classes);
             let context = RefinementContext { data: &data, classes: &classes, index: &index,
                 summaries: &summaries, parameters: &parameters, has_dynamic_class_barrier: false,
+ has_lazy_objects: false,
                 reads: None };
             let store = function.instructions.iter().find(|inst| inst.op == Op::PropSet).unwrap();
             let effects = refined_instruction_effects(&function, store, &context);

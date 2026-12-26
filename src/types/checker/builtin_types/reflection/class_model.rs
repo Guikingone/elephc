@@ -749,6 +749,7 @@ fn builtin_reflection_class_shell() -> FlattenedClass {
             builtin_reflection_class_is_uninitialized_lazy_object_method(),
             builtin_reflection_class_lazy_object_identity_method("initializeLazyObject"),
             builtin_reflection_class_lazy_object_identity_method("markLazyObjectAsInitialized"),
+            builtin_reflection_class_get_lazy_initializer_method(),
             builtin_reflection_class_reset_as_lazy_method(false),
             builtin_reflection_class_reset_as_lazy_method(true),
             builtin_reflection_owner_get_attributes_method("ReflectionClass"),

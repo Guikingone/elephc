@@ -219,7 +219,20 @@ fn builtin_reflection_property_set_method(
     }
     body.push(reflection_property_static_value_guard(method_name, dummy_span));
     body.push(reflection_property_object_required_guard(method_name, dummy_span));
-    body.push(Stmt::new(StmtKind::ExprStmt(store), dummy_span));
+    let store = Stmt::new(StmtKind::ExprStmt(store), dummy_span);
+    if method_name == "setRawValueWithoutLazyInitialization" && crate::lazy_object_prelude::enabled() {
+        use crate::synthetic_class::{e_call, e_int, e_null, e_var, s_assign, s_expr, s_try};
+        // The property leaves the lazy state, then the write runs while the object is held.
+        body.push(s_expr(reflected_property_call(crate::lazy_object_prelude::SKIP)));
+        body.push(s_assign("previous", e_call(crate::lazy_object_prelude::HOLD, vec![e_var("object"), e_int(0)])));
+        body.push(s_try(
+            vec![store],
+            vec![],
+            Some(vec![s_expr(e_call(crate::lazy_object_prelude::HOLD, vec![e_null(), e_var("previous")]))]),
+        ));
+    } else {
+        body.push(store);
+    }
     ClassMethod {
         type_params: Vec::new(),
         name: method_name.to_string(),
@@ -468,6 +481,12 @@ pub(super) fn reflection_dynamic_object_property(object: Expr, span: crate::span
     )
 }
 
+/// `<helper>($object, <declaring class>, <property>)`, the shape the lazy-object helpers take.
+fn reflected_property_call(helper: &str) -> Expr {
+    use crate::synthetic_class::{e_call, e_this_prop, e_var};
+    e_call(helper, vec![e_var("object"), e_this_prop("__class"), e_this_prop("__name")])
+}
+
 /// Returns `ReflectionProperty::isLazy()` for the non-lazy property model elephc supports.
 pub(super) fn builtin_reflection_property_is_lazy_method() -> ClassMethod {
     let dummy_span = crate::span::Span::dummy();
@@ -486,7 +505,14 @@ pub(super) fn builtin_reflection_property_is_lazy_method() -> ClassMethod {
         variadic_type: None,
         return_type: Some(bool_type()),
         by_ref_return: false,
-        body: vec![Stmt::new(StmtKind::Return(false_bool()), dummy_span)],
+        body: vec![Stmt::new(
+            StmtKind::Return(if crate::lazy_object_prelude::enabled() {
+                Some(reflected_property_call(crate::lazy_object_prelude::PROPERTY_IS_LAZY))
+            } else {
+                false_bool()
+            }),
+            dummy_span,
+        )],
         span: dummy_span,
         attributes: Vec::new(),
     }
@@ -552,7 +578,12 @@ pub(super) fn builtin_reflection_property_skip_lazy_initialization_method() -> C
                 },
                 dummy_span,
             ),
-        ],
+        ]
+        .into_iter()
+        .chain(crate::lazy_object_prelude::enabled().then(|| {
+            crate::synthetic_class::s_expr(reflected_property_call(crate::lazy_object_prelude::SKIP))
+        }))
+        .collect(),
         span: dummy_span,
         attributes: Vec::new(),
     }

@@ -99,22 +99,30 @@ pub(crate) fn lower(
     })
 }
 
-/// Whether the program names `WeakMap`, beyond the prelude's own declaration of it.
+/// Built-in containers whose `offsetExists()` a boxed value must be asked: their plain read warns
+/// or throws for a missing key.
+const ARRAY_ACCESS_CONTAINERS: [&str; 10] = [
+    "weakmap", "arrayobject", "arrayiterator", "recursivearrayiterator", "splobjectstorage",
+    "spldoublylinkedlist", "splqueue", "splstack", "splfixedarray", "cachingiterator",
+];
+
+/// Whether the program names a built-in `ArrayAccess` container, beyond a prelude's own
+/// declaration of it.
 ///
 /// `WeakMap` is declared whenever a dynamic `new $name` widens the prelude, and a boxed value can
 /// only hold one when the program names it; `isset` on a boxed value links the eval bridge on its
 /// account, so a program that merely constructs classes by a computed name must not count.
-fn program_names_weak_map(program: &Program, check_result: &CheckResult) -> bool {
-    if !check_result.classes.contains_key("WeakMap") {
-        return false;
-    }
-    let prelude_weak_map = |stmt: &Stmt| {
+fn program_names_array_access_container(program: &Program) -> bool {
+    let prelude_container = |stmt: &Stmt| {
         matches!(&stmt.kind, StmtKind::ClassDecl { name, .. }
-            if name == "WeakMap" || name == "__ElephcWeakMapIterator")
+            if name == "__ElephcWeakMapIterator"
+                || ARRAY_ACCESS_CONTAINERS.contains(&name.to_ascii_lowercase().as_str()))
     };
-    program.iter().filter(|stmt| !prelude_weak_map(stmt)).any(|stmt| {
+    program.iter().filter(|stmt| !prelude_container(stmt)).any(|stmt| {
         let usage = crate::prelude_prune::usage::collect(std::slice::from_ref(stmt));
-        usage.classes.contains("weakmap") || usage.literals.contains("weakmap")
+        ARRAY_ACCESS_CONTAINERS
+            .iter()
+            .any(|class| usage.classes.contains(*class) || usage.literals.contains(*class))
     })
 }
 
@@ -196,8 +204,8 @@ fn lower_on_compiler_stack(
                 || dynamic_code_load
                 || CLASS_FILES_DEFERRED.load(std::sync::atomic::Ordering::Relaxed)),
     );
-    let _program_names_weak_map =
-        super::context::set_program_names_weak_map(program_names_weak_map(program, check_result));
+    let _program_names_container =
+        super::context::set_program_names_container(program_names_array_access_container(program));
     let _closure_param_hints =
         crate::ir_lower::closure_param_hints::install(&check_result.closure_param_hints);
     let _closure_defaults = crate::ir_lower::initializer_reads::install(check_result);

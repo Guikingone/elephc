@@ -365,6 +365,7 @@ arrays::emit_hash_sort_require_scalars(emitter);
     objects::emit_prop_scope_denied(emitter);
     objects::emit_call_object_destructor(emitter);
     objects::emit_shutdown_destructors(emitter);
+    objects::emit_lazy_objects(emitter);
     // PHP `==` walkers: one boxed-Mixed dispatcher plus the array and object
     // recursion it delegates to. Emitted after the object property accessors it calls.
     compare::emit_mixed_loose_eq(emitter);
