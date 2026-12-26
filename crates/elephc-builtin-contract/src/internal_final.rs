@@ -13,10 +13,24 @@
 //!   instead of the class-table flag.
 //! - Names are canonical PHP spellings without a leading separator.
 
-/// Classes php-src declares both `internal` and `final` while elephc declares them in a prelude.
+/// The final internal classes php refuses to create without their constructor: every one whose
+/// objects php builds through a `create_object` handler. A final class without one, such as
+/// `Attribute`, is allowed and stays out. Taken from php 8.5 with every bundled extension loaded.
 pub const INTERNAL_FINAL_CLASSES: &[&str] = &[
-    "FTP\\Connection",
-    "Uri\\Rfc3986\\Uri", "Uri\\WhatWg\\Url", "PgSql\\Connection", "PgSql\\Result", "PgSql\\Lob",
+    "__PHP_Incomplete_Class", "AddressInfo", "BcMath\\Number", "Closure", "CurlHandle",
+    "CurlMultiHandle", "CurlShareHandle", "CurlSharePersistentHandle", "Dba\\Connection",
+    "DeflateContext", "Dom\\HTMLDocument", "Dom\\TokenList", "Dom\\XMLDocument", "Dom\\XPath",
+    "DOMException", "FFI", "FFI\\CData", "FFI\\CType", "FFI\\ParserException", "Fiber",
+    "FiberError", "FTP\\Connection", "GdFont", "GdImage", "Generator", "GMP", "HashContext",
+    "InflateContext", "InternalIterator", "IntlListFormatter", "LDAP\\Connection", "LDAP\\Result",
+    "LDAP\\ResultEntry", "mysqli_driver", "mysqli_sql_exception", "mysqli_warning",
+    "OpenSSLAsymmetricKey", "OpenSSLCertificate", "OpenSSLCertificateSigningRequest", "PDORow",
+    "PgSql\\Connection", "PgSql\\Lob", "PgSql\\Result", "Random\\Engine\\Mt19937",
+    "Random\\Engine\\PcgOneseq128XslRr64", "Random\\Engine\\Secure",
+    "Random\\Engine\\Xoshiro256StarStar", "Random\\Randomizer", "ReflectionFiber",
+    "ReflectionGenerator", "ReflectionReference", "Shmop", "Soap\\Sdl", "Soap\\Url", "Socket",
+    "SysvMessageQueue", "SysvSemaphore", "SysvSharedMemory", "tidyNode", "Uri\\Rfc3986\\Uri",
+    "Uri\\WhatWg\\Url", "WeakMap", "WeakReference", "XMLParser",
 ];
 
 /// Classes php-src declares both `internal` and `readonly` while elephc declares them in a

@@ -288,10 +288,8 @@ pub(super) fn dynamic_new_without_constructor_candidate(
     if (class_info.is_abstract && !native_factory) || ctx.module.enum_infos.contains_key(class_name) {
         return Ok(None);
     }
-    if class_name != "stdClass" && known_dynamic_new_builtin_class_names().contains(&class_name) {
-        return Ok(None);
-    }
-    if class_name == "SplFixedArray" || is_spl_doubly_linked_list_family(class_name) {
+    // The miss path refuses these (`constructorless_refusals`).
+    if !native_factory && elephc_builtin_contract::INTERNAL_FINAL_CLASSES.contains(&class_name) {
         return Ok(None);
     }
     if !(native_factory && class_info.is_abstract)

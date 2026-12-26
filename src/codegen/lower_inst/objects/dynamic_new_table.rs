@@ -44,8 +44,16 @@ fn disabled() -> bool {
 }
 
 /// Whether one candidate can be described by a table record.
-fn eligible(_ctx: &FunctionContext<'_>, candidate: &DynamicNewCandidate, _container_form: bool) -> bool {
+fn eligible(candidate: &DynamicNewCandidate, container_form: bool) -> bool {
     if candidate.class_name == "stdClass" {
+        return false;
+    }
+    // Without a constructor the runtime-backed SPL payloads come from their own allocators, which
+    // leave them empty instead of zero-filled.
+    if !container_form
+        && (candidate.class_name == "SplFixedArray"
+            || is_spl_doubly_linked_list_family(&candidate.class_name))
+    {
         return false;
     }
     // A class whose defaults need its EIR initializer thunk runs that thunk from the tail's
@@ -53,8 +61,7 @@ fn eligible(_ctx: &FunctionContext<'_>, candidate: &DynamicNewCandidate, _contai
     // A Throwable records the file and line of the `new` that built it, which the tail knows (it
     // is emitted at the site): the record's Throwable flag makes the constructor form write them.
     // The constructorless form never recorded a creation site and still does not.
-    // The SPL storage classes take the ordinary allocation in both forms (the container form
-    // routes them through the generic arm, and the constructorless arm treats them like any class).
+    // The SPL storage classes take the ordinary allocation in the container form.
     true
 }
 
@@ -62,7 +69,6 @@ fn eligible(_ctx: &FunctionContext<'_>, candidate: &DynamicNewCandidate, _contai
 ///
 /// Returns `None` (everything stays an arm) when the switch is off or too few classes qualify.
 pub(super) fn split_table_candidates(
-    ctx: &FunctionContext<'_>,
     candidates: Vec<DynamicNewCandidate>,
     container_form: bool,
 ) -> (Vec<DynamicNewCandidate>, Vec<DynamicNewCandidate>) {
@@ -71,14 +77,14 @@ pub(super) fn split_table_candidates(
     }
     let eligible_count = candidates
         .iter()
-        .filter(|candidate| eligible(ctx, candidate, container_form))
+        .filter(|candidate| eligible(candidate, container_form))
         .count();
     if eligible_count < MIN_TABLE_CLASSES {
         return (Vec::new(), candidates);
     }
     candidates
         .into_iter()
-        .partition(|candidate| eligible(ctx, candidate, container_form))
+        .partition(|candidate| eligible(candidate, container_form))
 }
 
 /// Builds the record table and returns its label.

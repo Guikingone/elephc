@@ -103,6 +103,8 @@ mod reflection_functions;
 mod reflection_materialized_slots;
 #[path = "oop/reflection_methods.rs"]
 mod reflection_methods;
+#[path = "oop/constructorless_natives.rs"]
+mod constructorless_natives;
 #[path = "oop/reflection_construction.rs"]
 mod reflection_construction;
 #[path = "oop/reflection_regressions.rs"]

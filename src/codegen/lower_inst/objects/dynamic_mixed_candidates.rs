@@ -155,7 +155,11 @@ pub(super) fn dynamic_new_without_constructor_mixed_candidates(
     let mut sorted_classes = ctx.module.class_infos.iter().collect::<Vec<_>>();
     sorted_classes.sort_by_key(|(_, class_info)| class_info.class_id);
     for (class_name, class_info) in sorted_classes {
-        if !is_dynamic_new_mixed_aot_candidate(class_name) {
+        // Without a constructor to call, a native class only needs its metadata: the containers
+        // the constructor path leaves to the runtime registry are allocated here too.
+        if !is_dynamic_new_mixed_aot_candidate(class_name)
+            && !crate::codegen::runtime_metadata::is_dynamic_new_mixed_metadata_candidate(class_name)
+        {
             continue;
         }
         if let Some(candidate) =
@@ -934,6 +938,12 @@ pub(super) fn emit_dynamic_new_without_constructor_mixed_candidate(
             &PhpType::Object(candidate.class_name.clone()),
         );
         return ctx.store_result_value(result);
+    }
+    if candidate.class_name == "SplFixedArray" {
+        return emit_dynamic_new_mixed_spl_fixed_array_candidate(ctx, candidate.class_id, &[], result);
+    }
+    if is_spl_doubly_linked_list_family(&candidate.class_name) {
+        return emit_dynamic_new_mixed_spl_dll_candidate(ctx, candidate.class_id, result);
     }
     let defaults = emit_class_instance_allocation(
         ctx,

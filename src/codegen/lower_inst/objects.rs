@@ -29,7 +29,6 @@ use crate::intrinsics::IntrinsicCall;
 use crate::ir::{
     Immediate, Instruction, LocalSlotId, Op, PropertyFetchMode, ValueDef, ValueId,
 };
-use crate::codegen_support::dynamic_new::known_dynamic_new_builtin_class_names;
 use crate::names::{label_fragment, method_symbol, php_symbol_key};
 use crate::parser::ast::Visibility;
 use crate::types::{ClassInfo, InterfaceInfo, PhpType, ScalarWidth};

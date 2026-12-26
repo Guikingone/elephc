@@ -41,9 +41,9 @@ pub(super) fn insert_class(class_map: &mut HashMap<String, FlattenedClass>) {
 /// Builds the property list for multiple iterator.
 fn multiple_iterator_properties() -> Vec<ClassProperty> {
     vec![
-        storage_property("iterators", array_type()),
-        storage_property("infos", array_type()),
-        storage_property("flags", TypeExpr::Int),
+        storage_property_default("iterators", array_type(), empty_array_expr()),
+        storage_property_default("infos", array_type(), empty_array_expr()),
+        storage_property_default("flags", TypeExpr::Int, int_expr(0)),
     ]
 }
 

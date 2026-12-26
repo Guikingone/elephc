@@ -45,9 +45,9 @@ pub(super) fn insert_class(class_map: &mut HashMap<String, FlattenedClass>) {
 /// Returns hidden storage properties for objects, attached info values, and cursor position.
 fn spl_object_storage_properties() -> Vec<ClassProperty> {
     vec![
-        protected_storage_property("objects", array_type()),
-        protected_storage_property("infos", array_type()),
-        protected_storage_property("position", TypeExpr::Int),
+        protected_storage_property_default("objects", array_type(), empty_array_expr()),
+        protected_storage_property_default("infos", array_type(), empty_array_expr()),
+        protected_storage_property_default("position", TypeExpr::Int, int_expr(0)),
     ]
 }
 

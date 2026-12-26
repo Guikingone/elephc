@@ -69,7 +69,7 @@ impl Checker {
         for (name, _) in declared_functions(program) {
             let key = self
                 .canonical_function_name_folded(name)
-                .unwrap_or_else(|| name.clone());
+                .unwrap_or_else(|| name.to_string());
             let Some(decl) = self.fn_decls.get(&key) else {
                 continue;
             };
@@ -257,7 +257,7 @@ impl Checker {
         for (name, _) in declared_functions(program) {
             let key = self
                 .canonical_function_name_folded(name)
-                .unwrap_or_else(|| name.clone());
+                .unwrap_or_else(|| name.to_string());
             if !names.contains(&php_symbol_key(name.trim_start_matches('\\'))) {
                 continue;
             }
@@ -348,7 +348,7 @@ impl Checker {
         for (name, _) in declared_functions(program) {
             let key = self
                 .canonical_function_name_folded(name)
-                .unwrap_or_else(|| name.clone());
+                .unwrap_or_else(|| name.to_string());
             let Some(decl) = self.fn_decls.get(&key) else {
                 continue;
             };

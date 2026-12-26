@@ -97,7 +97,7 @@ pub(super) fn insert_classes(class_map: &mut HashMap<String, FlattenedClass>) {
 
 /// Returns the hidden per-instance storage fields used by `SplHeap`.
 fn spl_heap_properties() -> Vec<ClassProperty> {
-    vec![protected_storage_property("values", array_type())]
+    vec![protected_storage_property_default("values", array_type(), empty_array_expr())]
 }
 
 /// Returns public and protected methods for the abstract `SplHeap` base class.
@@ -328,9 +328,9 @@ fn spl_min_heap_compare_method() -> ClassMethod {
 /// Returns the hidden storage fields used by `SplPriorityQueue`.
 fn spl_priority_queue_properties() -> Vec<ClassProperty> {
     vec![
-        protected_storage_property("values", array_type()),
-        protected_storage_property("priorities", array_type()),
-        protected_storage_property("extractFlags", TypeExpr::Int),
+        protected_storage_property_default("values", array_type(), empty_array_expr()),
+        protected_storage_property_default("priorities", array_type(), empty_array_expr()),
+        protected_storage_property_default("extractFlags", TypeExpr::Int, int_expr(1)),
     ]
 }
 

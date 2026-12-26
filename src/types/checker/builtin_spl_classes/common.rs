@@ -101,6 +101,17 @@ pub(super) fn protected_storage_property(name: &str, type_expr: TypeExpr) -> Cla
     storage_property_with_visibility(name, Some(type_expr), None, Visibility::Protected)
 }
 
+/// A protected storage property that starts at `default`, as php's object creation sets it: a
+/// subclass that never calls the parent constructor, or an object built by
+/// `newInstanceWithoutConstructor()`, then works like an empty container.
+pub(super) fn protected_storage_property_default(
+    name: &str,
+    type_expr: TypeExpr,
+    default: Expr,
+) -> ClassProperty {
+    storage_property_with_visibility(name, Some(type_expr), Some(default), Visibility::Protected)
+}
+
 /// Provides the Storage property default helper used by the common module.
 pub(super) fn storage_property_default(name: &str, type_expr: TypeExpr, default: Expr) -> ClassProperty {
     storage_property_with_default(name, type_expr, Some(default))

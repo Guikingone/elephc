@@ -105,10 +105,10 @@ fn spl_empty_iterator_methods() -> Vec<ClassMethod> {
 /// Builds the property list for array iterator.
 fn array_iterator_properties() -> Vec<ClassProperty> {
     vec![
-        protected_storage_property("keys", array_type()),
-        protected_storage_property("values", array_type()),
-        protected_storage_property("position", TypeExpr::Int),
-        protected_storage_property("flags", TypeExpr::Int),
+        protected_storage_property_default("keys", array_type(), empty_array_expr()),
+        protected_storage_property_default("values", array_type(), empty_array_expr()),
+        protected_storage_property_default("position", TypeExpr::Int, int_expr(0)),
+        protected_storage_property_default("flags", TypeExpr::Int, int_expr(0)),
         // The `ArrayObject` this iterator was handed by `getIterator()`: php iterates its live
         // storage, so `rewind()` re-reads it.
         storage_property_with_visibility(
@@ -130,8 +130,8 @@ fn array_object_properties() -> Vec<ClassProperty> {
     vec![
         // php's own `array`, packed or hash: the synthetic `array_type()` is a list ABI that
         // would read every string key as `0`.
-        storage_property("storage", named_type("array")),
-        storage_property("flags", TypeExpr::Int),
+        storage_property_default("storage", named_type("array"), empty_array_expr()),
+        storage_property_default("flags", TypeExpr::Int, int_expr(0)),
     ]
 }
 
