@@ -79,13 +79,15 @@ fn test_php_parity_date_internal_properties() {
     );
 }
 
-/// The include frame of a trace has php's keys in php's order.
+/// The include frame of a trace has php's keys in php's order, and names its path only when a
+/// function called from the included file is above it.
 #[test]
 fn test_php_parity_include_frame_key_order() {
     let out = compile_and_run_files(
         &[
             ("main.php", include_str!("../../fixtures/php_parity/include_frame_key_order.php")),
             ("thrower.php", "<?php throw new Exception(\"q\");"),
+            ("nested_thrower.php", "<?php function raise(): void { throw new Exception(\"q\"); } raise();"),
         ],
         "main.php",
     );

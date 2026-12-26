@@ -1,2 +1,6 @@
 file,line,function
 file,line,function,args
+file,line,function,args
+file,line,args,function
+file,line,function,args
+nested_thrower.php
