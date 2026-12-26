@@ -149,11 +149,20 @@ pub(super) fn reflection_class_property_names(
     if is_reflection_enum(ctx, class_name) {
         push_unique_property_name("name", &mut names, &mut seen);
     }
+    // A subclass inherits the storage of an internal parent, which php does not expose there either.
+    let declaring = |name: &str| {
+        info.property_declaring_classes
+            .get(name)
+            .or_else(|| info.static_property_declaring_classes.get(name))
+            .map(String::as_str)
+    };
     for name in &info.reflection_properties {
         if (name.starts_with("__elephc_")
             && crate::uri_prelude::is_internal_uri_class(class_name))
-            || elephc_builtin_contract::lookup_class(class_name)
-                .is_some_and(|class| class.property_is_hidden(name))
+            || [Some(class_name), declaring(name)].into_iter().flatten().any(|owner| {
+                elephc_builtin_contract::lookup_class(owner)
+                    .is_some_and(|class| class.property_is_hidden(name))
+            })
         {
             continue;
         }

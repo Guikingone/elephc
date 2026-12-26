@@ -104,7 +104,18 @@ pub(super) fn reflection_class_property_names_for_filter(
     filter: Option<i64>,
 ) -> Option<Vec<String>> {
     let class_info = ctx.classes.get(class_name.trim_start_matches('\\'))?;
-    let contract = elephc_builtin_contract::lookup_class(class_name);
+    // A subclass inherits the storage of an internal parent, which php does not expose either.
+    let hidden = |name: &str| {
+        let declaring = class_info
+            .property_declaring_classes
+            .get(name)
+            .or_else(|| class_info.static_property_declaring_classes.get(name))
+            .map(String::as_str);
+        [Some(class_name), declaring].into_iter().flatten().any(|owner| {
+            elephc_builtin_contract::lookup_class(owner)
+                .is_some_and(|class| class.property_is_hidden(name))
+        })
+    };
     Some(
         class_info
             .reflection_properties
@@ -112,7 +123,7 @@ pub(super) fn reflection_class_property_names_for_filter(
             .filter(|name| {
                 (!name.starts_with("__elephc_")
                     || !crate::uri_prelude::is_internal_uri_class(class_name))
-                    && contract.is_none_or(|class| !class.property_is_hidden(name))
+                    && !hidden(name)
                     && reflection_property_matches_filter(class_info, name, filter)
             })
             .cloned()
