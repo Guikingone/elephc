@@ -1052,6 +1052,11 @@ impl Checker {
             let Some((param_name, param_ty)) = sig.params.get(index) else {
                 break;
             };
+            // The variadic slot holds the collected list, whose type no single argument has: the
+            // ordinary call check compares each one with the declared element type.
+            if sig.variadic.is_some() && index + 1 >= sig.params.len() {
+                break;
+            }
             // A by-reference parameter binds storage rather than a value, and a spread has no
             // single argument type to compare; both stay with the strict path.
             if sig.ref_params.get(index).copied().unwrap_or(false)

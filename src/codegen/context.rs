@@ -223,6 +223,9 @@ pub(crate) struct FunctionContext<'a> {
     /// slot an ancestor declares and a descendant hides resolves to the bound scope's own.
     pub(super) scope_override: Option<&'a str>,
     current_inst_promoted_ref_cells: HashSet<LocalSlotId>,
+    /// Set while the frame reader is emitted: it runs while the frame is suspended at any
+    /// instruction, so a slot's representation cannot come from the last one lowered.
+    reads_suspended_frame: bool,
     try_handler_offsets: HashMap<i64, usize>,
     exception_guard_offsets: HashMap<ValueId, usize>,
     /// Frame cell of the matched runtime-name property row, when the body has such an access.
@@ -486,6 +489,7 @@ impl<'a> FunctionContext<'a> {
             current_inst: None,
             scope_override: None,
             current_inst_promoted_ref_cells: HashSet::default(),
+            reads_suspended_frame: false,
             try_handler_offsets: layout.try_handler_offsets,
             exception_guard_offsets: layout.exception_guard_offsets,
             dyn_row_cell: layout.dyn_row_cell,
@@ -1166,6 +1170,15 @@ impl<'a> FunctionContext<'a> {
         false
     }
 
+    /// Starts or ends the emission of the callback that reads this frame while it is suspended.
+    ///
+    /// During it a slot that a path can turn into a reference cell is read through its runtime
+    /// state word: a trace taken after `$listener($event, $name)` made `$name` a cell listed the
+    /// cell's address as the argument, which printed as an empty string.
+    pub(super) fn set_reads_suspended_frame(&mut self, reads: bool) {
+        self.reads_suspended_frame = reads;
+    }
+
     /// Selects the EIR instruction whose CFG-local representation facts codegen must use.
     pub(super) fn begin_instruction(&mut self, inst: InstId) {
         self.current_inst = Some(inst);
@@ -1402,6 +1415,17 @@ impl<'a> FunctionContext<'a> {
 
     /// Classifies the slot as raw, definitely ref-cell, or path-dependent at this instruction.
     fn local_slot_representation(&self, slot: LocalSlotId) -> LocalSlotRepresentation {
+        if self.reads_suspended_frame {
+            return if self.ref_cell_state_offset(slot).is_some() {
+                LocalSlotRepresentation::Dynamic
+            } else if self.is_by_ref_param_slot(slot)
+                || self.local_analysis.ever_stores_ref_cell_pointer(slot)
+            {
+                LocalSlotRepresentation::RefCell
+            } else {
+                LocalSlotRepresentation::Raw
+            };
+        }
         if self.current_inst_promoted_ref_cells.contains(&slot)
             || (self.is_by_ref_param_slot(slot)
                 && !self.local_analysis.has_dynamic_ref_cell_state(slot))
@@ -2510,7 +2534,8 @@ impl<'a> FunctionContext<'a> {
     /// the function signature. Other promoted locals use their final frame storage shape for
     /// both representations.
     pub(super) fn ref_cell_payload_type(&self, slot: LocalSlotId) -> Result<PhpType> {
-        if let Some(ty) = self.current_inst.and_then(|inst|
+        let inst = self.current_inst.filter(|_| !self.reads_suspended_frame);
+        if let Some(ty) = inst.and_then(|inst|
             self.local_analysis.ref_cell_payload_type_before_inst(inst, slot)) {
             return Ok(ty.clone());
         }

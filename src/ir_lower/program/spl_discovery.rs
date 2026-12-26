@@ -139,6 +139,12 @@ pub(super) struct SplScanProgress {
     tables: [usize; 7],
     /// The eval-bridge surface is a function of the class table alone: pushed once.
     bridge_pushed: bool,
+    /// Whether a scanned body calls a method whose name or receiver only run time knows.
+    computed_method_call: bool,
+    /// Classes the scanned bodies create.
+    created: std::collections::BTreeSet<String>,
+    /// The classes of `created` whose every builtin SPL method was already pushed.
+    created_opened: std::collections::BTreeSet<String>,
 }
 
 /// The module's body tables, in a fixed order.
@@ -200,6 +206,20 @@ pub(super) fn referenced_builtin_spl_methods(
     for function in new_bodies {
         for inst in &function.instructions {
             match inst.op {
+                Op::CallableDescriptorInvoke => {
+                    // `$object->$name()` is an invocation of the array `[$object, $name]`: the
+                    // instruction names no method, so nothing below can record one.
+                    progress.computed_method_call |= inst
+                        .operands
+                        .first()
+                        .and_then(|callable| function.value(*callable))
+                        .is_some_and(|callable| {
+                            matches!(
+                                callable.php_type.codegen_repr(),
+                                PhpType::Array(_) | PhpType::Mixed | PhpType::Union(_)
+                            )
+                        });
+                }
                 // A `clone` may reach a Throwable, whose `__clone()` throws php's uncloneable
                 // `Error`: the vtable slot must hold that body when the program clones anything.
                 Op::MixedClone | Op::ObjectCloneShallow => {
@@ -242,6 +262,7 @@ pub(super) fn referenced_builtin_spl_methods(
                 }
                 Op::ObjectNew => {
                     if let Some(class_name) = class_data_name(module, inst) {
+                        progress.created.insert(class_name.trim_start_matches('\\').to_string());
                         let construct_key = php_method_key("__construct");
                         push_supported_builtin_spl_method_for_receiver(
                             &mut methods,
@@ -256,6 +277,8 @@ pub(super) fn referenced_builtin_spl_methods(
                     if let Some((fallback_class, required_parent)) =
                         dynamic_object_new_metadata_names(module, inst)
                     {
+                        progress.created.insert(required_parent.to_string());
+                        progress.created.insert(fallback_class.to_string());
                         let construct_key = php_method_key("__construct");
                         if is_supported_builtin_spl_method(fallback_class, &construct_key) {
                             methods.push((fallback_class.to_string(), construct_key.clone()));
@@ -387,6 +410,27 @@ pub(super) fn referenced_builtin_spl_methods(
             }
             push_builtin_spl_metadata_methods(&mut methods, module, class_name);
         }
+    }
+    if dynamic_new_mixed || dynamic_new_without_constructor_mixed {
+        progress.created.extend(
+            module
+                .class_infos
+                .keys()
+                .filter(|class_name| is_dynamic_new_mixed_metadata_candidate(class_name))
+                .cloned(),
+        );
+    }
+    // A computed method name can reach every method of an object the program creates. Without its
+    // body the method has no row in the callable tables, and the call ends as an undefined method.
+    if progress.computed_method_call {
+        for class_name in progress.created.difference(&progress.created_opened) {
+            let Some(info) = module.class_infos.get(class_name) else { continue };
+            // The compiler's own hooks are no php method: a program cannot name them.
+            for method_key in info.methods.keys().filter(|key| !key.starts_with("__elephc_")) {
+                push_supported_builtin_spl_method_for_receiver(&mut methods, module, class_name, method_key);
+            }
+        }
+        progress.created_opened = progress.created.clone();
     }
     if !mixed_method_keys.is_empty() {
         for (candidate_class, class_info) in &module.class_infos {

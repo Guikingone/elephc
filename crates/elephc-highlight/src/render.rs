@@ -136,6 +136,9 @@ struct Scanner<'a> {
     last: Class,
     /// Whether the scanner is inside a `<?php … ?>` block.
     in_php: bool,
+    /// Whether the last token was `->` or `?->`: the next label is then a member name, `T_STRING`
+    /// even when it spells a keyword. Whitespace and comments keep the state, as in the Zend lexer.
+    after_arrow: bool,
     /// Runs produced by a construct that spans several token classes, consumed before the next scan.
     pending: VecDeque<Run>,
 }
@@ -143,7 +146,7 @@ struct Scanner<'a> {
 impl<'a> Scanner<'a> {
     /// Creates a scanner that starts in inline-HTML mode like the Zend lexer.
     fn new(source: &'a [u8]) -> Self {
-        Self { source, pos: 0, last: Class::InlineHtml, in_php: false, pending: VecDeque::new() }
+        Self { source, pos: 0, last: Class::InlineHtml, in_php: false, after_arrow: false, pending: VecDeque::new() }
     }
 
     /// Returns the next coloured run, or `None` at end of input.
@@ -168,6 +171,9 @@ impl<'a> Scanner<'a> {
         }
         self.pending.push_back((class, start, end));
         self.last = class;
+        if class != Class::Comment && !self.source[start..end].iter().all(u8::is_ascii_whitespace) {
+            self.after_arrow = class == Class::Green && self.source[start..end].ends_with(b"->");
+        }
     }
 
     /// Emits the HTML run before the next PHP open tag, then the tag itself.
@@ -341,7 +347,7 @@ impl<'a> Scanner<'a> {
             }
             let word = &self.source[start..cursor];
             // `yield from` is one `T_YIELD_FROM` token spanning the gap between the two words.
-            if !qualified && word.eq_ignore_ascii_case(b"yield") {
+            if !qualified && !self.after_arrow && word.eq_ignore_ascii_case(b"yield") {
                 if let Some(end) = self.scan_yield_from(cursor) {
                     self.pos = end;
                     self.push(Class::Green, start, end);
@@ -350,7 +356,7 @@ impl<'a> Scanner<'a> {
             }
             let is_keyword = KEYWORDS.iter().any(|keyword| word.eq_ignore_ascii_case(keyword.as_bytes()))
                 || (word.eq_ignore_ascii_case(b"enum") && self.enum_keyword_follows(cursor));
-            let class = if !qualified && is_keyword {
+            let class = if !qualified && is_keyword && !self.after_arrow {
                 Class::Green
             } else {
                 Class::Blue
@@ -855,6 +861,13 @@ mod tests {
         assert_eq!(rendered(r"<?php yield from f();"), r#"<pre><code style="color: #000000"><span style="color: #0000BB">&lt;?php </span><span style="color: #007700">yield from </span><span style="color: #0000BB">f</span><span style="color: #007700">();</span></code></pre>"#);
         assert_eq!(rendered(r"<?php yield /*c*/ from f();"), r#"<pre><code style="color: #000000"><span style="color: #0000BB">&lt;?php </span><span style="color: #007700">yield /*c*/ from </span><span style="color: #0000BB">f</span><span style="color: #007700">();</span></code></pre>"#);
         assert_eq!(rendered(r"<?php enum(1); yield fromx;"), r#"<pre><code style="color: #000000"><span style="color: #0000BB">&lt;?php enum</span><span style="color: #007700">(</span><span style="color: #0000BB">1</span><span style="color: #007700">); yield </span><span style="color: #0000BB">fromx</span><span style="color: #007700">;</span></code></pre>"#);
+    }
+
+    /// A member name after `->` or `?->` is painted as a name even when it spells a keyword.
+    /// Oracle: `php -r 'echo highlight_string(...);'`.
+    #[test]
+    fn matches_php_for_keyword_member_names() {
+        assert_eq!(rendered(r"<?php $a->class; $a?->  list(1); $a::class; $a->/*x*/new;"), r#"<pre><code style="color: #000000"><span style="color: #0000BB">&lt;?php $a</span><span style="color: #007700">-&gt;</span><span style="color: #0000BB">class</span><span style="color: #007700">; </span><span style="color: #0000BB">$a</span><span style="color: #007700">?-&gt;  </span><span style="color: #0000BB">list</span><span style="color: #007700">(</span><span style="color: #0000BB">1</span><span style="color: #007700">); </span><span style="color: #0000BB">$a</span><span style="color: #007700">::class; </span><span style="color: #0000BB">$a</span><span style="color: #007700">-&gt;</span><span style="color: #FF8000">/*x*/</span><span style="color: #0000BB">new</span><span style="color: #007700">;</span></code></pre>"#);
     }
 
     /// Oracle: `php -r 'echo highlight_string(...);'`.

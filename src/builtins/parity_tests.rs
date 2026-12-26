@@ -126,7 +126,7 @@ fn injected_prelude_programs() -> Vec<(&'static str, crate::parser::ast::Program
         (
             "version_prelude",
             crate::version_prelude::version_declarations(
-                &["zend_version", "php_sapi_name", "ini_restore", "uniqid", "get_debug_type", "socket_set_timeout"],
+                &["zend_version", "php_sapi_name", "ini_restore", "uniqid", "get_debug_type", "socket_set_timeout", "ignore_user_abort", "connection_aborted", "connection_status"],
                 crate::web_prelude::PhpVersion::Php85,
                 true,
             ),

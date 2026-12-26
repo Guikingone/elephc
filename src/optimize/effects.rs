@@ -853,20 +853,31 @@ fn collect_declared_names(program: &[Stmt], out: &mut HashSet<String>) {
     }
 }
 
-/// Collects every class, interface, trait, and enum constant declared in `program`.
+/// Collects every class, interface, trait, and enum constant declared in `program`, at any
+/// statement depth. The first read of any case or constant of a backed enum evaluates all of
+/// them, so each of its names also carries the initializers of the others.
 fn collect_class_constants(program: &[Stmt], out: &mut Vec<(String, Expr)>) {
-    for statement in program {
+    crate::parser::ast::visit::walk_nodes(program, &mut |node| {
+        let crate::parser::ast::visit::Node::Stmt(statement) = node else { return };
         match &statement.kind {
             StmtKind::ClassDecl { constants, .. }
             | StmtKind::InterfaceDecl { constants, .. }
-            | StmtKind::TraitDecl { constants, .. }
-            | StmtKind::EnumDecl { constants, .. } => {
+            | StmtKind::TraitDecl { constants, .. } => {
                 out.extend(constants.iter().map(|constant| (constant.name.clone(), constant.value.clone())));
             }
-            StmtKind::NamespaceBlock { body, .. } => collect_class_constants(body, out),
+            StmtKind::EnumDecl { constants, cases, .. } => {
+                let names: Vec<&String> =
+                    constants.iter().map(|constant| &constant.name).chain(cases.iter().map(|case| &case.name)).collect();
+                let values = constants.iter().map(|constant| &constant.value)
+                    .chain(cases.iter().filter_map(|case| case.value.as_ref()))
+                    .filter(|value| !matches!(value.kind, ExprKind::StringLiteral(_) | ExprKind::IntLiteral(_)));
+                for value in values {
+                    out.extend(names.iter().map(|name| ((*name).clone(), value.clone())));
+                }
+            }
             _ => {}
         }
-    }
+    });
 }
 
 /// Reports whether a constant initializer reads a deprecated global or builtin class constant,

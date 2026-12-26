@@ -45,7 +45,7 @@ pub(crate) fn lower_class_relation(
     let target_ty = ctx.value_php_type(target_value)?;
     let runtime_target = match target_ty.codegen_repr() {
         PhpType::Str => optional_const_string_operand(ctx, target_value)?.is_none(),
-        PhpType::Mixed => true,
+        PhpType::Mixed | PhpType::Callable => true,
         PhpType::Object(class_name) => lookup_class_name(ctx, &class_name).is_none(),
         _ => false,
     };
@@ -155,6 +155,7 @@ fn materialize_runtime_relation_target_name(
             let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
             ctx.load_string_value_to_regs(target, ptr_reg, len_reg)?;
         }
+        PhpType::Callable => load_closure_class_name(ctx),
         PhpType::Mixed => materialize_gradual_relation_target_name(ctx, target, name)?,
         other => {
             return Err(CodegenIrError::unsupported(format!(
@@ -166,6 +167,15 @@ fn materialize_runtime_relation_target_name(
     Ok(())
 }
 
+/// Loads the class name `Closure` as a string result: a closure value is a callable descriptor,
+/// which has no class id to look up.
+fn load_closure_class_name(ctx: &mut FunctionContext<'_>) {
+    let (label, len) = ctx.data.add_string(b"Closure");
+    let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    abi::emit_symbol_address(ctx.emitter, ptr_reg, &label);
+    abi::emit_load_int_immediate(ctx.emitter, len_reg, len as i64);
+}
+
 /// Unboxes a gradual class-relation target and accepts only runtime object or string payloads.
 fn materialize_gradual_relation_target_name(
     ctx: &mut FunctionContext<'_>,
@@ -174,6 +184,7 @@ fn materialize_gradual_relation_target_name(
 ) -> Result<()> {
     let object_label = ctx.next_label("class_relation_dynamic_object");
     let string_label = ctx.next_label("class_relation_dynamic_string");
+    let closure_label = ctx.next_label("class_relation_dynamic_closure");
     let ready_label = ctx.next_label("class_relation_dynamic_target_ready");
     ctx.load_value_to_result(target)?;
     abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
@@ -183,12 +194,16 @@ fn materialize_gradual_relation_target_name(
             ctx.emitter.instruction(&format!("b.eq {}", object_label));
             ctx.emitter.instruction("cmp x0, #1");                              // boxed string targets already carry a class-like name
             ctx.emitter.instruction(&format!("b.eq {}", string_label));
+            ctx.emitter.instruction("cmp x0, #10");                             // a boxed callable descriptor is php's Closure object
+            ctx.emitter.instruction(&format!("b.eq {}", closure_label));        // answer for the Closure class
         }
         Arch::X86_64 => {
             ctx.emitter.instruction("cmp rax, 6");                              // boxed object targets resolve through their runtime class id
             ctx.emitter.instruction(&format!("je {}", object_label));
             ctx.emitter.instruction("cmp rax, 1");                              // boxed string targets already carry a class-like name
             ctx.emitter.instruction(&format!("je {}", string_label));
+            ctx.emitter.instruction("cmp rax, 10");                             // a boxed callable descriptor is php's Closure object
+            ctx.emitter.instruction(&format!("je {}", closure_label));          // answer for the Closure class
         }
     }
     super::super::exceptions::emit_type_error(
@@ -205,6 +220,10 @@ fn materialize_gradual_relation_target_name(
         Arch::X86_64 => ctx.emitter.instruction("mov rax, rdi"),                // object payload becomes get_class input
     }
     super::types::emit_dynamic_object_class_name(ctx, name);
+    abi::emit_jump(ctx.emitter, &ready_label);
+
+    ctx.emitter.label(&closure_label);
+    load_closure_class_name(ctx);
     abi::emit_jump(ctx.emitter, &ready_label);
 
     ctx.emitter.label(&string_label);
@@ -257,6 +276,10 @@ fn resolve_relation_target(
             }
             if let Some(name) = lookup_trait_name(ctx, &raw) {
                 return Ok(ClassLikeTarget::Trait(name));
+            }
+            // `Closure` has no class table entry; it extends, implements and uses nothing.
+            if raw.trim_start_matches('\\').eq_ignore_ascii_case("closure") {
+                return Ok(ClassLikeTarget::Class("Closure".to_string()));
             }
             Ok(ClassLikeTarget::Unknown)
         }

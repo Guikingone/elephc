@@ -630,9 +630,20 @@ fn lower_positional_spread_tail(
         {
             Some(*expected_elem)
         }
+        // A boxed source (the merged list of `f($first, ...$this->types())`) is sliced from its
+        // boxed-slot conversion, whatever the variadic's element type says.
+        (PhpType::Mixed | PhpType::Union(_), PhpType::Array(expected_elem))
+            if expected_elem.codegen_repr() != PhpType::Mixed =>
+        {
+            Some(*expected_elem)
+        }
         _ => None,
     };
-    let result_ty = if gradual_into_typed.is_some() { source_ty.clone() } else { expected.clone() };
+    let result_ty = if gradual_into_typed.is_some() {
+        PhpType::Array(Box::new(PhpType::Mixed))
+    } else {
+        expected.clone()
+    };
     let sliced = ctx.emit_value(
         Op::RuntimeCall,
         vec![source.value, offset.value],

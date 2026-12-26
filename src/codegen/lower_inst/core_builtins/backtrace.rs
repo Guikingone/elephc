@@ -670,7 +670,10 @@ pub(in crate::codegen) fn emit_function_frame_reader(
     // A real symbol, so Mach-O never folds it into its function's addend, but file-local:
     // only the prologue in this object takes its address.
     ctx.emitter.label(label);
-    emit_frame_reader_callback(ctx, materialize)
+    ctx.set_reads_suspended_frame(true);
+    let emitted = emit_frame_reader_callback(ctx, materialize);
+    ctx.set_reads_suspended_frame(false);
+    emitted
 }
 
 /// Emits one callback body that reads the suspended PHP frame's live locals.

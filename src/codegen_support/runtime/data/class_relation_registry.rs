@@ -85,6 +85,16 @@ fn class_relation_rows(module: &Module) -> Vec<RelationRow> {
             uses: class_uses_direct(module, name),
         })
         .collect();
+    // Closures are callable descriptors, so `Closure` has no class table entry, but a name probe
+    // must find it: it extends, implements and uses nothing.
+    if !rows.iter().any(|row| row.sort_key == "closure") {
+        rows.push(RelationRow {
+            sort_key: "closure".to_string(),
+            implements: Vec::new(),
+            parents: Vec::new(),
+            uses: Vec::new(),
+        });
+    }
     rows.sort_by(|a, b| a.sort_key.as_bytes().cmp(b.sort_key.as_bytes()));
     rows
 }

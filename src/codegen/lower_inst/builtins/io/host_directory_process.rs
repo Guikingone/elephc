@@ -425,6 +425,22 @@ pub(crate) fn lower_realpath(ctx: &mut FunctionContext<'_>, inst: &Instruction) 
     super::super::ensure_arg_count(inst, "realpath", 1)?;
     let path = expect_operand(inst, 0)?;
     load_string_to_result(ctx, path, "realpath")?;
+    // php resolves an empty path to the current directory; libc's realpath() refuses it.
+    let named = ctx.next_label("realpath_named");
+    let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cbnz {len_reg}, {named}"));       // a non-empty path is resolved as written
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("test {len_reg}, {len_reg}"));     // is the path empty?
+            ctx.emitter.instruction(&format!("jnz {named}"));                   // a non-empty path is resolved as written
+        }
+    }
+    let (dot, dot_len) = ctx.data.add_string(b".");
+    abi::emit_symbol_address(ctx.emitter, ptr_reg, &dot);
+    abi::emit_load_int_immediate(ctx.emitter, len_reg, dot_len as i64);
+    ctx.emitter.label(&named);
     abi::emit_call_label(ctx.emitter, "__rt_realpath");
     box_owned_string_or_false_result(ctx, "realpath");
     store_if_result(ctx, inst)

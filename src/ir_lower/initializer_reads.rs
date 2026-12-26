@@ -813,6 +813,20 @@ pub(crate) fn emit_enum_cases_evaluation(ctx: &mut LoweringContext<'_, '_>, enum
     }
 }
 
+/// Names of the cases of `enum_name` whose evaluation reports a deprecation.
+pub(crate) fn deprecated_enum_case_names(ctx: &LoweringContext<'_, '_>, enum_name: &str) -> Vec<String> {
+    deprecated_enum_cases(ctx, enum_name).into_iter().map(|(name, ..)| name).collect()
+}
+
+/// Reports what evaluating the one case `enum_name::name` raises. Returns whether it is such a case.
+pub(crate) fn emit_one_enum_case_evaluation(ctx: &mut LoweringContext<'_, '_>, enum_name: &str, name: &str) -> bool {
+    let Some(case) = deprecated_enum_cases(ctx, enum_name).into_iter().find(|(case, ..)| case == name) else {
+        return false;
+    };
+    emit_enum_case_evaluation(ctx, enum_name, case);
+    true
+}
+
 /// Reports, once, the deprecated constants the backing value of case `enum_name::case` reads.
 /// php compiles the value inside the case's own constant expression, so even a bare global
 /// constant reports the line it is written on.

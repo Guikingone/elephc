@@ -39,7 +39,8 @@ pub(crate) fn check_class_like_exists(_cx: &mut BuiltinCheckCtx) -> Result<PhpTy
 pub(crate) fn check_class_relation(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     let first_ty = cx.checker.infer_type(&cx.args[0], cx.env)?;
     let gradual_target = matches!(first_ty.codegen_repr(), PhpType::Mixed);
-    if !matches!(first_ty, PhpType::Object(_) | PhpType::Str) && !gradual_target {
+    // A closure literal or first-class callable is typed `Callable`: php sees a `Closure` object.
+    if !matches!(first_ty, PhpType::Object(_) | PhpType::Str | PhpType::Callable) && !gradual_target {
         return Err(CompileError::new(
             cx.span,
             &format!("{}() first argument must be an object or string", cx.name),

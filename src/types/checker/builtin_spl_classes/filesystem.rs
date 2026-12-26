@@ -15,6 +15,7 @@ use crate::fast_hash::FastMap as HashMap;
 use crate::parser::ast::{
     BinOp, ClassConst, ClassMethod, ClassProperty, Expr, ExprKind, Stmt, TypeExpr, Visibility,
 };
+use crate::synthetic_class::{e_binop, e_call, e_not, e_var, s_assign, s_if, s_return};
 use crate::types::traits::FlattenedClass;
 
 use super::common::*;
@@ -280,6 +281,88 @@ fn recursive_caching_iterator_properties() -> Vec<ClassProperty> {
     vec![storage_property("recursiveInner", named_type("RecursiveIterator"))]
 }
 
+/// Builds the body of one `SplFileInfo` stat accessor over the function `reader`.
+///
+/// php answers `false` for an empty path and turns a failed stat into a `RuntimeException` naming
+/// the method. The failure is tested beforehand, so no warning reaches a user error handler.
+/// `kind` is php's wording: `Lstat` for `getType()`, which also describes a dangling link.
+fn spl_file_info_stat_body(method: &str, reader: &str, kind: &str) -> Vec<Stmt> {
+    use crate::synthetic_class::{e_bool, e_new, e_str, s_throw};
+    let missing = e_not(e_call("file_exists", vec![file_path_arg_expr()]));
+    let missing = if kind == "Lstat" {
+        e_binop(missing, BinOp::And, e_not(e_call("is_link", vec![file_path_arg_expr()])))
+    } else {
+        missing
+    };
+    let message = e_binop(
+        e_str(&format!("SplFileInfo::{method}(): {kind} failed for ")),
+        BinOp::Concat,
+        file_path_arg_expr(),
+    );
+    vec![
+        s_if(
+            e_binop(file_path_arg_expr(), BinOp::StrictEq, e_str("")),
+            vec![s_return(e_bool(false))],
+            vec![],
+            None,
+        ),
+        s_if(missing, vec![s_throw(e_new("RuntimeException", vec![message]))], vec![], None),
+        s_return(e_call(reader, vec![file_path_arg_expr()])),
+    ]
+}
+
+/// Builds `SplFileInfo::getLinkTarget()`: the link's target, php's warning and `false` for an
+/// empty path, or php's `RuntimeException` for a path that is no link.
+fn spl_file_info_link_target_body() -> Vec<Stmt> {
+    use crate::synthetic_class::{e_bool, e_new, e_str, e_ternary, s_expr, s_throw};
+    let concat = |left, right| e_binop(left, BinOp::Concat, right);
+    let reason = e_ternary(
+        e_call("file_exists", vec![file_path_arg_expr()]),
+        e_str("Invalid argument"),
+        e_str("No such file or directory"),
+    );
+    let message = concat(
+        concat(concat(e_str("Unable to read link "), file_path_arg_expr()), e_str(", error: ")),
+        reason,
+    );
+    vec![
+        s_if(
+            e_binop(file_path_arg_expr(), BinOp::StrictEq, e_str("")),
+            vec![
+                s_expr(e_call(
+                    "__elephc_builtin_warning",
+                    vec![e_str("SplFileInfo::getLinkTarget(): No such file or directory")],
+                )),
+                s_return(e_bool(false)),
+            ],
+            vec![],
+            None,
+        ),
+        s_if(
+            e_not(e_call("is_link", vec![file_path_arg_expr()])),
+            vec![s_throw(e_new("RuntimeException", vec![message]))],
+            vec![],
+            None,
+        ),
+        s_return(e_call("readlink", vec![file_path_arg_expr()])),
+    ]
+}
+
+/// Builds `getPath()`: the text before the last slash, or an empty string when there is none.
+/// Unlike `dirname()`, a bare name has no path and repeated slashes are kept.
+fn spl_file_info_path_body() -> Vec<Stmt> {
+    vec![
+        s_assign("slash", e_call("strrpos", vec![file_path_arg_expr(), string_expr("/")])),
+        s_if(
+            e_binop(e_var("slash"), BinOp::StrictEq, bool_expr(false)),
+            vec![s_return(string_expr(""))],
+            vec![],
+            None,
+        ),
+        s_return(e_call("substr", vec![file_path_arg_expr(), int_expr(0), e_var("slash")])),
+    ]
+}
+
 /// Builds SplFileInfo methods.
 fn spl_file_info_methods() -> Vec<ClassMethod> {
     vec![
@@ -290,7 +373,7 @@ fn spl_file_info_methods() -> Vec<ClassMethod> {
             with_nul_refusal("SplFileInfo::__construct", 1, "filename", spl_file_info_construct_body()),
         ),
         method_with_body("__toString", Vec::new(), Some(TypeExpr::Str), return_body(file_path_expr())),
-        method_with_body("getPath", Vec::new(), Some(TypeExpr::Str), return_body(function_call("dirname", vec![file_path_arg_expr()]))),
+        method_with_body("getPath", Vec::new(), Some(TypeExpr::Str), spl_file_info_path_body()),
         method_with_body("getFilename", Vec::new(), Some(TypeExpr::Str), return_body(function_call("basename", vec![file_path_arg_expr()]))),
         method_with_body(
             "getExtension",
@@ -305,15 +388,15 @@ fn spl_file_info_methods() -> Vec<ClassMethod> {
             return_body(function_call("basename", vec![file_path_arg_expr(), var_expr("suffix")])),
         ),
         method_with_body("getPathname", Vec::new(), Some(TypeExpr::Str), return_body(file_path_expr())),
-        method_with_body("getPerms", Vec::new(), Some(mixed_type()), return_body(function_call("fileperms", vec![file_path_arg_expr()]))),
-        method_with_body("getInode", Vec::new(), Some(mixed_type()), return_body(function_call("fileinode", vec![file_path_arg_expr()]))),
-        method_with_body("getSize", Vec::new(), Some(TypeExpr::Int), return_body(function_call("filesize", vec![file_path_arg_expr()]))),
-        method_with_body("getOwner", Vec::new(), Some(mixed_type()), return_body(function_call("fileowner", vec![file_path_arg_expr()]))),
-        method_with_body("getGroup", Vec::new(), Some(mixed_type()), return_body(function_call("filegroup", vec![file_path_arg_expr()]))),
-        method_with_body("getATime", Vec::new(), Some(mixed_type()), return_body(function_call("fileatime", vec![file_path_arg_expr()]))),
-        method_with_body("getMTime", Vec::new(), Some(TypeExpr::Int), return_body(function_call("filemtime", vec![file_path_arg_expr()]))),
-        method_with_body("getCTime", Vec::new(), Some(mixed_type()), return_body(function_call("filectime", vec![file_path_arg_expr()]))),
-        method_with_body("getType", Vec::new(), Some(mixed_type()), return_body(function_call("filetype", vec![file_path_arg_expr()]))),
+        method_with_body("getPerms", Vec::new(), Some(mixed_type()), spl_file_info_stat_body("getPerms", "fileperms", "stat")),
+        method_with_body("getInode", Vec::new(), Some(mixed_type()), spl_file_info_stat_body("getInode", "fileinode", "stat")),
+        method_with_body("getSize", Vec::new(), Some(mixed_type()), spl_file_info_stat_body("getSize", "filesize", "stat")),
+        method_with_body("getOwner", Vec::new(), Some(mixed_type()), spl_file_info_stat_body("getOwner", "fileowner", "stat")),
+        method_with_body("getGroup", Vec::new(), Some(mixed_type()), spl_file_info_stat_body("getGroup", "filegroup", "stat")),
+        method_with_body("getATime", Vec::new(), Some(mixed_type()), spl_file_info_stat_body("getATime", "fileatime", "stat")),
+        method_with_body("getMTime", Vec::new(), Some(mixed_type()), spl_file_info_stat_body("getMTime", "filemtime", "stat")),
+        method_with_body("getCTime", Vec::new(), Some(mixed_type()), spl_file_info_stat_body("getCTime", "filectime", "stat")),
+        method_with_body("getType", Vec::new(), Some(mixed_type()), spl_file_info_stat_body("getType", "filetype", "Lstat")),
         method_with_body("isWritable", Vec::new(), Some(TypeExpr::Bool), return_body(function_call("is_writable", vec![file_path_arg_expr()]))),
         method_with_body("isWriteable", Vec::new(), Some(TypeExpr::Bool), return_body(function_call("is_writeable", vec![file_path_arg_expr()]))),
         method_with_body("isReadable", Vec::new(), Some(TypeExpr::Bool), return_body(function_call("is_readable", vec![file_path_arg_expr()]))),
@@ -321,7 +404,7 @@ fn spl_file_info_methods() -> Vec<ClassMethod> {
         method_with_body("isFile", Vec::new(), Some(TypeExpr::Bool), return_body(function_call("is_file", vec![file_path_arg_expr()]))),
         method_with_body("isDir", Vec::new(), Some(TypeExpr::Bool), return_body(function_call("is_dir", vec![file_path_arg_expr()]))),
         method_with_body("isLink", Vec::new(), Some(TypeExpr::Bool), return_body(function_call("is_link", vec![file_path_arg_expr()]))),
-        method_with_body("getLinkTarget", Vec::new(), Some(mixed_type()), return_body(function_call("readlink", vec![file_path_arg_expr()]))),
+        method_with_body("getLinkTarget", Vec::new(), Some(mixed_type()), spl_file_info_link_target_body()),
         method_with_body("getRealPath", Vec::new(), Some(mixed_type()), return_body(function_call("realpath", vec![file_path_arg_expr()]))),
         method_with_body(
             "getFileInfo",
@@ -337,13 +420,22 @@ fn spl_file_info_methods() -> Vec<ClassMethod> {
         method_with_body(
             "getPathInfo",
             vec![param_default("class", TypeExpr::Nullable(Box::new(TypeExpr::Str)), null_expr())],
-            Some(named_type("SplFileInfo")),
-            return_body(new_dynamic_object_expr(
-                null_coalesce_expr(var_expr("class"), property_access(this_expr(), "infoClass")),
-                "SplFileInfo",
-                "SplFileInfo",
-                vec![function_call("dirname", vec![file_path_arg_expr()])],
-            )),
+            Some(TypeExpr::Nullable(Box::new(named_type("SplFileInfo")))),
+            vec![
+                // An empty path has no parent to describe.
+                s_if(
+                    e_binop(file_path_expr(), BinOp::StrictEq, string_expr("")),
+                    vec![s_return(null_expr())],
+                    vec![],
+                    None,
+                ),
+                s_return(new_dynamic_object_expr(
+                    null_coalesce_expr(var_expr("class"), property_access(this_expr(), "infoClass")),
+                    "SplFileInfo",
+                    "SplFileInfo",
+                    vec![function_call("dirname", vec![file_path_arg_expr()])],
+                )),
+            ],
         ),
         method_with_body(
             "openFile",
@@ -831,9 +923,22 @@ fn gettype_is_array_expr(value: Expr) -> Expr {
 }
 
 /// Builds the SplFileInfo constructor body.
+///
+/// php drops every trailing slash but the first character: `a/b/` is `a/b` and `//` is `/`.
 fn spl_file_info_construct_body() -> Vec<Stmt> {
+    let trimmed = || e_call("rtrim", vec![var_expr("filename"), string_expr("/")]);
+    let only_slashes = e_binop(
+        e_binop(var_expr("filename"), BinOp::StrictNotEq, string_expr("")),
+        BinOp::And,
+        e_binop(trimmed(), BinOp::StrictEq, string_expr("")),
+    );
     vec![
-        property_assign_stmt(this_expr(), "path", string_copy_expr(var_expr("filename"))),
+        s_if(
+            only_slashes,
+            vec![property_assign_stmt(this_expr(), "path", string_expr("/"))],
+            vec![],
+            Some(vec![property_assign_stmt(this_expr(), "path", trimmed())]),
+        ),
         property_assign_stmt(this_expr(), "fileClass", string_expr("SplFileObject")),
         property_assign_stmt(this_expr(), "infoClass", string_expr("SplFileInfo")),
     ]

@@ -484,6 +484,8 @@ mod registry_arity;
 mod ini_config;
 #[path = "error_tests/memory_metrics.rs"]
 mod memory_metrics;
+#[path = "error_tests/connection_state.rs"]
+mod connection_state;
 #[path = "error_tests/time_limit.rs"]
 mod time_limit;
 #[path = "error_tests/assert.rs"]

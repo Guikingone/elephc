@@ -40,6 +40,9 @@ pub(crate) const PROBED_FUNCTIONS: &[&str] = &[
     "constant",
     "get_debug_type",
     "socket_set_timeout",
+    "ignore_user_abort",
+    "connection_aborted",
+    "connection_status",
 ];
 
 /// `zend_version()`: the Zend Engine version string for the compile target.
@@ -84,6 +87,47 @@ fn ini_restore_decl() -> Stmt {
             s_assign("option", e_cast(CastType::String, e_var("option"))),
         ])
         .build()
+}
+
+/// Declares `ignore_user_abort(?bool $enable = null): int` over the live directive text.
+///
+/// The previous setting is read as php's `zend_ini_parse_bool()` does: `true`, `yes` and `on` in
+/// any case, else the leading integer.
+fn ignore_user_abort_decl() -> Stmt {
+    let text = || e_call("strtolower", vec![e_var("previous")]);
+    let is = |word: &str| e_binop(text(), BinOp::StrictEq, e_str(word));
+    let enabled = e_binop(
+        e_binop(e_binop(is("true"), BinOp::Or, is("yes")), BinOp::Or, is("on")),
+        BinOp::Or,
+        e_binop(e_cast(CastType::Int, e_var("previous")), BinOp::StrictNotEq, e_int(0)),
+    );
+    let store = |args| e_call("__elephc_ignore_user_abort_raw", args);
+    function("ignore_user_abort")
+        .param_default("enable", crate::synthetic_class::t_nullable(TypeExpr::Bool), crate::synthetic_class::e_null())
+        .returns(TypeExpr::Int)
+        .body(vec![
+            s_assign("previous", store(vec![])),
+            s_if(
+                e_binop(e_var("enable"), BinOp::StrictNotEq, crate::synthetic_class::e_null()),
+                vec![s_expr(store(vec![crate::synthetic_class::e_ternary(
+                    e_var("enable"),
+                    e_str("1"),
+                    e_str("0"),
+                )]))],
+                vec![],
+                None,
+            ),
+            s_return(crate::synthetic_class::e_ternary(enabled, e_int(1), e_int(0))),
+        ])
+        .build()
+}
+
+/// Declares `connection_aborted()` or `connection_status()`, which answer `CONNECTION_NORMAL`.
+///
+/// A CLI program has no client. A `--web` request always runs to its end: a client that leaves
+/// never interrupts the handler, so the handler never observes an aborted connection.
+fn connection_state_decl(name: &str) -> Stmt {
+    function(name).returns(TypeExpr::Int).returning(e_int(0)).build()
 }
 
 /// Resolves a computed name for `constant()`, matching php-src's case-sensitive lookup.
@@ -345,7 +389,8 @@ fn inject_if_used_on_compiler_stack(
     // The OPcache prelude runs first and already declares the shared `memory_limit` state when
     // `ini_get()` / `ini_set()` / `ini_get_all()` pulled it in; only add it here when
     // `ini_restore()` is the sole consumer.
-    let include_memory_state = selected.contains(&"ini_restore")
+    let include_memory_state = (selected.contains(&"ini_restore")
+        || selected.contains(&"ignore_user_abort"))
         && !crate::opcache_prelude::detect::program_declares(
             &program,
             "__elephc_memory_limit_raw",
@@ -370,15 +415,23 @@ pub(crate) fn version_declarations(
         if selected.contains(&"php_sapi_name") {
             declarations.push(php_sapi_name_decl());
         }
+        if include_memory_state {
+            declarations.extend(crate::shared_ini_prelude::memory_limit_state_decls(
+                &crate::shared_ini_prelude::memory_limit_initial(
+                    &crate::codegen_support::ini_overrides(),
+                ),
+            ));
+        }
         if selected.contains(&"ini_restore") {
-            if include_memory_state {
-                declarations.extend(crate::shared_ini_prelude::memory_limit_state_decls(
-                    &crate::shared_ini_prelude::memory_limit_initial(
-                        &crate::codegen_support::ini_overrides(),
-                    ),
-                ));
-            }
             declarations.push(ini_restore_decl());
+        }
+        if selected.contains(&"ignore_user_abort") {
+            declarations.push(ignore_user_abort_decl());
+        }
+        for name in ["connection_aborted", "connection_status"] {
+            if selected.contains(&name) {
+                declarations.push(connection_state_decl(name));
+            }
         }
         if selected.contains(&"uniqid") {
             declarations.push(uniqid_decl());

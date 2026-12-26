@@ -30,7 +30,8 @@ use crate::types::PhpType;
 /// A reflection getter whose synthetic body starts with a deprecation prologue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReflectionPrologue {
-    /// `ReflectionClassConstant::getValue()` and the enum case reflectors' `getValue()`.
+    /// `ReflectionClassConstant::getValue()`, the enum case reflectors' `getValue()` and
+    /// `getBackingValue()`.
     ConstantValue,
     /// `ReflectionClass::getConstant()` and `getConstants()`, which evaluate every constant
     /// of the reflected class's table.
@@ -46,6 +47,7 @@ impl ReflectionPrologue {
             ("ReflectionClassConstant" | "ReflectionEnumUnitCase" | "ReflectionEnumBackedCase", "getvalue") => {
                 Some(Self::ConstantValue)
             }
+            ("ReflectionEnumBackedCase", "getbackingvalue") => Some(Self::ConstantValue),
             ("ReflectionClass" | "ReflectionObject" | "ReflectionEnum", "getconstant" | "getconstants") => {
                 Some(Self::ClassConstants)
             }
@@ -95,7 +97,10 @@ fn emit_constant_value(ctx: &mut LoweringContext<'_, '_>, span: Span) {
     class_names.sort();
     for class_name in class_names {
         let class = &ctx.classes[class_name];
-        let names = constants_reaching(ctx, class_name, class.constants.keys());
+        let mut names = constants_reaching(ctx, class_name, class.constants.keys());
+        names.extend(reads::deprecated_enum_case_names(ctx, class_name));
+        names.sort();
+        names.dedup();
         if !names.is_empty() {
             holders.push((class_name.clone(), names));
         }
@@ -121,7 +126,9 @@ fn emit_constant_value(ctx: &mut LoweringContext<'_, '_>, span: Span) {
         let Some((_, names)) = holders.iter().find(|(candidate, _)| candidate == holder) else { return };
         let name_value = this_property(ctx, "name", span);
         crate::ir_lower::property_default_errors::dispatch_string(ctx, name_value, span, names, false, &|ctx, name| {
-            reads::emit_class_constant_evaluation(ctx, holder, name, LineSource::Caller);
+            if !reads::emit_one_enum_case_evaluation(ctx, holder, name) {
+                reads::emit_class_constant_evaluation(ctx, holder, name, LineSource::Caller);
+            }
         });
         release(ctx, name_value, span);
     });

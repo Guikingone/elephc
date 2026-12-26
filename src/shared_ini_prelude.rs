@@ -129,6 +129,10 @@ pub(crate) fn directive(operation: u32) -> Stmt {
                 time_limit_directive(operation),
             ),
             (
+                e_binop(e_var("option"), BinOp::StrictEq, e_str("ignore_user_abort")),
+                ignore_user_abort_directive(operation),
+            ),
+            (
                 crate::opcache_prelude::build::or_chain(
                     crate::codegen_support::ASSERT_DIRECTIVES
                         .iter()
@@ -271,6 +275,51 @@ fn time_limit_directive(operation: u32) -> Vec<Stmt> {
         ],
         _ => unreachable!("single-directive INI operation"),
     }
+}
+
+/// The startup text of `ignore_user_abort`: the last `--ini` override as spelled, else php's `0`.
+fn ignore_user_abort_initial() -> String {
+    crate::codegen_support::ini_overrides()
+        .into_iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case("ignore_user_abort"))
+        .map(|(_, value)| value)
+        .unwrap_or_else(|| "0".to_string())
+}
+
+/// Routes `ignore_user_abort` to the text `ignore_user_abort()` reads and writes. php accepts
+/// every value, so `ini_set()` always answers the previous text.
+fn ignore_user_abort_directive(operation: u32) -> Vec<Stmt> {
+    let store = |args| e_call("__elephc_ignore_user_abort_raw", args);
+    match operation {
+        INI_GET => vec![s_return(store(vec![]))],
+        INI_SET => vec![s_return(store(vec![e_cast(CastType::String, e_var("value"))]))],
+        INI_RESTORE => vec![
+            s_expr(store(vec![e_str(&ignore_user_abort_initial())])),
+            s_return_void(),
+        ],
+        _ => unreachable!("single-directive INI operation"),
+    }
+}
+
+/// Builds `__elephc_ignore_user_abort_raw(?string $value = null): string`, the live text of the
+/// `ignore_user_abort` directive: answers the current text, then stores `$value` when given.
+fn ignore_user_abort_state_decl() -> Stmt {
+    function("__elephc_ignore_user_abort_raw")
+        .param_default("value", t_nullable(TypeExpr::Str), e_null())
+        .returns(TypeExpr::Str)
+        .body(vec![
+            s_static("raw", e_str(&ignore_user_abort_initial())),
+            s_assign("previous", e_var("raw")),
+            s_if(
+                e_binop(e_var("value"), BinOp::StrictNotEq, e_null()),
+                vec![s_assign("raw", e_cast(CastType::String, e_var("value")))],
+                vec![],
+                None,
+            ),
+            s_return(e_var("previous")),
+        ])
+        .build()
 }
 
 /// Returns `$option`'s index in `ASSERT_DIRECTIVES`, for an option known to be one of them.
@@ -629,6 +678,7 @@ pub(crate) fn memory_limit_state_decls(initial: &str) -> Vec<Stmt> {
             .returns(TypeExpr::Int)
             .returning(e_int(startup_bytes))
             .build(),
+        ignore_user_abort_state_decl(),
     ]
 }
 
@@ -1080,6 +1130,16 @@ pub(crate) fn all_result(legacy: Expr, details: bool) -> Vec<Stmt> {
     } else {
         include_path
     };
+    let user_abort = e_call("__elephc_ignore_user_abort_raw", vec![]);
+    let user_abort_row = if details {
+        e_array_assoc(vec![
+            (e_str("global_value"), e_str(&ignore_user_abort_initial())),
+            (e_str("local_value"), user_abort),
+            (e_str("access"), e_int(7)),
+        ])
+    } else {
+        user_abort
+    };
     let time_limit = e_call("__elephc_ini_time_limit_get", vec![]);
     let time_limit_row = if details {
         e_array_assoc(vec![
@@ -1100,6 +1160,7 @@ pub(crate) fn all_result(legacy: Expr, details: bool) -> Vec<Stmt> {
             s_array_assign(&result, e_str("memory_limit"), memory_limit_row),
             s_array_assign(&result, e_str("include_path"), include_path_row),
             s_array_assign(&result, e_str("max_execution_time"), time_limit_row),
+            s_array_assign(&result, e_str("ignore_user_abort"), user_abort_row),
         ]
         .into_iter()
         // `zend.assertions` is a Core directive and the `assert.*` ones belong to `standard`;
