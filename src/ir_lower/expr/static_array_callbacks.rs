@@ -72,7 +72,7 @@ pub(super) fn lower_static_array_map(
     // grow the payload and store a new pointer into the slot.
     let owner = publish_constructed_container(ctx, array, expr.span);
     for item in items {
-        let value = with_internal_caller_strictness(|| {
+        let value = with_internal_caller_strictness(ctx, |ctx| {
             lower_static_callable_call(ctx, callback.clone(), std::slice::from_ref(item), expr)
         })
         .expect("a directly callable static binding lowers each mapped element");
@@ -122,7 +122,7 @@ pub(super) fn lower_static_array_walk(
     }
     for item in items {
         let item_value = lower_expr(ctx, item);
-        with_internal_caller_strictness(|| {
+        with_internal_caller_strictness(ctx, |ctx| {
             lower_static_callable_value_call(ctx, callback.clone(), vec![item_value.value], expr)
         })
         .expect("a value-callable static binding lowers each walked element");
@@ -135,15 +135,22 @@ pub(super) fn lower_static_array_walk(
 /// php-src binds a callback that `array_map()` or `array_walk()` invokes by the internal
 /// function's mode, never by the calling file's `strict_types`, so
 /// `array_map('set_time_limit', [false])` sets 0 in a strict file. The direct call this path
-/// emits would otherwise inherit the statement's strict profile.
-fn with_internal_caller_strictness<T>(lower: impl FnOnce() -> T) -> T {
-    crate::source::with_parse_mode(
+/// emits would otherwise inherit the statement's strict profile, which both the source profile
+/// and the lowering context carry.
+pub(super) fn with_internal_caller_strictness<T>(
+    ctx: &mut LoweringContext<'_, '_>,
+    lower: impl FnOnce(&mut LoweringContext<'_, '_>) -> T,
+) -> T {
+    let outer_php_strict = std::mem::replace(&mut ctx.php_strict_types, false);
+    let value = crate::source::with_parse_mode(
         crate::source::SourceProfile {
             mode: crate::source::current_parse_mode(),
             strict_types: false,
         },
-        lower,
-    )
+        || lower(ctx),
+    );
+    ctx.php_strict_types = outer_php_strict;
+    value
 }
 
 /// Returns whether a directly bound callback can be called with `count` arguments.

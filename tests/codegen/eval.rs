@@ -2255,6 +2255,11 @@ echo eval('return EvalAotStaticMethodBox::join("A", "B")
         !user_asm.contains("__elephc_eval_execute"),
         "literal eval static method calls should not call the bridge:\n{user_asm}"
     );
+    // The "no helper, no interpreter library" claim belongs to the default build: one that
+    // allows the interpreter carries every class surface an eval() could reach.
+    let _default = require_no_interpreter();
+    let (user_asm, runtime_asm, required_libraries) =
+        compile_source_to_asm_with_options(source, &dir, 8_388_608, false, false);
     assert!(
         !user_asm.contains("__elephc_eval_"),
         "native-only static method eval should not reference eval helpers:\n{user_asm}"
@@ -2375,6 +2380,11 @@ echo eval('return call_user_func("eval_cuf_join", "A", "B")
         !user_asm.contains("__elephc_eval_execute"),
         "static call_user_func user callbacks should not call the bridge:\n{user_asm}"
     );
+    // The "no helper, no interpreter library" claim belongs to the default build: one that
+    // allows the interpreter carries every class surface an eval() could reach.
+    let _default = require_no_interpreter();
+    let (user_asm, runtime_asm, required_libraries) =
+        compile_source_to_asm_with_options(source, &dir, 8_388_608, false, false);
     assert!(
         !user_asm.contains("__elephc_eval_"),
         "static call_user_func user callbacks should not reference eval helpers:\n{user_asm}"
@@ -2435,6 +2445,11 @@ echo eval('return call_user_func("EvalAotStaticMethodCallbackBox::join", "A", "B
         !user_asm.contains("__elephc_eval_execute"),
         "static method callbacks should not call the bridge:\n{user_asm}"
     );
+    // The "no helper, no interpreter library" claim belongs to the default build: one that
+    // allows the interpreter carries every class surface an eval() could reach.
+    let _default = require_no_interpreter();
+    let (user_asm, runtime_asm, required_libraries) =
+        compile_source_to_asm_with_options(source, &dir, 8_388_608, false, false);
     assert!(
         !user_asm.contains("__elephc_eval_"),
         "native-only static method callback eval should not reference eval helpers:\n{user_asm}"
@@ -10244,6 +10259,8 @@ Error:Object of class Closure could not be converted to string|"
     let messages = output
         .stderr
         .lines()
+        // php starts each diagnostic with a blank line.
+        .filter(|line| !line.is_empty())
         .map(|line| {
             let (message, location) = line.rsplit_once(" in ").expect("a warning carries its location");
             assert!(location.contains("eval()'d code on line "), "{line}");
@@ -27224,11 +27241,17 @@ echo $typed->getValue($object);
         "program unexpectedly succeeded: stdout={:?}",
         out.stdout
     );
+    // php 8.5 names the throw location after the message and again in `thrown in`; the path is
+    // temporary, so both are checked around it. php also lists the getValue() and eval() frames,
+    // which an eval() fragment's trace does not carry yet.
+    let (head, location) = out.stdout.split_once(" in ").expect("the error names its location");
     assert_eq!(
-        out.stdout,
+        head,
         "Ada:\nFatal error: Uncaught Error: Typed property \
-EvalAotReflectUninitializedGetTarget::$typed must not be accessed before initialization\nStack trace:\n#0 {main}\n"
+EvalAotReflectUninitializedGetTarget::$typed must not be accessed before initialization"
     );
+    assert!(location.contains("(7) : eval()'d code:4\nStack trace:\n"), "{}", out.stdout);
+    assert!(out.stdout.ends_with("(7) : eval()'d code on line 4\n"), "{}", out.stdout);
     assert_eq!(out.stderr, "");
 }
 
@@ -36222,16 +36245,14 @@ fn assert_global_label(user_asm: &str, symbol: &str, context: &str) {
 
 /// Builds a program whose method performs an eval that needs the BRIDGE, repeated `sites` times.
 ///
-/// `$GLOBALS` inside the fragment is what forces the bridge path: a plain literal
+/// The fragment source arrives as a parameter, so only the interpreter can run it: a literal
 /// fragment compiles to an internal EIR function and never registers an inventory.
 fn eval_bridge_source(sites: usize) -> String {
-    let mut source = String::from("<?php\nclass Demo {\n    public int $n = 0;\n    public function run(): void {\n");
-    for index in 0..sites {
-        source.push_str(&format!(
-            "        eval('$GLOBALS[\"slot{index}\"] = {index};');\n"
-        ));
+    let mut source = String::from("<?php\nclass Demo {\n    public int $n = 0;\n    public function run(string $code): void {\n");
+    for _ in 0..sites {
+        source.push_str("        eval($code);\n");
     }
-    source.push_str("    }\n}\n$d = new Demo();\n$d->run();\necho $d->n, \"\\n\";\n");
+    source.push_str("    }\n}\n$d = new Demo();\n$d->run($argc > 9 ? $argv[1] : '1;');\necho $d->n, \"\\n\";\n");
     source
 }
 
@@ -37030,4 +37051,36 @@ echo (new DocCtorItem("a"))->value, (new DocCtorItem(3))->value;
 "#,
     );
     assert_eq!(out, "a3");
+}
+
+/// Verifies a refused or throwing write through a reference releases the written value exactly
+/// once: a destructor of the old value, and an `offsetSet()` that keeps the value, both throw
+/// after the store already took its own reference.
+#[test]
+fn test_eval_write_that_throws_after_storing_releases_its_value_once() {
+    let _eval = with_eval();
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+$code = $argc > 9 ? $argv[1] : <<<'FRAG'
+class D { public function __construct(public string $n) {} public function __destruct() { if ($this->n !== 'quiet') { throw new Exception('dtor-' . $this->n); } } }
+class S { public static $p; public int $t = 1; public $u; public static int $st = 1; }
+class H { private array $log = []; public string $h = 'a' { set { $this->h = $value; throw new Exception('hook-' . $value); } } }
+class A implements ArrayAccess { public array $d = []; public function offsetExists($o): bool { return isset($this->d[$o]); } public function offsetGet($o): mixed { return $this->d[$o] ?? null; } public function offsetSet($o, $v): void { $this->d[$o] = $v; throw new Exception('set-' . $v); } public function offsetUnset($o): void {} }
+function arr() { $x = [new D('arr')]; $r = &$x[0]; try { $r = 'n' . 'ew'; } catch (Exception $e) { echo $e->getMessage(), '|'; } echo $x[0], '|'; }
+function var_() { $x = new D('var'); $r = &$x; try { $r = 'n' . 'ew'; } catch (Exception $e) { echo $e->getMessage(), '|'; } echo $x, '|'; }
+function prop() { $o = new S; $o->u = new D('prop'); $r = &$o->u; try { $r = 'n' . 'ew'; } catch (Exception $e) { echo $e->getMessage(), '|'; } echo $o->u, '|'; }
+function sta() { S::$p = new D('stat'); $r = &S::$p; try { $r = 'n' . 'ew'; } catch (Exception $e) { echo $e->getMessage(), '|'; } echo S::$p, '|'; }
+function aaset() { $o = new S; $o->u = new A; $k = 'k'; try { $o->u[$k] = 'v' . 'v'; } catch (Exception $e) { echo $e->getMessage(), '|'; } echo $o->u->d['k'], '|'; }
+foreach (['arr','var_','prop','sta','aaset'] as $f) { $f(); echo "
+"; }
+FRAG;
+eval($code);
+"#,
+    );
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        "dtor-arr|new|\ndtor-var|new|\ndtor-prop|new|\ndtor-stat|new|\nset-vv|vv|\n"
+    );
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }

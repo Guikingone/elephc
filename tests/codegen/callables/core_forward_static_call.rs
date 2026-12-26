@@ -792,3 +792,52 @@ B::run(json_decode('"8"'));
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// Verifies that an internal function calling back never inherits the file's `strict_types`:
+/// an internal callback takes a scalar element by coercion through every family member, while
+/// `call_user_func()` written by the file itself stays strict.
+#[test]
+fn test_core_engine_invoked_callbacks_bind_coercively_in_strict_and_weak_files() {
+    // The row whose output depends on whether the file is strict.
+    const BY_MODE: &str = "by mode";
+    let cases = [
+        ("forward_static_call('strlen', 12345)", "5"),
+        ("forward_static_call_array('strlen', [12345])", "5"),
+        ("array_map('strlen', [12345])[0]", "5"),
+        ("count(array_filter([12345, 67], 'strlen'))", "2"),
+        ("iterator_apply(new ArrayIterator([1]), 'strlen', [12345])", "1"),
+        ("iterator_apply(new ArrayIterator([1]), 'stop', ['5'])", "integer51"),
+        ("sorted([2, 10])", "10,2"),
+        ("walked([12345])", "int(12345)\nint(0)\n1"),
+        ("cuf(12345)", BY_MODE),
+    ];
+    for strict in [false, true] {
+        let mut source = String::from("<?php\n");
+        if strict {
+            source.push_str("declare(strict_types=1);\n");
+        }
+        source.push_str(
+            "function stop(int $x) { echo gettype($x), $x; return false; }\n\
+             function sorted($a) { usort($a, 'strcmp'); return implode(',', $a); }\n\
+             function walked($a) { array_walk($a, 'var_dump'); return 1; }\n\
+             function cuf($v) { try { return call_user_func('strlen', $v); } catch (TypeError $e) { return 'TypeError'; } }\n\
+             class F { static function run() {\n",
+        );
+        for (expression, _) in cases {
+            source.push_str(&format!("echo {expression}, \";\";\n"));
+        }
+        source.push_str("} }\nF::run();\n");
+        let expected: String = cases
+            .iter()
+            .map(|(_, expected)| {
+                let expected = if *expected == BY_MODE {
+                    if strict { "TypeError" } else { "5" }
+                } else {
+                    expected
+                };
+                format!("{expected};")
+            })
+            .collect();
+        assert_eq!(compile_and_run(&source), expected, "strict={strict}");
+    }
+}

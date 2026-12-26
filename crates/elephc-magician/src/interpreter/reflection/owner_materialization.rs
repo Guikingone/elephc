@@ -442,17 +442,16 @@ fn eval_reflection_owner_object_silently(
     // PHP's public `$method->class` / `$property->class` is the DECLARING class, read from
     // `__class`. The compiled constructor fills it; an object built here never ran that
     // constructor, so it has to be written, or every eval-built member reports an empty class.
-    if matches!(
-        owner_kind,
-        EVAL_REFLECTION_OWNER_METHOD | EVAL_REFLECTION_OWNER_PROPERTY
-    ) {
+    if let Some(owner_class) = match owner_kind {
+        EVAL_REFLECTION_OWNER_METHOD => Some("ReflectionMethod"),
+        EVAL_REFLECTION_OWNER_PROPERTY => Some("ReflectionProperty"),
+        EVAL_REFLECTION_OWNER_CLASS_CONSTANT => Some("ReflectionClassConstant"),
+        EVAL_REFLECTION_OWNER_ENUM_UNIT_CASE => Some("ReflectionEnumUnitCase"),
+        EVAL_REFLECTION_OWNER_ENUM_BACKED_CASE => Some("ReflectionEnumBackedCase"),
+        _ => None,
+    } {
         if let Some(declaring_class) = parent_class_name {
             let class_value = values.string(declaring_class.trim_start_matches('\\'))?;
-            let owner_class = if owner_kind == EVAL_REFLECTION_OWNER_METHOD {
-                "ReflectionMethod"
-            } else {
-                "ReflectionProperty"
-            };
             let configured = eval_reflection_with_declaring_class_scope(
                 owner_class,
                 context,

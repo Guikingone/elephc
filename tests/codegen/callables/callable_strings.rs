@@ -643,3 +643,16 @@ foreach (['list_arg'] as $g) echo $g($argv), ';', count($argv), "\n";
     );
     assert_eq!(out, "n1;n0;1\nv1;1\n");
 }
+
+/// Verifies `call_user_func()` of a literal `'Class::method'` string calls the static method,
+/// instead of refusing the program as an undefined function of that name.
+#[test]
+fn test_call_user_func_literal_static_method_string() {
+    let out = compile_and_run(
+        r#"<?php
+class LiteralStaticCallback { public static function join(string $a, string $b): string { return $a . $b; } }
+echo call_user_func("LiteralStaticCallback::join", "A", "B"), "\n";
+"#,
+    );
+    assert_eq!(out, "AB\n");
+}

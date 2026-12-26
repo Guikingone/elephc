@@ -489,7 +489,9 @@ pub(crate) fn lower_expr(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) -> Lowe
             mode: crate::source::current_parse_mode(),
             strict_types,
         };
+        let outer_php_strict = std::mem::replace(&mut ctx.php_strict_types, strict_types);
         let value = crate::source::with_parse_mode(profile, || lower_expr(ctx, expr));
+        ctx.php_strict_types = outer_php_strict;
         ctx.caller_argument_strict_types = Some(strict_types);
         return value;
     }

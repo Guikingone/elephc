@@ -910,6 +910,7 @@ fn emit_object_default(
             emitter.instruction("mov x2, xzr");                                 // default construction runs without an eval class scope
             emitter.instruction("mov x3, xzr");                                 // the empty class scope has zero length
             emitter.instruction("mov x4, xzr");                                 // no eval context is needed for a constant default
+            emitter.instruction("mov x5, xzr");                                 // no declaring constructor target: the receiver class decides
             abi::emit_call_label(emitter, &bridge);
             abi::emit_pop_reg(emitter, "x1");                                   // boxed receiver
             abi::emit_pop_reg(emitter, "x2");                                   // boxed argument container
@@ -950,6 +951,7 @@ fn emit_object_default(
             emitter.instruction("xor edx, edx");                                // default construction runs without an eval class scope
             emitter.instruction("xor ecx, ecx");                                // the empty class scope has zero length
             emitter.instruction("xor r8d, r8d");                                // no eval context is needed for a constant default
+            emitter.instruction("xor r9d, r9d");                                // no declaring constructor target: the receiver class decides
             abi::emit_call_label(emitter, &bridge);
             abi::emit_pop_reg(emitter, "rdi");                                  // boxed receiver
             abi::emit_pop_reg(emitter, "rsi");                                  // boxed argument container
