@@ -74,10 +74,10 @@ fn elephc_command(dir: &Path) -> Command {
 fn compile_cdylib_failure(prefix: &str, source: &str) -> String {
     let dir = make_test_dir(prefix);
     fs::write(dir.join("failure.php"), source).unwrap();
-    let output = elephc_command(&dir)
-        .args(["--emit", "cdylib", "failure.php"])
-        .output()
-        .expect("failed to run elephc");
+    let output = crate::output_with_requested_eval(
+        elephc_command(&dir).args(["--emit", "cdylib", "failure.php"]),
+    )
+    .expect("failed to run elephc");
     assert!(
         !output.status.success(),
         "unsafe cdylib source unexpectedly compiled"
@@ -1920,6 +1920,7 @@ function roundtrip(string $input): string {
 /// Rejects runtime eval because its dynamically compiled body may terminate the host.
 #[test]
 fn test_cdylib_string_export_rejects_eval() {
+    let _eval = crate::with_eval();
     let stderr = compile_cdylib_failure(
         "elephc_cdylib_eval_restriction",
         r#"<?php

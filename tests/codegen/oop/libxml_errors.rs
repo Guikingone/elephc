@@ -47,7 +47,7 @@ unlink('bad.xml');
     assert_eq!(
         out.stdout,
         format!(
-            "bool(false)\nbool(false)\ndom\n{bad}bool(true)\nnotice\n[1,97,20,\"Unsupported version '1.1'\\n\",\"\",1]\n97\nbool(true)\nvalid\nnone\nbool(false)\nstring\n{bad}String could not be parsed as XML\nconstructor\n{bad}bool(false)\nfile\n{}bool(false)\nfailed to load external entity \"/missing.xml\"\n\n[1,0,0]\n",
+            "bool(false)\nbool(false)\ndom\n{bad}bool(true)\nnotice\n[1,97,20,\"Unsupported version '1.1'\\n\",\"\",1]\n97\nbool(true)\nvalid\nnone\nbool(false)\nstring\n{bad}String could not be parsed as XML\nconstructor\n{bad}bool(false)\nfile\n{}bool(false)\nfailed to load external entity \"/missing.xml\"\n[1,0,0]\n",
             errors("bad.xml")
         )
     );

@@ -23,6 +23,7 @@ mod support;
 mod locals_retype_fixtures;
 
 mod codegen {
+    mod exception_handler_locals;
     mod exceptions;
     mod fibers;
     mod generics;

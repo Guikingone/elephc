@@ -1231,7 +1231,7 @@ pub(crate) struct LoweringContext<'m, 'f> {
     /// another proof from the now-Mixed slots.
     pub(crate) numeric_proof_sealed: bool,
     /// Names written to `local_types` while a `LocalTypeWatch` is open (see `local_types_watch`).
-    pub(crate) local_type_log: Vec<String>,
+    pub(crate) local_type_log: Vec<(String, PhpType)>,
     /// Number of open watches; names are logged only while it is non-zero.
     pub(crate) local_type_watchers: u32,
     /// Bumped by every write whose name is unknown and every wholesale replacement of
@@ -2701,7 +2701,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
     fn put_local_type(&mut self, name: &str, ty: PhpType) {
         if self.local_types.get(name) != Some(&ty) {
             if self.local_type_watchers > 0 {
-                self.local_type_log.push(name.to_string());
+                self.local_type_log.push((name.to_string(), ty.clone()));
             }
             #[cfg(test)]
             if std::rc::Rc::strong_count(&self.local_types) > 1 {
@@ -2756,7 +2756,8 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         let mut changed: Vec<String> = if std::rc::Rc::ptr_eq(&self.local_types, &watch.saved) {
             Vec::new()
         } else if self.local_type_untracked == watch.untracked {
-            let mut names: Vec<String> = self.local_type_log[watch.mark..].to_vec();
+            let mut names: Vec<String> =
+                self.local_type_log[watch.mark..].iter().map(|(name, _)| name.clone()).collect();
             names.sort();
             names.dedup();
             names.retain(|name| {
@@ -2775,6 +2776,27 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         }
         changed.sort();
         changed
+    }
+
+    /// Closes a watch and returns every type each local was given since it opened, sorted by name,
+    /// a type the local no longer has included. A `try` handler needs them all: the throw may
+    /// have left the body between any two writes.
+    pub(crate) fn finish_local_type_writes(
+        &mut self,
+        watch: &LocalTypeWatch,
+    ) -> std::collections::BTreeMap<String, Vec<PhpType>> {
+        self.local_type_watchers -= 1;
+        let mut writes = std::collections::BTreeMap::<String, Vec<PhpType>>::new();
+        for (name, ty) in &self.local_type_log[watch.mark..] {
+            let types = writes.entry(name.clone()).or_default();
+            if !types.contains(ty) {
+                types.push(ty.clone());
+            }
+        }
+        if self.local_type_watchers == 0 {
+            self.local_type_log.clear();
+        }
+        writes
     }
 
     /// Returns whether a local is backed by program-global storage.

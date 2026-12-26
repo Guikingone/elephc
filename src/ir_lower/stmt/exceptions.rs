@@ -80,9 +80,11 @@ pub(super) fn lower_try_catch(
     // really leaves (issue #690).
     ctx.push_try_loop_depth();
     crate::ir_lower::local_definedness::begin_try(ctx);
+    let protected = begin_protected_body(ctx);
     lower_block(ctx, try_body);
     ctx.pop_try_loop_depth();
     pop_finally_frame_if_active(ctx, depth);
+    let handler_types = finish_protected_body(ctx, protected);
     crate::ir_lower::local_definedness::note_try_exit(ctx);
     if !ctx.builder.insertion_block_is_terminated() {
         emit_try_pop_handler(ctx, handler_token, span);
@@ -92,6 +94,7 @@ pub(super) fn lower_try_catch(
     }
 
     ctx.builder.position_at_end(handler_block);
+    ctx.restore_local_types(handler_types);
     ctx.clear_static_callable_locals();
     emit_try_pop_handler(ctx, handler_token, span);
     after_reachable |= lower_catch_dispatch(ctx, catches, after_block, &mut exit_types, span);
@@ -102,6 +105,112 @@ pub(super) fn lower_try_catch(
     }
     join_try_exit_types(ctx, exit_types);
     ctx.clear_static_callable_locals();
+}
+
+/// The facts a protected body starts from, kept until its handler's facts are computed.
+struct ProtectedBody {
+    watch: crate::ir_lower::context::LocalTypeWatch,
+    initialized: crate::fast_hash::FastSet<LocalSlotId>,
+}
+
+/// Starts recording the types a protected body (a `try`, or a `catch` under a `finally`) gives
+/// its locals.
+fn begin_protected_body(ctx: &mut LoweringContext<'_, '_>) -> ProtectedBody {
+    ProtectedBody {
+        initialized: ctx.initialized_slots_snapshot(),
+        watch: ctx.local_types_watch(),
+    }
+}
+
+/// Returns the local facts the handler of a protected body can rely on, and leaves the current
+/// facts, those of the body's normal exit, unchanged.
+///
+/// A throw leaves the body between any two statements, so a local holds there what it held at
+/// the entry or any value the body gave it. The facts at the body's end describe the last value
+/// only: after `$r = null; try { return $r = make(); } finally { $r instanceof C }` the exceptional
+/// copy of the `finally` read `null` as an object pointer and crashed, and `$r = 5; try { $r = "a";
+/// boom(); $r = 7; } catch (E) { }` read the string as an int.
+///
+/// A local whose possible types do not share one representation is retyped, as a loop does for its
+/// entry and latch: widening the frame slot makes the backend box every store into it, the ones
+/// already lowered included. Two object classes share their storage but not their members, so
+/// they are retyped too. An array grown in place keeps the body's fact, which its conversions
+/// maintain ([`holds_two_typed_layouts`]).
+fn finish_protected_body(
+    ctx: &mut LoweringContext<'_, '_>,
+    body: ProtectedBody,
+) -> std::rc::Rc<crate::types::TypeEnv> {
+    let entry_types = body.watch.saved.clone();
+    let writes = ctx.finish_local_type_writes(&body.watch);
+    let exit_types = ctx.local_types_snapshot();
+    for (name, mut types) in writes {
+        if crate::names::is_generated_local_name(&name) || !ctx.local_is_plain_frame_slot(&name) {
+            continue;
+        }
+        let entry_initialized = ctx
+            .local_slots
+            .get(&name)
+            .is_some_and(|slot| body.initialized.contains(slot));
+        if entry_initialized {
+            types.extend(entry_types.get(&name).cloned());
+        }
+        if let Some(joined) = handler_local_type(&types) {
+            ctx.set_local_type(&name, joined);
+        }
+    }
+    let handler_types = ctx.local_types_snapshot();
+    ctx.restore_local_types(exit_types);
+    handler_types
+}
+
+/// Joins the types a local may hold when a handler starts, or `None` when the body's last fact
+/// reads them all.
+fn handler_local_type(types: &[PhpType]) -> Option<PhpType> {
+    let reprs = types.iter().map(PhpType::codegen_repr).collect::<Vec<_>>();
+    if reprs.windows(2).all(|pair| pair[0] == pair[1]) {
+        return None;
+    }
+    if let Some(pointer) = super::conditionals::join_pointer_arm_types(types) {
+        return Some(pointer);
+    }
+    // An inline nullable int already holds both an int and `null`.
+    if reprs
+        .iter()
+        .all(|repr| matches!(repr, PhpType::Int | PhpType::Void | PhpType::TaggedScalar))
+    {
+        if let Some(tagged) = reprs.iter().position(|repr| *repr == PhpType::TaggedScalar) {
+            return Some(types[tagged].clone());
+        }
+    }
+    if reprs
+        .iter()
+        .all(|repr| matches!(repr, PhpType::Array(_) | PhpType::AssocArray { .. }))
+        && !holds_two_typed_layouts(&reprs)
+    {
+        return None;
+    }
+    Some(PhpType::Mixed)
+}
+
+/// Returns whether two of these array types store different concrete elements, or the same ones
+/// once in a list and once in a hash.
+///
+/// Growing an array in place only leads from no element at all to a typed layout and from there
+/// to boxed elements, which the body's conversions keep readable at its last fact. Two typed
+/// layouts mean the local was assigned another array: `$r = [1]; try { boom(); $r = ["a"]; }`
+/// read the integers as strings in the handler.
+fn holds_two_typed_layouts(reprs: &[PhpType]) -> bool {
+    let mut typed = reprs.iter().filter_map(|repr| {
+        let (hash, element) = match repr {
+            PhpType::Array(element) => (false, element.codegen_repr()),
+            PhpType::AssocArray { value, .. } => (true, value.codegen_repr()),
+            _ => return None,
+        };
+        (!matches!(element, PhpType::Never | PhpType::Void | PhpType::Mixed)).then_some((hash, element))
+    });
+    typed
+        .next()
+        .is_some_and(|first| typed.any(|other| other != first))
 }
 
 /// Resumes after a `try` from the local type facts EVERY edge into it can back.
@@ -128,8 +237,14 @@ fn join_try_exit_types(ctx: &mut LoweringContext<'_, '_>, exits: Vec<std::rc::Rc
         if reprs.iter().all(|repr| repr.as_ref() == Some(&last_ty.codegen_repr())) {
             continue;
         }
+        let types = exits.iter().filter_map(|exit| exit.get(name).cloned()).collect::<Vec<_>>();
+        let plain = ctx.local_is_plain_frame_slot(name)
+            && !crate::names::is_generated_local_name(name)
+            && types.len() == exits.len();
         if reprs.iter().any(|repr| repr.as_ref() == Some(&PhpType::Mixed)) {
             joined.push((name.clone(), PhpType::Mixed));
+        } else if let Some(ty) = plain.then(|| handler_local_type(&types)).flatten() {
+            joined.push((name.clone(), ty));
         } else if let Some(slot) = ctx.local_slots.get(name) {
             joined.push((name.clone(), ctx.builder.local_php_type(*slot)));
         }
@@ -196,13 +311,15 @@ pub(super) fn lower_try_catch_finally(
     // See the twin in `lower_try_catch`: the handler is active for this body only.
     ctx.push_try_loop_depth();
     crate::ir_lower::local_definedness::begin_try(ctx);
+    let protected = begin_protected_body(ctx);
     lower_block(ctx, try_body);
     ctx.pop_try_loop_depth();
     pop_finally_frame_if_active(ctx, depth);
     // The finalizer is emitted once for the normal edge and again for every exceptional edge.
-    // Preserve the try exit facts before the first copy: an `unset` or retype in that copy must
+    // Compute the handler's facts before the first copy: an `unset` or retype in that copy must
     // not change how the handler-side copies lower their earlier statements.
-    let handler_types = ctx.local_types_snapshot();
+    let handler_types = finish_protected_body(ctx, protected);
+    let mut exit_types = Vec::new();
     let handler_initialized = ctx.initialized_slots_snapshot();
     if !ctx.builder.insertion_block_is_terminated() {
         emit_try_pop_handler(ctx, handler_token, span);
@@ -211,6 +328,7 @@ pub(super) fn lower_try_catch_finally(
         if !ctx.builder.insertion_block_is_terminated() {
             branch_to(ctx, after_block);
             after_reachable = true;
+            exit_types.push(ctx.local_types_snapshot());
         }
     }
 
@@ -219,13 +337,20 @@ pub(super) fn lower_try_catch_finally(
     ctx.restore_initialized_slots(handler_initialized);
     ctx.clear_static_callable_locals();
     emit_try_pop_handler(ctx, handler_token, span);
-    after_reachable |=
-        lower_catch_dispatch_with_finally(ctx, catches, after_block, finally_body, span);
+    after_reachable |= lower_catch_dispatch_with_finally(
+        ctx,
+        catches,
+        after_block,
+        finally_body,
+        &mut exit_types,
+        span,
+    );
     ctx.builder.position_at_end(after_block);
     crate::ir_lower::local_definedness::end_try(ctx);
     if !after_reachable {
         ctx.builder.terminate(Terminator::Unreachable);
     }
+    join_try_exit_types(ctx, exit_types);
     ctx.clear_static_callable_locals();
 }
 
@@ -386,6 +511,7 @@ pub(super) fn lower_catch_dispatch_with_finally(
     catches: &[CatchClause],
     after_block: BlockId,
     finally_body: &[Stmt],
+    exit_types: &mut Vec<std::rc::Rc<crate::types::TypeEnv>>,
     span: Span,
 ) -> bool {
     let mut after_reachable = false;
@@ -423,12 +549,13 @@ pub(super) fn lower_catch_dispatch_with_finally(
             Some((body_token, span)),
         );
         ctx.push_try_loop_depth();
+        let protected = begin_protected_body(ctx);
         lower_block(ctx, &catch.body);
         ctx.pop_try_loop_depth();
         pop_finally_frame_if_active(ctx, depth);
-        // The unwind handler emits a second copy of the same finalizer. Keep the catch-body exit
-        // facts independent from mutations performed by the normal-edge copy below.
-        let unwind_types = ctx.local_types_snapshot();
+        // The unwind handler emits a second copy of the same finalizer. Keep its facts
+        // independent from mutations performed by the normal-edge copy below.
+        let unwind_types = finish_protected_body(ctx, protected);
         let unwind_initialized = ctx.initialized_slots_snapshot();
         if !ctx.builder.insertion_block_is_terminated() {
             emit_try_pop_handler(ctx, body_token, span);
@@ -437,6 +564,7 @@ pub(super) fn lower_catch_dispatch_with_finally(
             if !ctx.builder.insertion_block_is_terminated() {
                 branch_to(ctx, after_block);
                 after_reachable = true;
+                exit_types.push(ctx.local_types_snapshot());
             }
         }
         ctx.clear_static_callable_locals();

@@ -28,3 +28,4 @@ mod php_src_behaviour;
 mod share;
 mod streams;
 mod tls_fixture;
+mod web_workers;

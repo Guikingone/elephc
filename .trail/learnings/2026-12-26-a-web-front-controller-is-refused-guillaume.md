@@ -23,9 +23,19 @@ touches:
 ## Decided
 The front controller's `return <closure>` is served by a compiled function only when everything before it can run twice. Function variant groups (which the resolver creates for every unguarded function of an included file, even a single one), native records and synthetic blocks holding only declarations now count as harmless. Every fatal of a `--web` handler is answered and written to the server's log.
 In the code: `src/entry_return.rs`, `__elephc_web_application_fatal` rooted for every web build, `_rt_fatal_log`.
+Every runtime helper that copies array values retains callable descriptors, as the clone helpers already did. The result owns its share of each closure; the reference count helper ignores static descriptors, so the check needs no other condition.
+The master process calls libcurl's global initialization at startup, as php does when its curl module loads. Workers inherit it.
 
 ## Tried and ruled out
 Reading the worker's exit code: 255 with no text says nothing, the refused include wrote its message to an output that was then dropped.
+Looking for the double free in the closure cleanup or in the property reset where it was reported. Both were correct: the missing reference came from the array union several calls earlier.
+Turning off the macOS fork safety check, by environment or by a marker in the binary: a worker could then block on a lock that was held at the moment of the fork.
 
 ## Watch out
 `emit_load_symbol_to_reg` clobbers x9 on aarch64: a route kept in x9 across it sent CLI memory fatals to stderr.
+A closure has runtime tag 10, outside the 4 to 7 range the copy helpers tested for heap values, so it was silently copied as a scalar. A program only fails when the source array dies before the result. A double-free message has no file or line: replace the entry of the failure routine with a breakpoint instruction in a copy of the binary, sign it again, and read the stack in the macOS crash report.
+
+In the code: src/codegen_support/runtime/arrays (hash_union, hash_reindex, array_replace and siblings), tests/codegen/runtime_gc/copied_closure_owners.rs.
+The first workers never show the problem, because they are forked before the server has threads. Only a worker forked later, after a crash or a planned recycle, is killed, with signal 6 and an "objc ... when fork() was called" line.
+
+In the code: emit_web_curl_startup in src/codegen/frame.rs, elephc_curl_startup in crates/elephc-curl/src/abi.rs, tests/codegen/curl/web_workers.rs.
