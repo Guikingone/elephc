@@ -571,7 +571,7 @@ pub(crate) static CONTRACTS: &[BuiltinContract] = &[
         arity_error: None,
         returns: TypeSpec::Int,
         by_ref_return: false,
-        summary: "Returns peak live native heap bytes, including block headers and allocator rounding. With real_usage=true returns the fixed heap arena capacity, including unused space. Excludes concat scratch, libc, and Rust bridge allocations.",
+        summary: "Returns peak live native heap bytes, including block headers and allocator rounding. With real_usage=true returns the same bytes rounded up to whole 2 MiB chunks, as php reports them. Excludes concat scratch, libc, and Rust bridge allocations.",
         examples: &[r#"```php
 memory_reset_peak_usage();
 $values = array_fill(0, 10000, 1);
@@ -606,7 +606,7 @@ echo memory_get_peak_usage();
         arity_error: None,
         returns: TypeSpec::Int,
         by_ref_return: false,
-        summary: "Returns live native heap bytes, including block headers and allocator rounding. With real_usage=true returns the fixed heap arena capacity, including unused space. Excludes concat scratch, libc, and Rust bridge allocations.",
+        summary: "Returns live native heap bytes, including block headers and allocator rounding. With real_usage=true returns the same bytes rounded up to whole 2 MiB chunks, as php reports them. Excludes concat scratch, libc, and Rust bridge allocations.",
         examples: &[r#"```php
 $before = memory_get_usage();
 $values = array_fill(0, 10000, 1);

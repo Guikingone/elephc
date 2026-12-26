@@ -6,7 +6,8 @@
 //!
 //! Key details:
 //! - Live bytes include finalized block sizes and 16-byte headers.
-//! - The fixed BSS arena remains reserved even when its blocks are released.
+//! - `$real_usage` reports the bytes in use rounded up to whole 2 MiB chunks, as php's allocator
+//!   obtains them. The arena's capacity is an address reservation, not memory in use.
 //! - `_gc_peak` is the heap peak of the current bridge epoch: the bridge charge and release
 //!   routines close the epoch (see `bridge_memory`), so the peak is the larger of `_bridge_peak`
 //!   (closed epochs) and `_gc_peak + _bridge_live` (the open one). `_bridge_live_max` is the real
@@ -16,6 +17,9 @@
 use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
+
+/// The unit php reports real usage in: the size of one Zend allocator chunk.
+const REAL_USAGE_CHUNK: i64 = 2 * 1024 * 1024;
 
 /// Emits leaf helpers shared by direct PHP calls and boxed eval dispatch.
 pub fn emit_memory(emitter: &mut Emitter) {
@@ -27,7 +31,7 @@ pub fn emit_memory(emitter: &mut Emitter) {
     ] {
         let peak = counter == "_gc_peak";
         emitter.label_global(&format!("__rt_{name}"));
-        // -- choose the fixed reserved arena or the live-byte counter --
+        // -- report the live-byte counter, in whole chunks for real usage --
         // Bytes the Rust bridges hold outside the PHP heap count too, as php counts FFI memory.
         if arm {
             emitter.instruction("mov x11, x0");                                 // preserve the caller's real_usage flag before reading counters
@@ -38,12 +42,12 @@ pub fn emit_memory(emitter: &mut Emitter) {
                 abi::emit_load_symbol_to_reg(emitter, "x13", "_bridge_peak", 0);
                 emitter.instruction("cmp x0, x13");                             // closed bridge epochs hold the combined peaks reached before the current one
                 emitter.instruction("csel x0, x0, x13, hi");                    // the peak is the larger of the open epoch and every closed one
-                abi::emit_load_symbol_to_reg(emitter, "x12", "_bridge_live_max", 0);
             }
-            abi::emit_load_symbol_to_reg(emitter, "x10", "_heap_max", 0);
-            emitter.instruction("add x10, x10, x12");                           // real usage adds the bridge bytes to the arena, as php counts FFI chunks
-            emitter.instruction("cmp x11, #0");                                 // select reserved bytes only for a true real_usage flag
-            emitter.instruction("csel x0, x10, x0, ne");                        // return arena capacity or current live accounting
+            abi::emit_load_int_immediate(emitter, "x10", REAL_USAGE_CHUNK - 1);
+            emitter.instruction("add x12, x0, x10");                            // round the bytes in use up to whole chunks
+            emitter.instruction("bic x12, x12, x10");                           // php obtains memory from the system by chunk
+            emitter.instruction("cmp x11, #0");                                 // select the chunks only for a true real_usage flag
+            emitter.instruction("csel x0, x12, x0, ne");                        // return the chunks or the bytes in use
         } else {
             abi::emit_load_symbol_to_reg(emitter, "rax", counter, 0);
             abi::emit_load_symbol_to_reg(emitter, "r11", "_bridge_live", 0);
@@ -52,12 +56,11 @@ pub fn emit_memory(emitter: &mut Emitter) {
                 abi::emit_load_symbol_to_reg(emitter, "rcx", "_bridge_peak", 0);
                 emitter.instruction("cmp rax, rcx");                            // closed bridge epochs hold the combined peaks reached before the current one
                 emitter.instruction("cmovb rax, rcx");                          // the peak is the larger of the open epoch and every closed one
-                abi::emit_load_symbol_to_reg(emitter, "r11", "_bridge_live_max", 0);
             }
-            abi::emit_load_symbol_to_reg(emitter, "r10", "_heap_max", 0);
-            emitter.instruction("add r10, r11");                                // real usage adds the bridge bytes to the arena, as php counts FFI chunks
+            emitter.instruction(&format!("lea r10, [rax + {}]", REAL_USAGE_CHUNK - 1)); // round the bytes in use up to whole chunks
+            emitter.instruction(&format!("and r10, -{REAL_USAGE_CHUNK}"));      // php obtains memory from the system by chunk
             emitter.instruction("test rdi, rdi");                               // inspect the SysV real_usage argument
-            emitter.instruction("cmovne rax, r10");                             // include unused arena space when real_usage is true
+            emitter.instruction("cmovne rax, r10");                             // return the chunks when real_usage is true
         }
         emitter.instruction("ret");                                             // return the metric without allocating result storage
     }
@@ -96,7 +99,7 @@ mod tests {
             let asm = emitter.output();
             for symbol in ["__rt_memory_get_usage", "__rt_memory_get_peak_usage",
                 "__rt_memory_reset_peak_usage", "__rt_memory_get_allocations", "__rt_memory_get_frees",
-                "_gc_live", "_gc_peak", "_gc_allocs", "_gc_frees", "_heap_max",
+                "_gc_live", "_gc_peak", "_gc_allocs", "_gc_frees",
                 "_bridge_live", "_bridge_peak", "_bridge_live_max", "_gc_peak_all"] {
                 assert!(asm.contains(symbol), "{name}: missing {symbol}");
             }

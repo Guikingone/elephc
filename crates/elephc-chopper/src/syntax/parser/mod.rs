@@ -85,22 +85,6 @@ thread_local! {
     /// Two statements in different included files can share a span line/column, so a
     /// span-derived name is not unique across the merged program.
     static GENERATED_INCDEC_ID: Cell<u64> = const { Cell::new(0) };
-    /// Attribute groups written in front of a runtime closure, keyed by the closure's start
-    /// position (`ExprKind::Closure` has no field for them).
-    static CLOSURE_ATTRIBUTES: RefCell<std::collections::HashMap<(u32, u32), Vec<ast::AttributeGroup>>> =
-        RefCell::new(std::collections::HashMap::new());
-}
-
-/// Remembers the attributes written before the closure that starts at `span`.
-pub(crate) fn record_closure_attributes(span: Span, groups: Vec<ast::AttributeGroup>) {
-    if !groups.is_empty() {
-        CLOSURE_ATTRIBUTES.with(|map| map.borrow_mut().insert((span.line, span.col), groups));
-    }
-}
-
-/// Takes the attributes written before the runtime closure that starts at `span`.
-pub fn take_closure_attributes(span: Span) -> Vec<ast::AttributeGroup> {
-    CLOSURE_ATTRIBUTES.with(|map| map.borrow_mut().remove(&(span.line, span.col))).unwrap_or_default()
 }
 
 /// Restores the enclosing parser's fragment mode, including on unwind.
@@ -319,7 +303,6 @@ pub fn parse_runtime_fragment_in_scope(
     strict_types: bool,
 ) -> Result<(Program, bool, RuntimeTemplateSyntax), CompileError> {
     let _guard = RuntimeFragmentGuard(RUNTIME_FRAGMENT.with(|flag| flag.replace(true)));
-    CLOSURE_ATTRIBUTES.with(|map| map.borrow_mut().clear());
     let _classes = AnonymousClassState::isolate();
     let trace = runtime_templates::Trace::start();
     use crate::syntax::source::{SourceMode, SourceProfile, current_strict_types, with_parse_mode};

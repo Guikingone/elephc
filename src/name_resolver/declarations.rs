@@ -470,7 +470,7 @@ pub(super) fn resolve_decl_stmt(
 ///
 /// - `groups`: slice of attribute groups to resolve.
 /// - `namespace`, `imports`, `symbols`: standard name resolution context.
-fn resolve_attribute_groups(
+pub(super) fn resolve_attribute_groups(
     groups: &[AttributeGroup],
     namespace: Option<&str>,
     imports: &Imports,

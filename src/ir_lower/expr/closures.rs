@@ -668,6 +668,9 @@ pub(super) fn lower_closure_with_context(
         )
     };
     ctx.set_closure_origin(&name, expr.span);
+    if let ExprKind::Closure { attributes, .. } = &expr.kind {
+        ctx.set_closure_attributes(&name, attributes);
+    }
     let data = ctx.intern_string(&name);
     let return_alias = crate::types::summarize_callable_return_alias(
         params

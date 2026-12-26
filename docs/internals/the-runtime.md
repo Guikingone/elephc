@@ -1081,8 +1081,8 @@ The five `__rt_memory_*` helpers are constant-time leaf routines that never allo
 |---|---|---|---|
 | `__rt_heap_alloc` | Free-list + bump allocator with a 16-byte `[size:4][refcount:4][kind:8]` header | `x0` = size | `x0` = pointer |
 | `__rt_heap_grow_tail` | Extend a live bump-tail allocation in place, updating its payload size and live/peak byte counters without counting a new allocation | `x0` = pointer, `x1` = requested payload bytes | unchanged pointer on success, null when the caller must fall back |
-| `__rt_memory_get_usage` | Read current live bytes, including block headers and allocator rounding, or reserved arena capacity | `x0` / `rdi` = `real_usage` flag | `x0` / `rax` = `_gc_live + _bridge_live` (bytes Rust bridges hold outside the heap, as php counts FFI memory), or `_heap_max` for a nonzero flag |
-| `__rt_memory_get_peak_usage` | Read peak live bytes, or reserved arena capacity | `x0` / `rdi` = `real_usage` flag | `x0` / `rax` = the larger of `_gc_peak + _bridge_live` (the open bridge epoch) and `_bridge_peak` (the closed ones), or `_heap_max + _bridge_live_max` for a nonzero flag |
+| `__rt_memory_get_usage` | Read current live bytes, including block headers and allocator rounding, or whole 2 MiB chunks | `x0` / `rdi` = `real_usage` flag | `x0` / `rax` = `_gc_live + _bridge_live` (bytes Rust bridges hold outside the heap, as php counts FFI memory), rounded up to 2 MiB for a nonzero flag |
+| `__rt_memory_get_peak_usage` | Read peak live bytes, or whole 2 MiB chunks | `x0` / `rdi` = `real_usage` flag | `x0` / `rax` = the larger of `_gc_peak + _bridge_live` (the open bridge epoch) and `_bridge_peak` (the closed ones), rounded up to 2 MiB for a nonzero flag |
 | `__rt_memory_reset_peak_usage` | Copy `_gc_live` into `_gc_peak`, copy `_bridge_live` into `_bridge_live_max`, and clear `_bridge_peak` and `_gc_peak_all` without changing allocation/free counters | None | No PHP return value |
 | `__rt_memory_get_allocations` | Read the cumulative allocation event counter | None | `x0` / `rax` = `_gc_allocs` |
 | `__rt_memory_get_frees` | Read the cumulative free event counter | None | `x0` / `rax` = `_gc_frees` |

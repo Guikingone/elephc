@@ -498,7 +498,9 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter) {
 /// `function`, then `class` and `type` for a method, `object` when `this` is a box, and `args`
 /// when the argument array is present (the hash takes ownership of both). The file record is a
 /// `{ptr, len}` pair; the info record is `{function ptr, len, class ptr, len, type ptr, len}`
-/// with a zero class pointer for a plain function. It returns the entry as an owned Mixed cell.
+/// with a zero class pointer for a plain function. An include frame has no class and a
+/// negative type length: php stores its `function` key after `args`, and so does this helper.
+/// It returns the entry as an owned Mixed cell.
 ///
 /// Every frame reader used to insert these keys itself, about 100 instructions per function.
 fn emit_frame_hash(emitter: &mut Emitter) {
@@ -583,10 +585,21 @@ fn emit_frame_hash(emitter: &mut Emitter) {
     }
     emit_box_current_value_as_mixed(emitter, &PhpType::Int);
     insert(emitter, "_bt_key_line", 4);
-    // function
+    // function, which php lists after `args` for an include frame
+    let function_later = "__rt_bt_frame_hash_function_later";
+    if x86 {
+        emitter.instruction(&format!("mov r10, {}", slot(3)));                  // load the info record
+        emitter.instruction("cmp QWORD PTR [r10 + 40], 0");                     // is this an include frame?
+        emitter.instruction(&format!("jl {function_later}"));                   // its name comes last
+    } else {
+        emitter.instruction(&format!("ldr x9, {}", slot(3)));                   // load the info record
+        emitter.instruction("ldr x10, [x9, #40]");                              // load the type length, negative for an include
+        emitter.instruction(&format!("tbnz x10, #63, {function_later}"));       // its name comes last
+    }
     load_record_string(emitter, 3, 0);
     emit_box_current_value_as_mixed(emitter, &PhpType::Str);
     insert(emitter, "_bt_key_function", 8);
+    emitter.label(function_later);
     // class and type, for a method only
     let no_class = "__rt_bt_frame_hash_no_class";
     if x86 {
@@ -630,6 +643,20 @@ fn emit_frame_hash(emitter: &mut Emitter) {
     emit_box_current_owned_value_as_mixed(emitter, &PhpType::Array(Box::new(PhpType::Mixed)));
     insert(emitter, "_bt_key_args", 4);
     emitter.label(no_args);
+    let function_done = "__rt_bt_frame_hash_function_done";
+    if x86 {
+        emitter.instruction(&format!("mov r10, {}", slot(3)));                  // load the info record
+        emitter.instruction("cmp QWORD PTR [r10 + 40], 0");                     // is this an include frame?
+        emitter.instruction(&format!("jge {function_done}"));                   // the name is already stored
+    } else {
+        emitter.instruction(&format!("ldr x9, {}", slot(3)));                   // load the info record
+        emitter.instruction("ldr x10, [x9, #40]");                              // load the type length, negative for an include
+        emitter.instruction(&format!("tbz x10, #63, {function_done}"));         // the name is already stored
+    }
+    load_record_string(emitter, 3, 0);
+    emit_box_current_value_as_mixed(emitter, &PhpType::Str);
+    insert(emitter, "_bt_key_function", 8);
+    emitter.label(function_done);
     // The entry, boxed as an associative array.
     if x86 {
         emitter.instruction(&format!("mov rax, {}", slot(0)));                  // load the entry

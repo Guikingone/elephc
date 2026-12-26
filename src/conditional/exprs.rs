@@ -122,6 +122,7 @@ pub(super) fn rewrite_expr(expr: Expr, defines: &HashSet<String>) -> Expr {
         ExprKind::Closure {
             params,
             param_attributes,
+            attributes,
             variadic,
             variadic_by_ref,
             variadic_type,
@@ -140,6 +141,7 @@ pub(super) fn rewrite_expr(expr: Expr, defines: &HashSet<String>) -> Expr {
                 })
                 .collect(),
             param_attributes,
+            attributes,
             variadic,
             variadic_by_ref,
             variadic_type,

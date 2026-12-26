@@ -428,6 +428,7 @@ pub(super) fn resolve_expr(
         ExprKind::Closure {
             params,
             param_attributes,
+            attributes,
             variadic,
             variadic_by_ref,
             variadic_type,
@@ -441,6 +442,7 @@ pub(super) fn resolve_expr(
         } => ExprKind::Closure {
             params: resolve_params(params, current_namespace, imports, symbols),
             param_attributes: param_attributes.clone(),
+            attributes: super::declarations::resolve_attribute_groups(attributes, current_namespace, imports, symbols),
             variadic: variadic.clone(),
             variadic_by_ref: *variadic_by_ref,
             variadic_type: variadic_type

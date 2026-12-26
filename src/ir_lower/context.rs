@@ -3817,6 +3817,21 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         }
     }
 
+    /// Gives the closure lowered as `name` the attributes written in front of its literal.
+    pub(crate) fn set_closure_attributes(
+        &mut self,
+        name: &str,
+        attributes: &[crate::parser::ast::AttributeGroup],
+    ) {
+        if attributes.is_empty() {
+            return;
+        }
+        if let Some(closure) = self.closures.iter_mut().find(|closure| closure.name == name) {
+            closure.attribute_names = crate::types::collect_attribute_names(attributes);
+            closure.attribute_args = crate::types::collect_attribute_args(attributes);
+        }
+    }
+
     /// Returns a closure function accumulated while lowering this body.
     ///
     /// Static `Closure::bind` specialization clones the function so an explicit PHP scope can

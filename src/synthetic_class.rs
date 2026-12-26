@@ -984,6 +984,7 @@ impl ClosureBuilder {
             ExprKind::Closure {
                 params: self.params,
                 param_attributes: Vec::new(),
+                attributes: Vec::new(),
                 variadic: self.variadic,
                 variadic_by_ref: false,
                 variadic_type: None,

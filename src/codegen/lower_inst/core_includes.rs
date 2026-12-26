@@ -142,7 +142,8 @@ pub(super) fn lower_include_frame_enter(
         DataWord::U64(0),
         DataWord::U64(0),
         DataWord::U64(0),
-        DataWord::U64(0),
+        // A negative type length: `__rt_backtrace_frame_hash` lists the name after `args`.
+        DataWord::U64(u64::MAX),
     ]);
     // The descriptor is also the frame's `{file pointer, file length}` record, so the first two
     // words must stay in that order.

@@ -18,6 +18,7 @@ pub(super) fn lower_closure(scope: &Scope<'_>, expr: Expr) -> Option<EvalExpr> {
     let ExprKind::Closure {
         params,
         param_attributes,
+        attributes,
         variadic,
         variadic_by_ref,
         variadic_type,
@@ -59,14 +60,13 @@ pub(super) fn lower_closure(scope: &Scope<'_>, expr: Expr) -> Option<EvalExpr> {
         }
     }
     let span = expr.span;
-    let closure_attributes = elephc_chopper::syntax::parser::take_closure_attributes(span);
     let parameter_attributes = param_attributes
         .into_iter()
         .map(|groups| lower_attributes(scope, groups))
         .collect();
     let function = EvalFunction::new(crate::parser::state::next_closure_function_name(), signature.names, body)
         .with_source_location(EvalSourceLocation::new(i64::from(span.line), i64::from(span.end_line)))
-        .with_attributes(lower_attributes(scope, closure_attributes))
+        .with_attributes(lower_attributes(scope, attributes))
         .with_parameter_attributes(parameter_attributes)
         .with_parameter_types(signature.types)
         .with_parameter_defaults(signature.defaults)

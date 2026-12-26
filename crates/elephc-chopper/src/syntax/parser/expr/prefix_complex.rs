@@ -234,24 +234,21 @@ pub(super) fn parse_match_expr(
 }
 
 /// Parses a PHP 8.0 attributed closure or arrow function: `#[Attr] function() { … }` or `#[Attr] fn() => …`.
-/// Consumes attribute lists (discarded for now), then dispatches to `parse_closure` or `parse_arrow_closure`.
+/// Consumes attribute lists, dispatches to `parse_closure` or `parse_arrow_closure`, and keeps the
+/// attributes on the closure node.
 /// Supports static and non-static variants, and the `static` keyword between attributes and the callable.
 pub(super) fn parse_attributed_closure(
     tokens: &[SpannedToken],
     pos: &mut usize,
     span: Span,
 ) -> Result<Expr, CompileError> {
-    // PHP 8.0 allows `#[Foo] function() {…}`, `#[Foo] fn() => …`, and the
-    // static variants. Attributes parse for shape only and are discarded.
+    // PHP 8.0 allows `#[Foo] function() {…}`, `#[Foo] fn() => …`, and the static variants.
     let groups = crate::syntax::parser::parse_attribute_lists(tokens, pos)?;
     let span = tokens
         .get(*pos)
         .map(|(_, metadata)| metadata.span)
         .unwrap_or(span);
-    if crate::syntax::parser::runtime_fragment() {
-        crate::syntax::parser::record_closure_attributes(span, groups);
-    }
-    match tokens.get(*pos).map(|(t, _)| t) {
+    let mut closure = match tokens.get(*pos).map(|(t, _)| t) {
         Some(Token::Function) => parse_closure(tokens, pos, span, false),
         Some(Token::Fn) => parse_arrow_closure(tokens, pos, span, false),
         Some(Token::Static) => match tokens.get(*pos + 1).map(|(t, _)| t) {
@@ -272,7 +269,11 @@ pub(super) fn parse_attributed_closure(
             span,
             "Expected closure or arrow function after attribute group",
         )),
+    }?;
+    if let ExprKind::Closure { attributes, .. } = &mut closure.kind {
+        *attributes = groups;
     }
+    Ok(closure)
 }
 
 /// Parses a PHP `function(...) use ($capture) { ... }` closure.
@@ -362,6 +363,7 @@ pub(super) fn parse_closure(
         ExprKind::Closure {
             params,
             param_attributes,
+            attributes: Vec::new(),
             variadic,
             variadic_by_ref,
             variadic_type,
@@ -426,6 +428,7 @@ pub(super) fn parse_arrow_closure(
         ExprKind::Closure {
             params,
             param_attributes,
+            attributes: Vec::new(),
             variadic,
             variadic_by_ref,
             variadic_type,

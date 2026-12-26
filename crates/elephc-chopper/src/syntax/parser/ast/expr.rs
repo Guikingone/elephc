@@ -204,6 +204,8 @@ pub enum ExprKind {
         params: Vec<(String, Option<TypeExpr>, Option<Expr>, bool)>,
         /// Parameter attribute groups retained for runtime reflection, including a variadic slot.
         param_attributes: Vec<Vec<AttributeGroup>>,
+        /// Attribute groups written in front of the closure (`#[A] fn () => 1`), for reflection.
+        attributes: Vec<AttributeGroup>,
         variadic: Option<String>,
         /// Whether the variadic parameter was declared by reference (`&...$args`).
         variadic_by_ref: bool,

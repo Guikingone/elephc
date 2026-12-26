@@ -1428,11 +1428,10 @@ internal runtime allocations. Released blocks stop contributing to live usage ev
 when cached for reuse. In-place growth updates the same byte counters without
 counting as a new allocation.
 
-With `real_usage: true`, both functions return the full fixed arena capacity selected
-by `--heap-size`, including its free space. The arena is reserved in BSS for the
-lifetime of the program. This value is neither resident set size nor the bump offset.
-`memory_reset_peak_usage(): void` resets the live-byte watermark to current live
-usage. It cannot shrink the arena, so the reserved-byte peak stays constant.
+With `real_usage: true`, both functions return the same figure rounded up to whole 2 MiB
+chunks, the unit in which php's allocator obtains memory. The fixed arena selected by
+`--heap-size` is an address reservation and is not reported.
+`memory_reset_peak_usage(): void` resets both watermarks to current live usage.
 
 The elephc extensions `memory_get_allocations(): int` and `memory_get_frees(): int`
 read cumulative successful allocation and release counts. Reusing a cached or

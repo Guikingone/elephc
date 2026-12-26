@@ -264,6 +264,7 @@ pub(super) fn builtin_reflection_get_closure_method(for_method: bool) -> ClassMe
         ExprKind::Closure {
             params: Vec::new(),
             param_attributes: vec![Vec::new()],
+            attributes: Vec::new(),
             variadic: Some("args".to_string()),
             variadic_by_ref: false,
             variadic_type: Some(mixed_type()),
@@ -452,6 +453,7 @@ fn reflection_method_call(object: Expr, class: Expr, name: Expr, args: Expr) -> 
                 ("a".to_string(), Some(array_type()), None, false),
             ],
             param_attributes: vec![Vec::new(), Vec::new()],
+            attributes: Vec::new(),
             variadic: None,
             variadic_by_ref: false,
             variadic_type: None,
