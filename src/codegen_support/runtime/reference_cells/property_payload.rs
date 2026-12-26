@@ -78,8 +78,8 @@ mod tests {
         let marker = format!("_class_serprop_{}:\n", borrowed_class.class_id);
         let borrowed = assembly.split_once(&marker).unwrap().1
             .split_once(".globl _class_serprop_declaring_").unwrap().0;
-        assert!(borrowed.contains(&format!("    .quad {}\n", SERPROP_REFERENCE_PROPERTY_FLAG | 1)),
-            "{name}: borrowed constructor slots must never grant header access");
+        assert!(borrowed.contains(&format!("    .quad {scalar_tag}\n")),
+            "{name}: a promoted by-reference slot owns a share of its cell, so its header is readable");
         let marker = format!("_class_vd_desc_{}:\n", class.class_id);
         let dump = assembly.split_once(&marker).unwrap().1
             .split_once(".globl _class_prop_desc_").unwrap().0;

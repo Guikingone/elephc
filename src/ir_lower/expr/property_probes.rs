@@ -53,7 +53,7 @@ pub(super) fn property_can_be_uninitialized(
     if matches!(object_ty, PhpType::Void) {
         return false;
     }
-    let Some(class_name) = property_probe_object_class(&object_ty) else {
+    let Some(class_name) = property_probe_object_class(&object_ty).filter(|name| !name.is_empty()) else {
         // No single receiver class to name a slot in: an untyped parameter, a `mixed` local, a
         // union of two classes. `Op::PropInitialized` dispatches on the runtime class instead and
         // answers "initialized" for every shape it cannot settle, so the ordinary read still

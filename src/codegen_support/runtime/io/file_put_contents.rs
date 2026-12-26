@@ -11,9 +11,12 @@
 //!   macOS reports failure through the carry flag with a POSITIVE errno in x0, so an unchecked
 //!   failed open (ENOENT = 2) used to write the data to stderr and report success.
 //! - Raw ARM64 open/write failures publish their error code to libc errno, matching x86_64.
+//! - A `php://` name opens through `__rt_fopen_php_url` and writes through `__rt_fwrite`, so
+//!   `php://output` reaches output buffers and the web response.
 //! - Failed x86_64 opens return before write/close can replace their original errno.
 
-use crate::codegen_support::{emit::Emitter, platform::Arch};
+use crate::codegen_support::fd_tables::{self, FdTable};
+use crate::codegen_support::{abi, emit::Emitter, platform::Arch};
 
 /// Emits the `__rt_file_put_contents` runtime helper for PHP's `file_put_contents()`.
 ///
@@ -70,6 +73,38 @@ pub fn emit_file_put_contents(emitter: &mut Emitter) {
     // -- save data string for after cstr call --
     emitter.instruction("stp x3, x4, [sp, #16]");                               // save data ptr and len on stack
     emitter.instruction("str x5, [sp, #40]");                                   // save the PHP flags across the cstr call
+
+    // -- php:// names open a php stream, not a file --
+    emitter.instruction("cmp x2, #6");                                          // long enough for the "php://" scheme?
+    emitter.instruction("b.lo __rt_fpc_path");                                  // no: an ordinary path
+    emitter.instruction("ldr w9, [x1]");                                        // the first four bytes
+    emitter.instruction("orr w9, w9, #0x20202020");                             // fold the letters to lowercase
+    emitter.instruction("movz w10, #0x6870");                                   // "ph"
+    emitter.instruction("movk w10, #0x3a70, lsl #16");                          // "p:"
+    emitter.instruction("cmp w9, w10");                                         // is this the php scheme?
+    emitter.instruction("b.ne __rt_fpc_path");                                  // no: an ordinary path
+    emitter.instruction("ldrh w9, [x1, #4]");                                   // the two bytes after the colon
+    emitter.instruction("mov w10, #0x2f2f");                                    // "//"
+    emitter.instruction("cmp w9, w10");                                         // a complete "php://"?
+    emitter.instruction("b.ne __rt_fpc_path");                                  // no: an ordinary path
+    abi::emit_symbol_address(emitter, "x3", "_meta_mode_wb");
+    emitter.instruction("mov x4, #2");                                          // file_put_contents() opens its target for writing
+    emitter.instruction("bl __rt_fopen_php_url");                               // open the php stream; x0 = descriptor or -1
+    emitter.instruction("str x0, [sp, #8]");                                    // keep the descriptor
+    emitter.instruction("cmp x0, #0");                                          // did the stream open?
+    emitter.instruction("b.lt __rt_fpc_return");                                // no: the opener warned, and -1 is the failure result
+    emitter.instruction("ldp x1, x2, [sp, #16]");                               // the data span
+    emitter.instruction("bl __rt_fwrite");                                      // write it as fwrite() does; x0 = bytes or -1
+    emitter.instruction("str x0, [sp, #32]");                                   // keep the byte count across the close
+    emitter.instruction("ldr x0, [sp, #8]");                                    // reload the descriptor
+    for table in [FdTable::StreamOrigin, FdTable::PhpWrapperFds] {
+        fd_tables::emit_fd_slot_address(emitter, table, "x0", "x9", "x10");
+        emitter.instruction("strb wzr, [x9]");                                  // the next stream on this number inherits nothing
+    }
+    emitter.syscall(6);
+    emitter.instruction("ldr x0, [sp, #32]");                                   // return the bytes written
+    emitter.instruction("b __rt_fpc_return");                                   // the stream is closed
+    emitter.label("__rt_fpc_path");
 
     // -- null-terminate the filename --
     emitter.instruction("bl __rt_cstr");                                        // convert filename to C string, x0=cstr path
@@ -219,6 +254,35 @@ fn emit_file_put_contents_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                        // save the data pointer while the filename is converted to a C string
     emitter.instruction("mov QWORD PTR [rbp - 16], rsi");                       // save the data length while the filename is converted to a C string
     emitter.instruction("mov QWORD PTR [rbp - 48], r8");                        // save the PHP flags across the cstr call
+    // -- php:// names open a php stream, not a file --
+    emitter.instruction("cmp rdx, 6");                                          // long enough for the "php://" scheme?
+    emitter.instruction("jb __rt_fpc_path_x86");                                // no: an ordinary path
+    emitter.instruction("mov r9d, DWORD PTR [rax]");                            // the first four bytes
+    emitter.instruction("or r9d, 0x20202020");                                  // fold the letters to lowercase
+    emitter.instruction("cmp r9d, 0x3a706870");                                 // is this "php:"?
+    emitter.instruction("jne __rt_fpc_path_x86");                               // no: an ordinary path
+    emitter.instruction("cmp WORD PTR [rax + 4], 0x2f2f");                      // a complete "php://"?
+    emitter.instruction("jne __rt_fpc_path_x86");                               // no: an ordinary path
+    abi::emit_symbol_address(emitter, "rdi", "_meta_mode_wb");
+    emitter.instruction("mov esi, 2");                                          // file_put_contents() opens its target for writing
+    emitter.instruction("call __rt_fopen_php_url");                             // open the php stream; rax = descriptor or -1
+    emitter.instruction("mov QWORD PTR [rbp - 32], rax");                       // keep the descriptor
+    emitter.instruction("test rax, rax");                                       // did the stream open?
+    emitter.instruction("js __rt_fpc_return_linux_x86_64");                     // no: the opener warned, and -1 is the failure result
+    emitter.instruction("mov rdi, rax");                                        // the stream descriptor
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 8]");                        // the data pointer
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                       // the data length
+    emitter.instruction("call __rt_fwrite");                                    // write it as fwrite() does; rax = bytes or -1
+    emitter.instruction("mov QWORD PTR [rbp - 40], rax");                       // keep the byte count across the close
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 32]");                       // reload the descriptor
+    for table in [FdTable::StreamOrigin, FdTable::PhpWrapperFds] {
+        fd_tables::emit_fd_slot_address(emitter, table, "rdi", "r9", "r10");
+        emitter.instruction("mov BYTE PTR [r9], 0");                            // the next stream on this number inherits nothing
+    }
+    emitter.instruction("call close");                                          // close the php stream
+    emitter.instruction("mov rax, QWORD PTR [rbp - 40]");                       // return the bytes written
+    emitter.instruction("jmp __rt_fpc_return_linux_x86_64");                    // the stream is closed
+    emitter.label("__rt_fpc_path_x86");
     emitter.instruction("call __rt_cstr");                                      // convert the elephc filename in rax/rdx into a null-terminated C path in rax
     emitter.instruction("mov QWORD PTR [rbp - 24], rax");                       // save the C filename pointer for the later open() call
 

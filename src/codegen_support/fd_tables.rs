@@ -87,11 +87,17 @@ pub(crate) enum FdTable {
     PhpWrapperFds,
     /// `php://memory` / `php://temp` origin stamp read by `stream_get_meta_data()`, one byte
     /// per fd: bits 0-1 hold the kind (0 = ordinary descriptor, 1 = MEMORY, 2 = TEMP) and bits
-    /// 2-3 PHP's normalized mode class (0 = "rb", 1 = "w+b", 2 = "a+b"). Written only by
+    /// 2-3 PHP's normalized mode class (0 = "rb", 1 = "w+b", 2 = "a+b"). Bit 4 marks a
+    /// `php://stdin|stdout|stderr` duplicate, bit 5 a plain file reopened on descriptor 0-2 and
+    /// bit 7 a `php://output` stream ([`OUTPUT_STREAM_STAMP`]). Written only by
     /// `__rt_fopen_php_url`; cleared by `__rt_fopen`, `__rt_tmpfile`, `fclose()`, the implicit
     /// scope-exit close and the php:// descriptor duplicates.
     StreamOrigin,
 }
+
+/// `_stream_origin` stamp of a `php://output` stream: its bytes belong to php's output layer
+/// (`ob_*` buffers, the `--web` response body), so writers must not send them to the descriptor.
+pub(crate) const OUTPUT_STREAM_STAMP: u32 = 1 << 7;
 
 impl FdTable {
     /// Every table, in descriptor emission order.

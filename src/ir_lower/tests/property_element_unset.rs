@@ -339,16 +339,16 @@ supported_target_cases!(property_element_unset_native_xml_protocol,
 
 /// A known quiet-read name emits only matching slots while runtime names keep every candidate.
 fn verify_property_element_unset_known_name_bounds_slot_dispatch(target: &str) {
-    for (name, known) in [("'items'", true), ("$name", false)] {
+    for (name, known) in [("'quietItems'", true), ("$name", false)] {
         let source = format!(r#"<?php
 class QuietCandidateOwner {{
-    public array $items = [];
+    public array $quietItems = [];
     public array $other = [];
     public array $third = [];
 }}
 function quietCandidateRead(object $owner, string $name): void {{ unset($owner->{{{name}}}['key']); }}
 $xmlCapability = new SimpleXMLElement('<r/>'); unset($xmlCapability);
-quietCandidateRead(new QuietCandidateOwner(), 'items');
+quietCandidateRead(new QuietCandidateOwner(), 'quietItems');
 "#);
         let module = super::lower_source_at_for_target(&source, Path::new("main.php"),
             Path::new("."), Target::parse(target).unwrap());

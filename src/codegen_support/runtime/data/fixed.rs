@@ -627,6 +627,7 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("_fiber_main_saved_sp", 8, target));
     out.push_str(&comm_directive("_fiber_main_saved_exc", 8, target));
     out.push_str(&comm_directive("_fiber_main_saved_call_frame", 8, target));
+    out.push_str(&comm_directive("_trace_walk_fiber", 8, target));
     // Freed fiber stacks kept for reuse: a count word, then FIBER_STACK_CACHE_SLOTS
     // (base, mapped length) pairs. Process-lifetime, not request state -- see fibers::alloc.
     out.push_str(&comm_directive(
@@ -2696,6 +2697,8 @@ pub(crate) fn emit_runtime_data_fixed(
         ("_meta_glob", "glob"),
         ("_meta_uri_memory", "php://memory"),
         ("_meta_uri_temp", "php://temp"),
+        ("_meta_stype_output", "Output"),
+        ("_meta_uri_output", "php://output"),
         ("_meta_uri_stdin", "php://stdin"),
         ("_meta_uri_stdout", "php://stdout"),
         ("_meta_uri_stderr", "php://stderr"),

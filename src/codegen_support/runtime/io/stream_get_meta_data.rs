@@ -140,6 +140,7 @@ pub fn emit_stream_get_meta_data(emitter: &mut Emitter, user_stream_wrapper: boo
     emitter.instruction("str xzr, [sp, #72]");                                  // not a standard stream unless shown below
     emitter.instruction("tbnz w10, #4, __rt_sgmd_std_dup");                     // fopen('php://stdin'|'stdout'|'stderr') duplicate
     emitter.instruction("tbnz w10, #5, __rt_sgmd_probe");                       // a plain file reopened on descriptor 0, 1 or 2
+    emitter.instruction("tbnz w10, #7, __rt_sgmd_output");                      // php://output has a constant shape
     emitter.instruction("cbnz w10, __rt_sgmd_php");                             // php://memory or php://temp stream
     emitter.instruction("ldr x10, [sp, #0]");                                   // reload the stream descriptor
     emitter.instruction("cmp x10, #2");                                         // STDIN, STDOUT and STDERR borrow descriptors 0..2
@@ -278,6 +279,23 @@ pub fn emit_stream_get_meta_data(emitter: &mut Emitter, user_stream_wrapper: boo
     emitter.instruction("b __rt_sgmd_return");                                  // return the completed hash
     emitter.label("__rt_sgmd_glob");
     emit_dir_shape_aarch64(emitter, "_meta_glob", 4, "_meta_glob", 4);
+    emitter.instruction("b __rt_sgmd_return");                                  // return the completed hash
+
+    // -- php://output: the output layer has no descriptor state to probe --
+    emitter.label("__rt_sgmd_output");
+    emitter.instruction("mov x0, #16");                                         // initial capacity
+    emitter.instruction("mov x1, #7");                                          // value type = mixed
+    emitter.instruction("bl __rt_hash_new");                                    // allocate the metadata hash
+    emitter.instruction("str x0, [sp, #8]");                                    // save the hash pointer
+    emit_set_bool_const(emitter, "_meta_key_timed_out", 9, 0);
+    emit_set_bool_const(emitter, "_meta_key_blocked", 7, 1);
+    emit_set_bool_const(emitter, "_meta_key_eof", 3, 0);
+    emit_set_str_const(emitter, "_meta_key_wrapper_type", 12, "_meta_wrapper_php", 3);
+    emit_set_str_const(emitter, "_meta_key_stream_type", 11, "_meta_stype_output", 6);
+    emit_set_str_const(emitter, "_meta_key_mode", 4, "_meta_mode_wb", 2);
+    emit_set_int_const(emitter, "_meta_key_unread_bytes", 12);
+    emit_set_bool_const(emitter, "_meta_key_seekable", 8, 0);
+    emit_set_str_const(emitter, "_meta_key_uri", 3, "_meta_uri_output", 12);
     emitter.instruction("b __rt_sgmd_return");                                  // return the completed hash
 
     // -- php://memory and php://temp: kind in bits 0-1, mode class in bits 2-3 --
@@ -575,6 +593,8 @@ fn emit_stream_get_meta_data_linux_x86_64(emitter: &mut Emitter, user_stream_wra
     emitter.instruction("jnz __rt_sgmd_std_dup_x86");                           // the stamp names it
     emitter.instruction("test r11d, 0x20");                                     // a plain file reopened on descriptor 0, 1 or 2?
     emitter.instruction("jnz __rt_sgmd_probe_x86");                             // it is an ordinary stream
+    emitter.instruction("test r11d, 0x80");                                     // a php://output stream?
+    emitter.instruction("jnz __rt_sgmd_output_x86");                            // php://output has a constant shape
     emitter.instruction("test r11d, r11d");                                     // is this a php://memory or php://temp stream?
     emitter.instruction("jnz __rt_sgmd_php_x86");                               // build the php:// shape
     emitter.instruction("mov r11, QWORD PTR [rbp - 8]");                        // reload the stream descriptor
@@ -708,6 +728,23 @@ fn emit_stream_get_meta_data_linux_x86_64(emitter: &mut Emitter, user_stream_wra
     emitter.instruction("jmp __rt_sgmd_return_x86");                            // return the completed hash
     emitter.label("__rt_sgmd_glob_x86");
     emit_dir_shape_x86(emitter, "_meta_glob", 4, "_meta_glob", 4);
+    emitter.instruction("jmp __rt_sgmd_return_x86");                            // return the completed hash
+
+    // -- php://output: the output layer has no descriptor state to probe --
+    emitter.label("__rt_sgmd_output_x86");
+    emitter.instruction("mov rdi, 16");                                         // initial capacity
+    emitter.instruction("mov rsi, 7");                                          // value type = mixed
+    emitter.instruction("call __rt_hash_new");                                  // allocate the metadata hash
+    emitter.instruction("mov QWORD PTR [rbp - 16], rax");                       // save the hash pointer
+    emit_set_bool_const_x86(emitter, "_meta_key_timed_out", 9, 0);
+    emit_set_bool_const_x86(emitter, "_meta_key_blocked", 7, 1);
+    emit_set_bool_const_x86(emitter, "_meta_key_eof", 3, 0);
+    emit_set_str_const_x86(emitter, "_meta_key_wrapper_type", 12, "_meta_wrapper_php", 3);
+    emit_set_str_const_x86(emitter, "_meta_key_stream_type", 11, "_meta_stype_output", 6);
+    emit_set_str_const_x86(emitter, "_meta_key_mode", 4, "_meta_mode_wb", 2);
+    emit_set_int_const_x86(emitter, "_meta_key_unread_bytes", 12);
+    emit_set_bool_const_x86(emitter, "_meta_key_seekable", 8, 0);
+    emit_set_str_const_x86(emitter, "_meta_key_uri", 3, "_meta_uri_output", 12);
     emitter.instruction("jmp __rt_sgmd_return_x86");                            // return the completed hash
 
     // -- php://memory and php://temp: kind in bits 0-1, mode class in bits 2-3 --

@@ -110,6 +110,7 @@ pub(crate) fn inject_builtin_datetime(
                         datetime_zone_constructor(),
                         datetime_zone_get_name(),
                         datetime_zone_json_projection(),
+                        datetime_zone_cast_projection(),
                         datetime_zone_serialize(),
                         datetime_zone_unserialize(),
                         datetime_zone_debug_info(),

@@ -55,7 +55,7 @@ pub fn emit_stream_copy_to_stream(emitter: &mut Emitter) {
     emitter.instruction("ldr x0, [sp, #8]");                                    // reload the destination file descriptor
     emitter.instruction("add x1, sp, #48");                                     // point at the chunk just read
     emitter.instruction("ldr x2, [sp, #24]");                                   // write exactly the bytes that were read
-    emitter.syscall(4);
+    emitter.instruction("bl __rt_fd_write");                                    // write the chunk through the stream-aware descriptor writer
 
     // -- accumulate the chunk size into the running total --
     emitter.instruction("ldr x10, [sp, #16]");                                  // load the running copied-byte total
@@ -97,7 +97,7 @@ fn emit_stream_copy_to_stream_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // reload the destination file descriptor
     emitter.instruction("lea rsi, [rbp - 2080]");                               // point at the chunk just read
     emitter.instruction("mov rdx, QWORD PTR [rbp - 32]");                       // write exactly the bytes that were read
-    emitter.instruction("call write");                                          // write the chunk through libc write()
+    emitter.instruction("call __rt_fd_write");                                  // write the chunk through the stream-aware descriptor writer
 
     emitter.instruction("mov r10, QWORD PTR [rbp - 32]");                       // load this chunk's byte count
     emitter.instruction("add QWORD PTR [rbp - 24], r10");                       // add the chunk to the running total

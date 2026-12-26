@@ -261,6 +261,9 @@ impl Checker {
                     "mixed" => Ok(PhpType::Mixed),
                     "callable" => Ok(PhpType::DeclaredCallable),
                     "closure" => Ok(PhpType::Callable),
+                    // A closure is an object too, stored as a descriptor. Compiler-synthesized
+                    // methods never receive one and keep the instance pointer.
+                    "object" if span.line != 0 => Ok(PhpType::php_object()),
                     "object" => Ok(PhpType::Object(String::new())),
                     "void" | "null" => Ok(PhpType::Void),
                     // User PHP declarations accept packed and hash arrays without fixing their

@@ -80,7 +80,7 @@ pub(crate) fn emit_arm64(
     emitter.instruction("ldr x0, [sp, #0]");                                    // fd = the saved file descriptor
     abi::emit_symbol_address(emitter, "x1", "_stream_filter_buf");
     emitter.instruction("uxtw x2, w12");                                        // produced byte count as the write length
-    emitter.syscall(4);
+    emitter.instruction("bl __rt_fd_write");                                    // write through the stream-aware descriptor writer
     // -- repeat while input remains OR the output window filled completely --
     emitter.instruction("ldr x10, [sp, #16]");                                  // reload the z_stream pointer after the write
     emitter.instruction("ldr w14, [x10, #8]");                                  // reload avail_in still pending
@@ -130,7 +130,7 @@ pub(crate) fn emit_arm64(
     emitter.instruction("ldr x0, [sp, #0]");                                    // fd = the saved file descriptor
     abi::emit_symbol_address(emitter, "x1", "_stream_filter_buf");
     emitter.instruction("uxtw x2, w12");                                        // produced byte count as the write length
-    emitter.syscall(4);
+    emitter.instruction("bl __rt_fd_write");                                    // write through the stream-aware descriptor writer
     emitter.instruction("ldr x12, [sp, #16]");                                  // reload the saved deflate return code
     emitter.instruction("cmp x12, #1");                                         // did deflate report Z_STREAM_END?
     emitter.instruction(&format!("b.ne {}_loop", close_label));                 // not finished yet: flush another chunk
@@ -253,7 +253,7 @@ pub(crate) fn emit_x86_64(
     emitter.instruction("mov edx, eax");                                        // produced byte count as the write length
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // fd = the saved file descriptor
     abi::emit_symbol_address(emitter, "rsi", "_stream_filter_buf"); // write buffer = the scratch window base
-    emitter.instruction("call write");                                          // write the compressed chunk through libc write()
+    emitter.instruction("call __rt_fd_write");                                  // write through the stream-aware descriptor writer
                                        // -- repeat while input remains OR the output window filled completely --
     emitter.instruction("mov r10, QWORD PTR [rbp - 24]");                       // reload the z_stream pointer
     emitter.instruction("cmp DWORD PTR [r10 + 8], 0");                          // any avail_in input bytes still pending?
@@ -300,7 +300,7 @@ pub(crate) fn emit_x86_64(
     emitter.instruction("mov edx, eax");                                        // produced byte count as the write length
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // fd = the preserved file descriptor
     abi::emit_symbol_address(emitter, "rsi", "_stream_filter_buf"); // write buffer = the scratch window base
-    emitter.instruction("call write");                                          // write the compressed tail chunk through libc write()
+    emitter.instruction("call __rt_fd_write");                                  // write through the stream-aware descriptor writer
     emitter.instruction("cmp QWORD PTR [rbp - 24], 1");                         // did deflate report Z_STREAM_END?
     emitter.instruction(&format!("jne {}_loop", close_label));                  // not finished yet: flush another chunk
 

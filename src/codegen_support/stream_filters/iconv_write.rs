@@ -195,7 +195,8 @@ fn emit_arm64<F>(
     emitter.instruction("ldr x0, [sp, #0]");                                    // fd = the saved descriptor
     abi::emit_symbol_address(emitter, "x1", "_stream_grow_scratch");
     emitter.instruction("mov x2, x12");                                         // produced byte count as the write length
-    emitter.syscall(4);
+    emitter.instruction("bl __rt_fd_write");                                    // write through the stream-aware descriptor writer
+    emitter.instruction("mov x12, #1");                                         // bytes were produced: the transcoding made progress
     emitter.label(&after_write);
     emitter.instruction("ldr x11, [sp, #24]");                                  // remaining inbytesleft
     emitter.instruction(&format!("cbz x11, {}", done_label));                   // all input consumed: done
@@ -320,7 +321,7 @@ fn emit_x86_64<F>(
     emitter.instruction("mov rdx, rax");                                        // produced byte count as the write length
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // fd = the saved descriptor
     abi::emit_symbol_address(emitter, "rsi", "_stream_grow_scratch"); // write buffer = the scratch window base
-    emitter.instruction("call write");                                          // write the transcoded chunk through libc write()
+    emitter.instruction("call __rt_fd_write");                                  // write through the stream-aware descriptor writer
     emitter.label(&after_write);
     emitter.instruction("cmp QWORD PTR [rbp - 32], 0");                         // remaining inbytesleft?
     emitter.instruction(&format!("je {}", done_label));                         // all input consumed: done

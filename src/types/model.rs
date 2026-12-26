@@ -128,6 +128,27 @@ impl PhpType {
         ])
     }
 
+    /// Represents PHP's `object` contract as a one-member union, a boxed payload like `?object`.
+    ///
+    /// A closure is an object whose value is a callable descriptor rather than an instance, so
+    /// the payload keeps the tag that tells the two apart. `Object("")` alone is the raw instance
+    /// pointer of compiler-synthesized declarations.
+    pub(crate) fn php_object() -> Self {
+        Self::Union(vec![Self::Object(String::new())])
+    }
+
+    /// Identifies the exact non-null PHP `object` contract (see [`Self::php_object`]).
+    pub(crate) fn is_php_object(&self) -> bool {
+        matches!(self, Self::Union(members)
+            if matches!(members.as_slice(), [Self::Object(name)] if name.is_empty()))
+    }
+
+    /// Returns whether a declared union names `object`, whose boxed payload also holds a closure.
+    pub(crate) fn union_admits_closure_object(&self) -> bool {
+        matches!(self, Self::Union(members) if members.iter()
+            .any(|member| matches!(member, Self::Object(name) if name.is_empty())))
+    }
+
     /// Represents PHP's `iterable` as the `array|Traversable` it stands for, a boxed payload.
     ///
     /// `PhpType::Iterable` is a raw heap pointer, but a declared `array` result travels boxed. A
@@ -752,6 +773,9 @@ impl fmt::Display for PhpType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_php_array() {
             return write!(f, "array");
+        }
+        if self.is_php_object() {
+            return write!(f, "object");
         }
         match self {
             PhpType::Int => write!(f, "int"),

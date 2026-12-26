@@ -1074,6 +1074,8 @@ impl Checker {
         }
         match (expected, actual) {
             (PhpType::Mixed, _) => true,
+            // A closure is an object, which a written `object` holds boxed.
+            (expected, PhpType::Callable) if expected.union_admits_closure_object() => true,
             (_, PhpType::Never) => true, // never is the bottom type — compatible with any expected type
             (PhpType::Bool, PhpType::False) => true,
             // The backend has explicit boxed-gradual cast funnels for scalar boundaries. Most

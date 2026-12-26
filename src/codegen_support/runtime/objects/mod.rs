@@ -31,6 +31,7 @@ mod class_id_by_name;
 mod native_debug;
 pub(crate) use native_debug::emit_native_debug;
 mod debug_info;
+mod cast_projection;
 mod object_to_array;
 mod object_vars;
 mod print_r_object;
@@ -81,6 +82,7 @@ pub(crate) use new_by_name::{
 };
 pub(crate) use class_id_by_name::emit_class_id_by_name;
 pub(crate) use prop_scope_denied::emit_prop_scope_denied;
+pub(crate) use cast_projection::emit_object_cast_projection;
 pub(crate) use object_to_array::emit_object_to_array;
 pub(crate) use object_vars::emit_object_to_hash;
 pub(crate) use stdclass_prop_ref_cell::{emit_object_hash_prop_ref_cell, emit_stdclass_prop_ref_cell};

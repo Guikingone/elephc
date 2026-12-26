@@ -163,6 +163,12 @@ pub fn emit_fwrite(emitter: &mut Emitter) {
     emitter.instruction("blr x9");                                              // x0 = bytes written or -1
     emitter.instruction("b __rt_fwrite_return");                                // continue at target label
     emitter.label("__rt_fwrite_syscall");
+    fd_tables::emit_fd_slot_address(emitter, FdTable::StreamOrigin, "x0", "x13", "x14");
+    emitter.instruction("ldrb w13, [x13]");                                     // php:// origin stamp for this descriptor (0 past the table)
+    emitter.instruction("tbz w13, #7, __rt_fwrite_descriptor");                 // every stream but php://output writes to its descriptor
+    emitter.instruction("bl __rt_output_stream_write");                         // php://output: hand the bytes to the output layer
+    emitter.instruction("b __rt_fwrite_return");                                // keep the byte count
+    emitter.label("__rt_fwrite_descriptor");
     emitter.syscall_value(4);
     emitter.label("__rt_fwrite_return");
     emitter.instruction("str x0, [sp, #16]");                                   // preserve the byte count or failure across output retirement
@@ -302,6 +308,12 @@ fn emit_fwrite_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call r9");                                             // rax = bytes written or -1
     emitter.instruction("jmp __rt_fwrite_return_x86");                          // continue at target label
     emitter.label("__rt_fwrite_syscall_x86");
+    fd_tables::emit_fd_slot_address(emitter, FdTable::StreamOrigin, "rdi", "r10", "r11");
+    emitter.instruction("test BYTE PTR [r10], 0x80");                           // is this a php://output stream?
+    emitter.instruction("jz __rt_fwrite_descriptor_x86");                       // every other stream writes to its descriptor
+    emitter.instruction("call __rt_output_stream_write");                       // php://output: hand the bytes to the output layer
+    emitter.instruction("jmp __rt_fwrite_return_x86");                          // keep the byte count
+    emitter.label("__rt_fwrite_descriptor_x86");
     emitter.instruction("call write");                                          // write the payload through libc write()
     emitter.label("__rt_fwrite_return_x86");
     emitter.instruction("mov QWORD PTR [rbp - 24], rax");                       // preserve the byte count or failure across output retirement

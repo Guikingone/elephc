@@ -6865,3 +6865,22 @@ else { try { echo $run(); } catch (\ArgumentCountError $e) { http_response_code(
         assert_eq!(raw_response_body(&next), "12", "{kind}: {next}");
     }
 }
+
+/// A `php://output` stream fills the response body, not the server's own stdout: Symfony's
+/// `BinaryFileResponse` copies assets and downloads through it.
+#[test]
+fn web_php_output_stream_fills_the_response_body() {
+    let dir = make_test_dir("web_php_output");
+    let bin = compile_web(
+        &dir,
+        "<?php $o = fopen('php://output', 'w'); echo '[';
+$t = fopen('php://memory', 'w+'); fwrite($t, 'copied'); rewind($t);
+fwrite($o, 'written,'); stream_copy_to_stream($t, $o); fclose($o); echo ']';",
+        "app",
+    );
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&bin, &addr, "1");
+    wait_until_ready(&addr);
+    let response = http_get(&addr, "/");
+    assert_eq!(raw_response_body(&response), "[written,copied]", "{response}");
+}

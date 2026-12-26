@@ -120,6 +120,18 @@ fn checked_member_receiver_type_at_span(
     if !(ctx.classes.contains_key(class) || ctx.interfaces.contains_key(class)) {
         return None;
     }
+    // A member the lowering built itself reuses the source span of the member it stands for
+    // (`$holder->map[] = v` calls a WeakMap method at the span of `$holder->map`), so the record
+    // found there describes another receiver. Two unrelated classes never narrow to each other.
+    if ctx.classes.contains_key(original)
+        && ctx.classes.contains_key(class)
+        && !crate::types::instanceof_intersection::object_type_satisfies(
+            ctx.classes, ctx.interfaces, class, original)
+        && !crate::types::instanceof_intersection::object_type_satisfies(
+            ctx.classes, ctx.interfaces, original, class)
+    {
+        return None;
+    }
     // An interface-typed receiver the checker narrowed to ONE class is only that class when
     // nothing else implements the interface. The checker types an untyped parameter by the first
     // class a call site passes, so `function d($x) { $x instanceof Coll && $x->first(); }` called

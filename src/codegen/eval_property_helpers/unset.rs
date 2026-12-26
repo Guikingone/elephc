@@ -158,7 +158,7 @@ mod tests {
     /// Each target emits the native marker update before releasing an object property payload.
     #[test]
     fn typed_unset_marks_storage_before_releasing_its_owner() {
-        let tokens = crate::lexer::tokenize("<?php class UnsetStorage { public object $value; }").unwrap();
+        let tokens = crate::lexer::tokenize("<?php class UnsetStorage { public UnsetStorage $value; }").unwrap();
         let program = crate::parser::parse(&tokens).unwrap();
         let checked = crate::types::check(&program).unwrap();
         for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {

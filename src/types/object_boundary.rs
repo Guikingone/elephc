@@ -33,13 +33,16 @@ pub(crate) struct ObjectBoundary {
     /// Whether the declaration admits a PHP `array` (parameters only, see
     /// [`declared_param_boundary`]).
     pub(crate) array: bool,
+    /// Whether an `object` member is stored boxed, so that a closure descriptor fits beside an
+    /// instance. A compiler-synthesized `object` keeps the raw instance pointer.
+    pub(crate) closure: bool,
 }
 
 /// Returns the runtime accept set of a class-like declaration, or `None` for any other type.
 pub(crate) fn declared_object_boundary(expected: &PhpType) -> Option<ObjectBoundary> {
     match expected {
         PhpType::Object(class) => {
-            Some(ObjectBoundary { classes: vec![class.clone()], nullable: false, array: false })
+            Some(ObjectBoundary { classes: vec![class.clone()], nullable: false, array: false, closure: false })
         }
         PhpType::Union(members) => {
             let mut classes = Vec::new();
@@ -51,7 +54,7 @@ pub(crate) fn declared_object_boundary(expected: &PhpType) -> Option<ObjectBound
                     _ => return None,
                 }
             }
-            (!classes.is_empty()).then_some(ObjectBoundary { classes, nullable, array: false })
+            (!classes.is_empty()).then_some(ObjectBoundary { classes, nullable, array: false, closure: true })
         }
         _ => None,
     }
@@ -90,7 +93,7 @@ pub(crate) fn declared_param_boundary(expected: &PhpType) -> Option<ObjectBounda
             _ => return None,
         }
     }
-    (packed && hash).then_some(ObjectBoundary { classes, nullable, array: true })
+    (packed && hash).then_some(ObjectBoundary { classes, nullable, array: true, closure: true })
 }
 
 /// Returns whether a source type is one whose class only a runtime check can establish.
@@ -132,11 +135,11 @@ mod tests {
         let class = PhpType::Object("Timer".into());
         assert_eq!(
             declared_object_boundary(&PhpType::Union(vec![class.clone(), PhpType::Void])),
-            Some(ObjectBoundary { classes: vec!["Timer".into()], nullable: true, array: false })
+            Some(ObjectBoundary { classes: vec!["Timer".into()], nullable: true, array: false, closure: true })
         );
         assert_eq!(
             declared_object_boundary(&PhpType::Object(String::new())),
-            Some(ObjectBoundary { classes: vec![String::new()], nullable: false, array: false })
+            Some(ObjectBoundary { classes: vec![String::new()], nullable: false, array: false, closure: false })
         );
         for rejected in [
             PhpType::Union(vec![class.clone(), PhpType::Int]),
@@ -161,19 +164,19 @@ mod tests {
         };
         assert_eq!(
             declared_param_boundary(&PhpType::php_array()),
-            Some(ObjectBoundary { classes: vec![], nullable: false, array: true })
+            Some(ObjectBoundary { classes: vec![], nullable: false, array: true, closure: true })
         );
         assert_eq!(
             declared_param_boundary(&PhpType::Union(vec![packed.clone(), hash.clone(), PhpType::Void])),
-            Some(ObjectBoundary { classes: vec![], nullable: true, array: true })
+            Some(ObjectBoundary { classes: vec![], nullable: true, array: true, closure: true })
         );
         assert_eq!(
             declared_param_boundary(&PhpType::Union(vec![class.clone(), PhpType::php_array(), PhpType::Void])),
-            Some(ObjectBoundary { classes: vec!["Timer".into()], nullable: true, array: true })
+            Some(ObjectBoundary { classes: vec!["Timer".into()], nullable: true, array: true, closure: true })
         );
         assert_eq!(
             declared_param_boundary(&class),
-            Some(ObjectBoundary { classes: vec!["Timer".into()], nullable: false, array: false })
+            Some(ObjectBoundary { classes: vec!["Timer".into()], nullable: false, array: false, closure: false })
         );
         for rejected in [
             packed.clone(),

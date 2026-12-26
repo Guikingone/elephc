@@ -23,10 +23,10 @@ use crate::synthetic_class::{
 /// elephc's backing properties of a zone.
 const BACKING: [&str; 3] = ["__elephc_name", "__elephc_fixed", "__elephc_fixed_offset"];
 
-/// `$result[$k] = $v` for every property of `$this` but elephc's backing storage. A subclass's
+/// `$result[$k] = $v` for every property of `source` but elephc's backing storage. A subclass's
 /// protected and private properties keep their NUL-mangled keys, which php serializes and dumps
 /// but leaves out of `json_encode()` (`public_only`).
-fn copy_user_properties(public_only: bool) -> Stmt {
+fn copy_user_properties(source: Expr, public_only: bool) -> Stmt {
     let mut skipped = e_binop(e_var("k"), BinOp::StrictEq, e_str(BACKING[0]));
     if public_only {
         let mangled = e_call("strpos", vec![e_cast(CastType::String, e_var("k")), e_str("\0")]);
@@ -36,7 +36,7 @@ fn copy_user_properties(public_only: bool) -> Stmt {
         skipped = e_binop(skipped, BinOp::Or, e_binop(e_var("k"), BinOp::StrictEq, e_str(name)));
     }
     s_foreach(
-        e_cast(CastType::Array, e_this()),
+        e_cast(CastType::Array, source),
         Some("k"),
         "v",
         vec![
@@ -71,10 +71,28 @@ fn append_zone_fields() -> [Stmt; 2] {
 
 /// `__elephc_json()`: the property table `json_encode()` writes and `__debugInfo()` shows.
 pub(super) fn datetime_zone_json_projection() -> ClassMethod {
-    let mut body = vec![s_assign("result", e_array(vec![])), copy_user_properties(true)];
-    body.extend(append_zone_fields());
+    let mut body = vec![s_assign("result", e_array(vec![])), copy_user_properties(e_this(), true)];
     body.push(s_return(e_var("result")));
     method("__elephc_json", Vec::new(), Some(t_mixed()), body)
+}
+
+/// `__elephc_cast($raw)`: the array an `(array)` cast of a zone yields, from its stored
+/// properties. The runtime cast calls it through `_class_cast_projection_ptrs`. A zone whose
+/// constructor never ran has no name and shows no field.
+pub(super) fn datetime_zone_cast_projection() -> ClassMethod {
+    let mut body = vec![
+        s_assign("result", e_array(vec![])),
+        copy_user_properties(e_var("raw"), false),
+        s_if(
+            e_binop(e_this_prop("__elephc_name"), BinOp::StrictEq, e_str("")),
+            vec![s_return(e_var("result"))],
+            Vec::new(),
+            None,
+        ),
+    ];
+    body.extend(append_zone_fields());
+    body.push(s_return(e_var("result")));
+    method("__elephc_cast", vec![("raw".to_string(), Some(t_mixed()), None, false)], Some(t_mixed()), body)
 }
 
 /// `__serialize(): array`.
@@ -89,7 +107,7 @@ pub(super) fn datetime_zone_serialize() -> ClassMethod {
         ]),
         dummy(),
     );
-    let mut body = vec![s_assign("result", fields), copy_user_properties(false)];
+    let mut body = vec![s_assign("result", fields), copy_user_properties(e_this(), false)];
     body.push(s_return(e_var("result")));
     method(
         "__serialize",
@@ -146,7 +164,7 @@ pub(super) fn datetime_zone_unserialize() -> ClassMethod {
 
 /// `__debugInfo(): array`, what `var_dump()`, `print_r()` and `var_export()` show.
 pub(super) fn datetime_zone_debug_info() -> ClassMethod {
-    let mut body = vec![s_assign("result", e_array(vec![])), copy_user_properties(false)];
+    let mut body = vec![s_assign("result", e_array(vec![])), copy_user_properties(e_this(), false)];
     body.extend(append_zone_fields());
     body.push(s_return(e_var("result")));
     method("__debugInfo", Vec::new(), Some(t_mixed()), body)

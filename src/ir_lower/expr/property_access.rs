@@ -1815,7 +1815,8 @@ pub(super) fn lower_initialized_slot_read_in_mode(
             // A class that does not declare the name at all (a subclass does, or a magic or
             // dynamic class of the family answers it) has no typed slot to read: the mode-aware
             // fetch lets the runtime class decide, quietly and through `__get`/`__isset`.
-            ctx.classes.get(class_name.as_str()).is_none_or(|class_info| {
+            // `object` names no class at all, so its run-time class decides too.
+            !class_name.is_empty() && ctx.classes.get(class_name.as_str()).is_none_or(|class_info| {
                 (class_info.visible_property(property).is_some()
                     || !class_has_subclass(ctx, &class_name))
                     && super::native_isset::property_is_accessible_for_ir(
@@ -1848,7 +1849,7 @@ pub(super) fn lower_guarded_coalesce_read(
     let runtime_class_decides = singular_object_class(&ctx.builder.value_php_type(object.value))
         .map(|(class_name, _)| class_name.to_string())
         .is_some_and(|class_name| {
-            ctx.classes
+            class_name.is_empty() || ctx.classes
                 .get(class_name.as_str())
                 .is_some_and(|info| info.visible_property(property).is_none())
                 && class_has_subclass(ctx, &class_name)

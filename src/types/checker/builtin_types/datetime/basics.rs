@@ -256,9 +256,8 @@ pub(super) fn datetime_tz_identifier() -> ClassMethod {
 /// PHP stores the instant in C and exposes it as three virtual fields: `date` in the object's
 /// display zone with microseconds, `timezone_type` (1 = offset, 2 = abbreviation, 3 = zone
 /// identifier), and `timezone`. Our backing slots (`timestamp`, `timezone_name`, `microsecond`,
-/// `__elephc_*`) are compiler storage and must not surface, so the body starts from
-/// `get_object_vars($this)` — which also preserves user-declared and dynamic subclass properties
-/// in PHP's order — removes those slots, and appends the three computed fields.
+/// `__elephc_*`) are compiler storage and must not surface, so the body starts from the object's
+/// `(array)` cast, which `__elephc_cast()` gives php's shape.
 pub(super) fn datetime_debug_info() -> ClassMethod {
     method(
         "__debugInfo",
@@ -269,6 +268,17 @@ pub(super) fn datetime_debug_info() -> ClassMethod {
             "__elephc_json",
             vec![],
         ))],
+    )
+}
+
+/// Builds `__elephc_cast($raw)`: the array an `(array)` cast of a date yields, from the object's
+/// stored properties. The runtime cast calls it through `_class_cast_projection_ptrs`.
+pub(super) fn datetime_cast_projection() -> ClassMethod {
+    method(
+        "__elephc_cast",
+        vec![("raw".to_string(), Some(crate::synthetic_class::t_mixed()), None, false)],
+        Some(crate::synthetic_class::t_mixed()),
+        super::bodies::cast_projection(),
     )
 }
 

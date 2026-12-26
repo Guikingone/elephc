@@ -24,7 +24,9 @@ use super::super::Checker;
 /// is keyed on.
 pub(crate) fn normalize_union_members(members: Vec<PhpType>) -> PhpType {
     let mut flat = Vec::new();
+    let mut boxed_object = false;
     for member in members {
+        boxed_object |= member.is_php_object();
         match member {
             PhpType::Union(inner) => flat.extend(inner),
             PhpType::Mixed => return PhpType::Mixed,
@@ -50,6 +52,9 @@ pub(crate) fn normalize_union_members(members: Vec<PhpType>) -> PhpType {
 
     if deduped.is_empty() {
         PhpType::Never
+    } else if boxed_object && deduped.len() == 1 {
+        // The value may be a closure, which the raw instance pointer cannot hold.
+        PhpType::php_object()
     } else if deduped.len() == 1 {
         deduped.pop().expect("union member exists")
     } else {
@@ -87,6 +92,10 @@ impl Checker {
     /// and resources.
     pub(crate) fn type_accepts(&self, expected: &PhpType, actual: &PhpType) -> bool {
         if expected == actual {
+            return true;
+        }
+        // A closure is an object.
+        if *actual == PhpType::Callable && expected.union_admits_closure_object() {
             return true;
         }
         // `int|callable` and other unions with a coercible scalar keep the descriptor-typed

@@ -142,7 +142,8 @@ mod tests {
                 assert!(!info.reference_properties.contains("union"), "{name}: constrained union layout");
             }
             assert!(module.class_infos["BorrowedExport"].owned_reference_properties.contains("borrowed"));
-            assert!(!module.class_infos["RawBorrowedExport"].owned_reference_properties.contains("borrowed"));
+            // A promoted by-reference property owns a share of the cell it is bound to, whatever its type.
+            assert!(module.class_infos["RawBorrowedExport"].owned_reference_properties.contains("borrowed"));
             assert_eq!(slots.iter().filter(|slot| eligible(&module, slot)).count(), 3);
             let mut emitter = Emitter::new(target);
             emit(&module, &mut emitter, &mut DataSection::new(), &slots, &super::super::index_scope_sets(&slots));

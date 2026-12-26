@@ -2260,6 +2260,14 @@ fn optional_const_string_operand(
             "string literal operand has no data id",
         ));
     };
+    // `static::class` is spelled in the class-name table and only known at run time.
+    if inst_ref.op == Op::ConstClassName
+        && ctx.module.data.class_names.get(data.as_raw() as usize).is_some_and(|name| {
+            name == "static" || name == crate::ir::LATE_STATIC_IDENTITY_CLASS
+        })
+    {
+        return Ok(None);
+    }
     let values = if inst_ref.op == Op::ConstClassName {
         &ctx.module.data.class_names
     } else {

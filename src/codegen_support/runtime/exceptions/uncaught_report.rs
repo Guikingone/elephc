@@ -45,7 +45,7 @@
 //!   construction site by default, with ErrorException overrides applied per component. A
 //!   synthesized error with no known origin omits both rather than printing a fabricated `:0`.
 //!
-//! - THE STACK TRACE is rendered by walking the activation chain (`_exc_call_frame_top`) and
+//! - THE STACK TRACE is rendered by walking the activation records (`__rt_trace_next_record`) and
 //!   calling each frame's reader (`[activation + 24]`, published by the function prologue, see
 //!   `codegen::frame`) in PRINT mode: the very routine behind `debug_print_backtrace()`, whose
 //!   `#<n> <file>(<line>): <function>(<args>)` line is byte-for-byte the shape of an exception
@@ -556,9 +556,9 @@ pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
     emitter.instruction("sub sp, sp, #32");                                     // reserve the cursor, the index and linkage
     emitter.instruction("stp x29, x30, [sp, #16]");                             // save frame pointer and return address
     emitter.instruction("add x29, sp, #16");                                    // establish the frame pointer
-    abi::emit_load_symbol_to_reg(emitter, "x10", "_exc_call_frame_top", 0);
-    emitter.instruction("str x10, [sp]");                                       // cursor starts at the innermost live activation
     emitter.instruction("str x0, [sp, #8]");                                    // the start index: 1 after a synthetic builtin frame
+    emitter.instruction("bl __rt_trace_first_record");                          // x0 = innermost live activation
+    emitter.instruction("str x0, [sp]");                                        // the cursor starts there
     emitter.label("__rt_uncaught_write_trace_loop");
     emitter.instruction("ldr x0, [sp]");                                        // current activation record
     emitter.instruction("cbz x0, __rt_uncaught_write_trace_done");              // the chain ends at a null link
@@ -575,7 +575,7 @@ pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
     emitter.instruction("str x2, [sp, #8]");                                    // keep the running count
     emitter.label("__rt_uncaught_write_trace_next");
     emitter.instruction("ldr x0, [sp]");                                        // current activation record
-    emitter.instruction("ldr x0, [x0]");                                        // link to the caller's activation
+    emitter.instruction("bl __rt_trace_next_record");                           // the caller's activation, across resumed stacks
     emitter.instruction("str x0, [sp]");                                        // advance the cursor
     emitter.instruction("b __rt_uncaught_write_trace_loop");                    // visit the next outer frame
     emitter.label("__rt_uncaught_write_trace_done");
@@ -1104,9 +1104,9 @@ fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
     emitter.instruction("push rbp");                                            // preserve the caller frame pointer and align the stack
     emitter.instruction("mov rbp, rsp");                                        // establish the frame pointer
     emitter.instruction("sub rsp, 16");                                         // reserve the cursor and the index, keeping 16-byte alignment
-    abi::emit_load_symbol_to_reg(emitter, "r10", "_exc_call_frame_top", 0);
-    emitter.instruction("mov QWORD PTR [rsp], r10");                            // cursor starts at the innermost live activation
     emitter.instruction("mov QWORD PTR [rsp + 8], rax");                        // the start index: 1 after a synthetic builtin frame
+    emitter.instruction("call __rt_trace_first_record");                        // rax = innermost live activation
+    emitter.instruction("mov QWORD PTR [rsp], rax");                            // the cursor starts there
     emitter.label("__rt_uncaught_write_trace_loop");
     emitter.instruction("mov rdi, QWORD PTR [rsp]");                            // current activation record
     emitter.instruction("test rdi, rdi");                                       // the chain ends at a null link
@@ -1121,9 +1121,9 @@ fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call r10");                                            // print `#<n> file(line): call(args)` for the suspended frame
     emitter.instruction("add QWORD PTR [rsp + 8], 1");                          // one more frame printed
     emitter.label("__rt_uncaught_write_trace_next");
-    emitter.instruction("mov rdi, QWORD PTR [rsp]");                            // current activation record
-    emitter.instruction("mov rdi, QWORD PTR [rdi]");                            // link to the caller's activation
-    emitter.instruction("mov QWORD PTR [rsp], rdi");                            // advance the cursor
+    emitter.instruction("mov rax, QWORD PTR [rsp]");                            // current activation record
+    emitter.instruction("call __rt_trace_next_record");                         // the caller's activation, across resumed stacks
+    emitter.instruction("mov QWORD PTR [rsp], rax");                            // advance the cursor
     emitter.instruction("jmp __rt_uncaught_write_trace_loop");                  // visit the next outer frame
     emitter.label("__rt_uncaught_write_trace_done");
     emitter.instruction("mov rax, QWORD PTR [rsp + 8]");                        // return the number of printed frames
@@ -1326,7 +1326,7 @@ mod tests {
         emit_report_uncaught_exception(&mut emitter);
         let asm = emitter.output();
         assert!(asm.contains("__rt_uncaught_write_trace:\n"));
-        assert!(asm.contains("_exc_call_frame_top"));
+        assert!(asm.contains("__rt_trace_next_record"));
         assert!(asm.contains("ldr x10, [x0, #24]"));
         assert!(asm.contains("blr x10"));
         assert!(asm.contains("b.eq __rt_uncaught_write_trace_next"));
@@ -1406,7 +1406,7 @@ mod tests {
         emit_report_uncaught_exception(&mut emitter);
         let asm = emitter.output();
         assert!(asm.contains("__rt_uncaught_write_trace:\n"));
-        assert!(asm.contains("_exc_call_frame_top"));
+        assert!(asm.contains("__rt_trace_next_record"));
         assert!(asm.contains("mov r10, QWORD PTR [rdi + 24]"));
         assert!(asm.contains("call r10"));
         assert!(asm.contains("cmp QWORD PTR [rdi + 16], rdi"));

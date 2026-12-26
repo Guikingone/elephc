@@ -1037,7 +1037,9 @@ impl Checker {
             return Ok(ret_ty);
         }
         let callee_ty = self.infer_type(callee, env)?;
-        if matches!(callee_ty.codegen_repr(), PhpType::Str | PhpType::Mixed) {
+        // An `object` may be a closure or an invokable; only its run-time class can tell.
+        let any_object = matches!(&callee_ty, PhpType::Object(name) if name.is_empty());
+        if any_object || matches!(callee_ty.codegen_repr(), PhpType::Str | PhpType::Mixed) {
             // String and boxed callables resolve at runtime; PHP still rejects unpacking
             // after named arguments while compiling the call expression.
             let callee_desc = match &callee.kind {

@@ -51,7 +51,10 @@ pub(super) fn emit_backtrace_entry_wrapper(emitter: &mut Emitter) {
     let options = abi::int_arg_reg_name(emitter.target, 1);
     abi::emit_frame_prologue(emitter, 32);
     abi::emit_store_to_sp(emitter, options, 0);
-    abi::emit_load_symbol_to_reg(emitter, cursor, "_exc_call_frame_top", 0);
+    abi::emit_store_to_sp(emitter, index, 8);
+    abi::emit_call_label(emitter, "__rt_trace_first_record");
+    abi::emit_reg_move(emitter, cursor, abi::int_result_reg(emitter));
+    abi::emit_load_temporary_stack_slot(emitter, index, 8);
     emitter.label("__elephc_eval_backtrace_entry_next");
     if arm {
         emitter.instruction("cbz x9, __elephc_eval_backtrace_entry_empty");     // stop after the outermost activation
@@ -77,7 +80,11 @@ pub(super) fn emit_backtrace_entry_wrapper(emitter: &mut Emitter) {
         emitter.instruction("sub rdi, 1");                                      // count only PHP-visible readers
     }
     emitter.label("__elephc_eval_backtrace_entry_skip");
-    abi::emit_load_from_address(emitter, cursor, cursor, 0);
+    abi::emit_store_to_sp(emitter, index, 8);
+    abi::emit_reg_move(emitter, abi::int_result_reg(emitter), cursor);
+    abi::emit_call_label(emitter, "__rt_trace_next_record");
+    abi::emit_reg_move(emitter, cursor, abi::int_result_reg(emitter));
+    abi::emit_load_temporary_stack_slot(emitter, index, 8);
     abi::emit_jump(emitter, "__elephc_eval_backtrace_entry_next");
     emitter.label("__elephc_eval_backtrace_entry_read");
     abi::emit_reg_move(emitter, index, cursor);

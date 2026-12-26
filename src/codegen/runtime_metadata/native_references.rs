@@ -154,7 +154,8 @@ echo $a, $b, $borrowed->value, NativeBindingRowsChild::$label;
             crate::ir_lower::enable_native_reference_validation(&mut module).unwrap();
             let child = &module.class_infos["NativeBindingRowsChild"];
             let borrowed = &module.class_infos["NativeBindingRowsBorrowed"];
-            assert!(!borrowed.property_slot_owns_reference(0));
+            // A promoted by-reference property owns a share of the cell it is bound to.
+            assert!(borrowed.property_slot_owns_reference(0));
             let output = emit_native_reference_metadata(&module).unwrap();
             let label = format!("_native_reference_source_rows_{}:\n", child.class_id);
             let row = output.split_once(&label).unwrap().1;

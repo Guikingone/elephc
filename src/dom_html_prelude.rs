@@ -268,7 +268,11 @@ fn pending_prelude(
     use crate::parser::ast::StmtKind;
 
     let detected = detect::scan(program);
-    let want = if force { PartSet::ALL } else { detected.parts() };
+    let mut want = if force { PartSet::ALL } else { detected.parts() };
+    // The walker reports parse and I/O errors through the libxml record helpers, by name.
+    if want.contains(Part::Walker) {
+        want = want.with(Part::Libxml);
+    }
     let exception_wanted = force || detected.exception || want.contains(Part::Walker);
     let have = parts_present(inventory);
     let exception_have = have.contains(Part::Walker)

@@ -113,6 +113,14 @@ fn emit_object_to_array_aarch64(emitter: &mut Emitter) {
     abi::emit_call_label(emitter, "__rt_decref_any");
 
     emitter.label("__rt_object_to_array_done");
+    // -- give a cast the array php shows for a class with its own storage --
+    emitter.instruction("ldr x9, [sp, #56]");                                   // reload the property-name mode
+    emitter.instruction("cbnz x9, __rt_object_to_array_return");                // foreach keeps the walked properties
+    emitter.instruction("ldr x0, [sp, #0]");                                    // pass the cast object
+    emitter.instruction("ldr x1, [sp, #8]");                                    // pass the owned hash of its stored properties
+    abi::emit_call_label(emitter, "__rt_object_cast_projection");
+    emitter.instruction("str x0, [sp, #8]");                                    // keep the resulting owned hash
+    emitter.label("__rt_object_to_array_return");
     emitter.instruction("ldr x0, [sp, #8]");                                    // return the owned associative-array result
     emitter.instruction("ldp x29, x30, [sp, #80]");                             // restore the caller frame pointer and return address
     emitter.instruction("add sp, sp, #96");                                     // release the property-walk frame
@@ -215,6 +223,14 @@ fn emit_object_to_array_x86_64(emitter: &mut Emitter) {
     abi::emit_call_label(emitter, "__rt_decref_any");
 
     emitter.label("__rt_object_to_array_done_x86");
+    // -- give a cast the array php shows for a class with its own storage --
+    emitter.instruction("cmp QWORD PTR [rbp - 64], 0");                         // test the property-name mode
+    emitter.instruction("jne __rt_object_to_array_return_x86");                 // foreach keeps the walked properties
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // pass the cast object
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");                       // pass the owned hash of its stored properties
+    abi::emit_call_label(emitter, "__rt_object_cast_projection");
+    emitter.instruction("mov QWORD PTR [rbp - 16], rax");                       // keep the resulting owned hash
+    emitter.label("__rt_object_to_array_return_x86");
     emitter.instruction("mov rax, QWORD PTR [rbp - 16]");                       // return the owned associative-array result
     emitter.instruction("mov rsp, rbp");                                        // release the property-walk frame
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer

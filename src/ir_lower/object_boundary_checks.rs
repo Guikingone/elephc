@@ -109,17 +109,17 @@ pub(crate) fn guard_runtime_object_value_with(
     value
 }
 
-/// Returns whether the boundary is a bare, non-nullable `object`, whose declared storage is a
-/// raw object pointer.
+/// Returns whether the boundary is the bare, non-nullable `object` of a compiler-synthesized
+/// declaration, whose storage is a raw object pointer.
 fn raw_object_storage(boundary: &ObjectBoundary) -> bool {
-    !boundary.nullable && !boundary.array && boundary.classes.len() == 1
+    !boundary.nullable && !boundary.array && !boundary.closure && boundary.classes.len() == 1
         && (boundary.classes[0].is_empty() || boundary.classes[0].eq_ignore_ascii_case("object"))
 }
 
 /// Sends a closure payload to the rejected edge.
 ///
-/// PHP accepts a `Closure` at an `object` boundary, but elephc keeps closures in callable
-/// storage that a raw object pointer cannot hold: unboxing one would hand the callee a
+/// PHP accepts a `Closure` at an `object` boundary, and a written `object` holds one boxed. The
+/// raw storage of a synthesized declaration cannot: unboxing one would hand the callee a
 /// descriptor read as an object. Throwing the boundary `TypeError` keeps that value out.
 fn reject_closure_payload(
     ctx: &mut LoweringContext<'_, '_>, value: LoweredValue, rejected: crate::ir::BlockId, span: Span,

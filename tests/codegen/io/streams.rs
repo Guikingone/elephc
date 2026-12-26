@@ -1927,6 +1927,31 @@ fn test_fopen_php_output_is_stdout_alias() {
     assert_eq!(out, "aliased");
 }
 
+/// Every writer of a `php://output` stream feeds the active output buffer, as `echo` does, and
+/// the stream describes itself like php's. Symfony's `BinaryFileResponse` sends files this way.
+#[test]
+fn test_php_output_stream_reaches_output_buffers() {
+    let out = compile_and_run(
+        r#"<?php
+$o = fopen('php://output', 'w');
+$m = stream_get_meta_data($o);
+echo $m['wrapper_type'], ' ', $m['stream_type'], ' ', $m['mode'], ' ', $m['uri'], ' ', $m['seekable'] ? 'seek' : 'no seek', "\n";
+ob_start();
+$n = fwrite($o, "one ") + fwrite($o, '');
+fputcsv($o, ['a', 'b c'], ',', '"', '');
+fprintf($o, "%d|", 5);
+$t = fopen('php://memory', 'w+');
+fwrite($t, "mem ");
+rewind($t);
+$n += stream_copy_to_stream($t, $o);
+$n += file_put_contents($argc > 0 ? 'PHP://output' : '', "put");
+fclose($o);
+echo strtoupper(ob_get_clean()), "\n", $n, "\n";
+"#,
+    );
+    assert_eq!(out, "PHP Output wb php://output no seek\nONE A,\"B C\"\n5|MEM PUT\n11\n");
+}
+
 /// Verifies a `php://` URL held in a variable opens like a literal one, on a DUPLICATE of the
 /// standard descriptor so releasing the stream leaves stdout open. Symfony's `AbstractDumper`
 /// opens `static::$defaultOutput`, which only a literal used to reach.

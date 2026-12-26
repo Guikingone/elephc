@@ -1029,6 +1029,17 @@ pub(crate) fn emit_runtime_data_user(
         }
     }
 
+    // `(array)` cast projections: `__elephc_cast($raw)` gives a class whose storage is elephc's
+    // own the array php casts it to. Consulted by __rt_object_cast_projection.
+    out.push_str(".globl _class_cast_projection_ptrs\n_class_cast_projection_ptrs:\n");
+    for class_id in 0..=max_class_id.unwrap_or(0) {
+        let entry = class_info_by_id.get(&class_id)
+            .filter(|info| info.methods.contains_key("__elephc_cast"))
+            .map(|info| source_instance_method_entry(info, "__elephc_cast", classes))
+            .transpose()?.unwrap_or_else(|| "0".into());
+        out.push_str(&format!("    .quad {entry}\n"));
+    }
+
     // Per-class serialize-magic symbol tables — consulted by __rt_serialize_object
     // and __rt_unser_at_object. Each is a dense class_id-indexed table whose entry
     // resolves through the implementing class (so an inherited magic method

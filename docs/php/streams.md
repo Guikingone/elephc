@@ -68,7 +68,8 @@ streams are unbuffered, so the accepted buffer size does not change behavior.
 | Wrapper | Description |
 |---|---|
 | `file` | Normal filesystem streams. |
-| `php://stdin`, `php://stdout`, `php://stderr` | Standard descriptors 0, 1, and 2. `php://input` aliases stdin, and `php://output` aliases stdout. |
+| `php://stdin`, `php://stdout`, `php://stderr` | Standard descriptors 0, 1, and 2. `php://input` aliases stdin. |
+| `php://output` | Write-only stream into the output layer: active `ob_start()` buffers and the `--web` response body receive its bytes, as they do an `echo`. |
 | `php://memory`, `php://temp` | Seekable in-memory streams backed by an anonymous temporary buffer. `php://temp/maxmemory:N` is accepted and ignored. |
 | `php://filter` | Opens an underlying resource and attaches one built-in filter at open time, for example `php://filter/read=string.toupper/resource=php://temp`. |
 | `data://` | RFC 2397 inline payload streams. Base64 and percent-decoded payloads are supported. The URI must be a string literal. |

@@ -21,4 +21,5 @@ mod interop;
 mod keys;
 mod methods;
 mod send_throw;
+mod traces;
 mod yield_from;

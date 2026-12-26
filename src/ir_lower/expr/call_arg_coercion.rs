@@ -3747,7 +3747,7 @@ fn guard_unproven_array_argument(
     let boundary = crate::types::object_boundary::ObjectBoundary {
         classes: Vec::new(),
         nullable: false,
-        array: true,
+        array: true, closure: false,
     };
     let (prefix, suffix) = object_param_error_parts(ctx, sig, index, param_ty, span);
     crate::ir_lower::object_boundary_checks::guard_runtime_object_value(

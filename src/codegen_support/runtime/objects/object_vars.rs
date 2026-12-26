@@ -379,6 +379,14 @@ fn emit_object_to_hash_aarch64(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_hash_new");                                    // call `__rt_hash_new` with the prepared projection arguments
     emitter.instruction("str x0, [sp, #16]");                                   // save the result-hash slot across nested runtime calls
     emitter.label("__rt_object_to_hash_done");
+    // -- give a cast the array php shows for a class with its own storage --
+    emitter.instruction("ldr x9, [sp, #8]");                                    // reload the cast mode
+    emitter.instruction("cbz x9, __rt_object_to_hash_return");                  // a visibility projection keeps the walked properties
+    emitter.instruction("ldr x0, [sp, #0]");                                    // pass the cast object
+    emitter.instruction("ldr x1, [sp, #16]");                                   // pass the owned hash of its stored properties
+    emitter.instruction("bl __rt_object_cast_projection");                      // replace the hash when the class has a cast projection
+    emitter.instruction("str x0, [sp, #16]");                                   // keep the resulting owned hash
+    emitter.label("__rt_object_to_hash_return");
     emitter.instruction("ldr x0, [sp, #16]");                                   // load the result-hash slot for `ldr x0, [sp, #16]`
     emitter.instruction("ldp x29, x30, [sp, #112]");                            // restore the caller frame before returning
     emitter.instruction("add sp, sp, #128");                                    // release the object-projection helper frame
@@ -695,6 +703,14 @@ fn emit_object_to_hash_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_hash_new");                                  // call `__rt_hash_new` with the prepared projection arguments
     emitter.instruction("mov QWORD PTR [rbp - 24], rax");                       // save the result-hash slot across nested runtime calls
     emitter.label("__rt_object_to_hash_done_x");
+    // -- give a cast the array php shows for a class with its own storage --
+    emitter.instruction("cmp QWORD PTR [rbp - 16], 0");                         // test the cast mode
+    emitter.instruction("je __rt_object_to_hash_return_x");                     // a visibility projection keeps the walked properties
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // pass the cast object
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // pass the owned hash of its stored properties
+    emitter.instruction("call __rt_object_cast_projection");                    // replace the hash when the class has a cast projection
+    emitter.instruction("mov QWORD PTR [rbp - 24], rax");                       // keep the resulting owned hash
+    emitter.label("__rt_object_to_hash_return_x");
     emitter.instruction("mov rax, QWORD PTR [rbp - 24]");                       // load the result-hash slot for `mov rax, QWORD PTR [rbp - 24]`
     emitter.instruction("mov r12, QWORD PTR [rbp - 96]");                       // load the saved r12 slot for `mov r12, QWORD PTR [rbp - 96]`
     emitter.instruction("mov r13, QWORD PTR [rbp - 104]");                      // load the saved r13 slot for `mov r13, QWORD PTR [rbp - 104]`

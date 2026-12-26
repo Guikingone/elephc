@@ -4019,36 +4019,20 @@ pub(super) fn tz_list_abbreviations() -> Vec<Stmt> {
     ]
 }
 
-/// Reproduces the projection behind PHP's internal DateTime `__debugInfo()`.
-///
-/// The body projects user properties through an object-to-array cast in declaration order,
-/// drops every NUL-mangled visibility slot (the compiler's date backing storage and subclass
-/// internals), and appends `date`, `timezone_type` and `timezone`.
-/// `date` is formatted after switching to the object's own display zone, exactly like
-/// `format()`; the microseconds are zero-padded to six digits because `date()` has no `u`
-/// specifier. `timezone_type` is 1 for a fixed offset, 2 for a fixed abbreviation and 3 for a
-/// zone-database identifier; `__elephc_fixed_zone` decides between the last and the first two,
-/// and the leading sign distinguishes the offset spelling.
+/// Reproduces the projection behind PHP's internal DateTime `__debugInfo()`: the array php casts
+/// the object to (see [`cast_projection`]), without the protected and private properties of a
+/// subclass, whose keys start with a NUL byte.
 pub(super) fn debug_info() -> Vec<Stmt> {
-    let key = |name: &str| e_str(name);
     vec![
-        // An object-to-array cast is the only projection that sees every
-        // user property on a DateTime subclass: `get_object_vars()` from a
-        // parent scope cannot be lowered safely for this receiver shape. The
-        // cast keys private/protected slots with NUL bytes, so filtering on a
-        // leading NUL drops the compiler's date backing storage together with
-        // subclass visibility internals while keeping public and dynamic
-        // properties in PHP's order.
-        s_assign("vars", e_cast(CastType::Array, e_this())),
         s_assign("result", e_array(vec![])),
         s_foreach(
-            e_var("vars"),
+            e_cast(CastType::Array, e_this()),
             Some("k"),
             "v",
             vec![
                 s_if(
                     e_binop(
-                        e_call("strpos", vec![e_var("k"), e_str("\0")]),
+                        e_call("strpos", vec![e_cast(CastType::String, e_var("k")), e_str("\0")]),
                         BinOp::StrictEq,
                         e_int(0),
                     ),
@@ -4058,6 +4042,50 @@ pub(super) fn debug_info() -> Vec<Stmt> {
                 ),
                 s_array_assign("result", e_var("k"), e_var("v")),
             ],
+        ),
+        s_return(e_var("result")),
+    ]
+}
+
+/// Turns `$raw`, the object's stored properties, into the array php casts a date to: the
+/// properties a subclass or the program added, in declaration order, then `date`,
+/// `timezone_type` and `timezone`. A date whose constructor never ran has no such field.
+///
+/// `date` is formatted after switching to the object's own display zone, exactly like
+/// `format()`; the microseconds are zero-padded to six digits because `date()` has no `u`
+/// specifier. `timezone_type` is 1 for a fixed offset, 2 for a fixed abbreviation and 3 for a
+/// zone-database identifier; `__elephc_fixed_zone` decides between the last and the first two,
+/// and the leading sign distinguishes the offset spelling.
+pub(super) fn cast_projection() -> Vec<Stmt> {
+    let key = |name: &str| e_str(name);
+    let backing = |class: &str| {
+        e_binop(
+            e_call("strpos", vec![e_cast(CastType::String, e_var("k")), e_str(&format!("\0{class}\0"))]),
+            BinOp::StrictEq,
+            e_int(0),
+        )
+    };
+    vec![
+        s_assign("result", e_array(vec![])),
+        s_foreach(
+            e_cast(CastType::Array, e_var("raw")),
+            Some("k"),
+            "v",
+            vec![
+                s_if(
+                    e_binop(backing("DateTime"), BinOp::Or, backing("DateTimeImmutable")),
+                    vec![s_continue(1)],
+                    Vec::new(),
+                    None,
+                ),
+                s_array_assign("result", e_var("k"), e_var("v")),
+            ],
+        ),
+        s_if(
+            crate::synthetic_class::e_not(e_this_prop("__elephc_initialized")),
+            vec![s_return(e_var("result"))],
+            Vec::new(),
+            None,
         ),
         s_assign("saved", e_call("date_default_timezone_get", vec![])),
         s_expr(e_call(

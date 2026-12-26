@@ -40,7 +40,7 @@ pub fn emit_throwable_capture_trace(emitter: &mut Emitter) {
 /// arguments and never the object, and `getTraceAsString()` prints them (`f('str')`).
 const NATIVE_TRACE_OPTIONS: i64 = 0;
 
-/// ARM64 `__rt_throwable_native_trace`: walks `_exc_call_frame_top` and asks every PHP activation's
+/// ARM64 `__rt_throwable_native_trace`: walks the activation records with `__rt_trace_next_record` and asks every PHP activation's
 /// frame reader for its frame, innermost first, into a new Mixed array returned in `x0`.
 ///
 /// The record layout is the one `debug_backtrace()` walks: `[0]` the previous record, `[16]` the
@@ -58,8 +58,8 @@ fn emit_throwable_native_trace_aarch64(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_array_new");                                   // allocate the trace array
     crate::codegen_support::arrays::emit_array_value_type_stamp(emitter, "x0", &PhpType::Mixed);
     emitter.instruction("str x0, [sp]");                                        // keep the trace array
-    abi::emit_load_symbol_to_reg(emitter, "x9", "_exc_call_frame_top", 0);
-    emitter.instruction("str x9, [sp, #8]");                                    // start at the innermost activation
+    emitter.instruction("bl __rt_trace_first_record");                          // x0 = innermost activation
+    emitter.instruction("str x0, [sp, #8]");                                    // start at the innermost activation
     emitter.label("__rt_throwable_native_trace_next");
     emitter.instruction("ldr x9, [sp, #8]");                                    // reload the cursor
     emitter.instruction("cbz x9, __rt_throwable_native_trace_done");            // stop after the outermost record
@@ -80,9 +80,9 @@ fn emit_throwable_native_trace_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x0, [sp, #16]");                                   // reload the frame box
     emitter.instruction("bl __rt_decref_mixed");                                // the array holds its own reference now
     emitter.label("__rt_throwable_native_trace_advance");
-    emitter.instruction("ldr x9, [sp, #8]");                                    // reload the cursor
-    emitter.instruction("ldr x9, [x9]");                                        // step to the enclosing record
-    emitter.instruction("str x9, [sp, #8]");                                    // save the new cursor
+    emitter.instruction("ldr x0, [sp, #8]");                                    // reload the cursor
+    emitter.instruction("bl __rt_trace_next_record");                           // step to the enclosing record, across resumed stacks
+    emitter.instruction("str x0, [sp, #8]");                                    // save the new cursor
     emitter.instruction("b __rt_throwable_native_trace_next");                  // visit it
     emitter.label("__rt_throwable_native_trace_done");
     emitter.instruction("ldr x0, [sp]");                                        // return the trace array
@@ -106,8 +106,8 @@ fn emit_throwable_native_trace_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_array_new");                                 // allocate the trace array
     crate::codegen_support::arrays::emit_array_value_type_stamp(emitter, "rax", &PhpType::Mixed);
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // keep the trace array
-    abi::emit_load_symbol_to_reg(emitter, "r10", "_exc_call_frame_top", 0);
-    emitter.instruction("mov QWORD PTR [rbp - 16], r10");                       // start at the innermost activation
+    emitter.instruction("call __rt_trace_first_record");                        // rax = innermost activation
+    emitter.instruction("mov QWORD PTR [rbp - 16], rax");                       // start at the innermost activation
     emitter.label("__rt_throwable_native_trace_next");
     emitter.instruction("mov r10, QWORD PTR [rbp - 16]");                       // reload the cursor
     emitter.instruction("test r10, r10");                                       // is there another record?
@@ -129,9 +129,9 @@ fn emit_throwable_native_trace_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, QWORD PTR [rbp - 24]");                       // reload the frame box
     emitter.instruction("call __rt_decref_mixed");                              // the array holds its own reference now
     emitter.label("__rt_throwable_native_trace_advance");
-    emitter.instruction("mov r10, QWORD PTR [rbp - 16]");                       // reload the cursor
-    emitter.instruction("mov r10, QWORD PTR [r10]");                            // step to the enclosing record
-    emitter.instruction("mov QWORD PTR [rbp - 16], r10");                       // save the new cursor
+    emitter.instruction("mov rax, QWORD PTR [rbp - 16]");                       // reload the cursor
+    emitter.instruction("call __rt_trace_next_record");                         // step to the enclosing record, across resumed stacks
+    emitter.instruction("mov QWORD PTR [rbp - 16], rax");                       // save the new cursor
     emitter.instruction("jmp __rt_throwable_native_trace_next");                // visit it
     emitter.label("__rt_throwable_native_trace_done");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // return the trace array

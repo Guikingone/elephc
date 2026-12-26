@@ -505,12 +505,7 @@ fn emit_active_trace(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Resul
         abi::int_result_reg(ctx.emitter),
         TRACE_COUNT_OFFSET,
     );
-    abi::emit_load_symbol_to_reg(
-        ctx.emitter,
-        abi::int_result_reg(ctx.emitter),
-        "_exc_call_frame_top",
-        0,
-    );
+    abi::emit_call_label(ctx.emitter, "__rt_trace_first_record");
     abi::emit_store_to_sp(
         ctx.emitter,
         abi::int_result_reg(ctx.emitter),
@@ -645,11 +640,11 @@ fn increment_trace_count(ctx: &mut FunctionContext<'_>) {
     abi::emit_store_to_sp(ctx.emitter, count_reg, TRACE_COUNT_OFFSET);
 }
 
-/// Advances the walk cursor to the preceding activation record.
+/// Advances the walk cursor to the preceding activation record, across resumed coroutine stacks.
 fn advance_trace_cursor(ctx: &mut FunctionContext<'_>) {
     let cursor_reg = abi::int_result_reg(ctx.emitter);
     abi::emit_load_temporary_stack_slot(ctx.emitter, cursor_reg, TRACE_CURSOR_OFFSET);
-    abi::emit_load_from_address(ctx.emitter, cursor_reg, cursor_reg, 0);
+    abi::emit_call_label(ctx.emitter, "__rt_trace_next_record");
     abi::emit_store_to_sp(ctx.emitter, cursor_reg, TRACE_CURSOR_OFFSET);
 }
 
@@ -1387,12 +1382,7 @@ pub(super) fn lower_debug_print_backtrace(
         abi::int_result_reg(ctx.emitter),
         TRACE_COUNT_OFFSET,
     );
-    abi::emit_load_symbol_to_reg(
-        ctx.emitter,
-        abi::int_result_reg(ctx.emitter),
-        "_exc_call_frame_top",
-        0,
-    );
+    abi::emit_call_label(ctx.emitter, "__rt_trace_first_record");
     abi::emit_store_to_sp(
         ctx.emitter,
         abi::int_result_reg(ctx.emitter),

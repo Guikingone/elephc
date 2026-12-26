@@ -25,6 +25,7 @@ mod locals_retype_fixtures;
 mod codegen {
     mod exception_handler_locals;
     mod debug_page_introspection;
+    mod object_type_boundary;
     mod override_returns;
     mod runtime_counted_arguments;
     mod exceptions;

@@ -35,7 +35,7 @@
 //! - Input ABI matches `__rt_fopen`: AArch64 x1/x2 = URL, x3/x4 = mode; x86_64
 //!   rax/rdx = URL, rdi/rsi = mode. Output: descriptor, or -1 for PHP false.
 
-use crate::codegen_support::fd_tables::{self, FdTable};
+use crate::codegen_support::fd_tables::{self, FdTable, OUTPUT_STREAM_STAMP};
 use crate::codegen_support::{abi, emit::Emitter, platform::Arch};
 
 /// The fixed warning text emitted for an unknown `php://` stream name.
@@ -121,8 +121,9 @@ pub fn emit_fopen_php_url(emitter: &mut Emitter) {
     emitter.instruction("mov x0, #0");                                          // php://input reads descriptor 0
     emitter.instruction("b __rt_fopen_php_url_dup");                            // open an owned duplicate
     emitter.label("__rt_fopen_php_url_output");
-    emitter.instruction("mov x0, #1");                                          // php://output writes descriptor 1
-    emitter.instruction("b __rt_fopen_php_url_dup");                            // open an owned duplicate
+    emitter.instruction("mov x0, #1");                                          // php://output owns a duplicate of descriptor 1
+    emitter.instruction(&format!("mov x9, #{OUTPUT_STREAM_STAMP}"));            // stamp: writes go through the output layer
+    emitter.instruction("b __rt_fopen_php_url_stamped");                        // open the duplicate under that stamp
     for (label, fd) in [("stdin", 0), ("stdout", 1), ("stderr", 2)] {
         emitter.label(&format!("__rt_fopen_php_url_{label}"));
         emitter.instruction(&format!("mov x0, #{fd}"));                         // the standard descriptor
@@ -132,6 +133,7 @@ pub fn emit_fopen_php_url(emitter: &mut Emitter) {
     // -- an owned duplicate of a standard stream, stamped for stream_get_meta_data() --
     emitter.label("__rt_fopen_php_url_std");
     emitter.instruction("orr x9, x0, #0x10");                                   // stamp: standard-stream duplicate of this descriptor
+    emitter.label("__rt_fopen_php_url_stamped");
     emitter.instruction("str x9, [sp, #48]");                                   // keep the stamp across dup()
     emitter.bl_c("dup");                                                        // x0 = owned duplicate descriptor (-1 on failure)
     emitter.instruction("sxtw x0, w0");                                         // preserve a negative C int failure
@@ -417,8 +419,9 @@ fn emit_fopen_php_url_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("xor eax, eax");                                        // php://input reads descriptor 0
     emitter.instruction("jmp __rt_fopen_php_url_dup_x86");                      // open an owned duplicate
     emitter.label("__rt_fopen_php_url_output_x86");
-    emitter.instruction("mov eax, 1");                                          // php://output writes descriptor 1
-    emitter.instruction("jmp __rt_fopen_php_url_dup_x86");                      // open an owned duplicate
+    emitter.instruction("mov edi, 1");                                          // php://output owns a duplicate of descriptor 1
+    emitter.instruction(&format!("mov eax, {OUTPUT_STREAM_STAMP}"));            // stamp: writes go through the output layer
+    emitter.instruction("jmp __rt_fopen_php_url_stamped_x86");                  // open the duplicate under that stamp
     for (label, fd) in [("stdin", 0), ("stdout", 1), ("stderr", 2)] {
         emitter.label(&format!("__rt_fopen_php_url_{label}_x86"));
         emitter.instruction(&format!("mov edi, {fd}"));                         // the standard descriptor
@@ -429,6 +432,7 @@ fn emit_fopen_php_url_linux_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_fopen_php_url_std_x86");
     emitter.instruction("mov eax, edi");                                        // copy the descriptor
     emitter.instruction("or eax, 0x10");                                        // stamp: standard-stream duplicate of this descriptor
+    emitter.label("__rt_fopen_php_url_stamped_x86");
     emitter.instruction("mov QWORD PTR [rbp - 56], rax");                       // keep the stamp across dup()
     emitter.instruction("call dup");                                            // eax = owned duplicate descriptor (-1 on failure)
     emitter.instruction("movsxd rax, eax");                                     // preserve a negative C int failure

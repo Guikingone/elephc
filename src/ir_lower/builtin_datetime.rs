@@ -193,13 +193,14 @@ pub(crate) fn lower_referenced_builtin_datetime_methods(
     // discover. The runtime table carries an entry for every injected date class, so
     // both projections must be lowered whenever their classes are present even if only
     // one of DateTime/DateTimeImmutable is instantiated.
-    let debug_key = php_method_key("__debugInfo");
+    // An `(array)` cast calls `__elephc_cast()` through `_class_cast_projection_ptrs`.
+    let forced = [php_method_key("__debugInfo"), php_method_key("__elephc_cast")];
     let before_debug = module.class_methods.len();
     for class_name in ["DateTime", "DateTimeImmutable", "DateTimeZone"] {
-        if check_result.classes.contains_key(class_name) {
+        for method_key in forced.iter().filter(|_| check_result.classes.contains_key(class_name)) {
             lower_builtin_datetime_method(
                 class_name,
-                &debug_key,
+                method_key,
                 module,
                 check_result,
                 constants,

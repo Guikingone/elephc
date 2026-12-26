@@ -39,6 +39,7 @@ mod scanned_location;
 pub(crate) use location::{emit_location, emit_creation_line_load};
 mod rethrow_current;
 mod throwable_trace;
+mod trace_cursor;
 mod ref_cell_release;
 mod previous;
 mod throw_current;
@@ -70,6 +71,7 @@ pub use matches::emit_exception_matches;
 pub(crate) use matches::{ABSENT_MESSAGE, ABSENT_MESSAGE_SYMBOL};
 pub use rethrow_current::emit_rethrow_current;
 pub use throwable_trace::emit_throwable_capture_trace;
+pub use trace_cursor::emit_trace_cursor;
 pub use ref_cell_release::emit_local_ref_cell_release;
 pub use previous::emit_throwable_previous;
 #[cfg(test)]

@@ -98,6 +98,7 @@ pub(super) fn lower_static_property_assign(
         .map(|slot_ty| {
             let source = ctx.retype_packed_address_for_pointer_sink(source, &slot_ty, Some(span));
             if declared {
+                let source = guard_static_property_object(ctx, receiver, property, source, &slot_ty, span);
                 super::typed_foreach::coerce_property_assign_value(ctx, source, &slot_ty, span)
             } else {
                 coerce_typed_assign_value(ctx, source, &slot_ty, span)
@@ -149,6 +150,35 @@ pub(super) fn lower_static_property_assign(
     finish_static_property_store(ctx, source, independent, span, &mut |ctx, stored| {
         store_static_property(ctx, receiver, property, stored, span);
     });
+}
+
+/// Raises php's `Cannot assign T to property C::$p of type U` for a gradual value a declared
+/// `object`, class or nullable class static property does not accept.
+fn guard_static_property_object(
+    ctx: &mut LoweringContext<'_, '_>,
+    receiver: &StaticReceiver,
+    property: &str,
+    source: LoweredValue,
+    slot_ty: &PhpType,
+    span: Span,
+) -> LoweredValue {
+    let source_ty = ctx.builder.value_php_type(source.value);
+    let Some(boundary) = crate::types::object_boundary::runtime_object_boundary(slot_ty, &source_ty)
+    else {
+        return source;
+    };
+    let Some(class_name) = static_receiver_class_name(ctx, receiver) else { return source };
+    let owner = ctx.classes.get(class_name.as_str())
+        .and_then(|info| info.static_property_declaring_classes.get(property).cloned())
+        .unwrap_or(class_name);
+    let suffix = format!(
+        " to property {owner}::${property} of type {}",
+        crate::types::diagnostic_names::php_type_name(slot_ty)
+    );
+    let prefix = Expr::new(ExprKind::StringLiteral("Cannot assign ".to_string()), span);
+    crate::ir_lower::object_boundary_checks::guard_runtime_object_value(
+        ctx, source, &boundary, prefix, &suffix, true, span,
+    )
 }
 
 /// Stores `source` into a static-property slot under the store's ownership discipline.

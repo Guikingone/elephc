@@ -395,6 +395,7 @@ arrays::emit_hash_sort_require_scalars(emitter);
     objects::emit_obj_prop_cast_name(emitter);
     objects::emit_obj_prop_value(emitter);
     objects::emit_object_to_array(emitter);
+    objects::emit_object_cast_projection(emitter);
     objects::emit_json_encode_stdclass(emitter);
 
     // Buffer runtime functions

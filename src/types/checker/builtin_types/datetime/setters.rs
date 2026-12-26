@@ -360,6 +360,7 @@ fn datetime_shared_methods_unshared(class_name: &str) -> Vec<ClassMethod> {
         datetime_diff_method(),
         datetime_debug_info(),
         datetime_json_projection(),
+        datetime_cast_projection(),
         datetime_unserialize(class_name),
     ]
 }
