@@ -1339,27 +1339,37 @@ echo "|";
     );
 }
 
-/// Verifies `unset()` of a BY-REFERENCE property is refused rather than silently skipped.
-///
-/// The slot holds an object-owned ref-cell pointer that the destructor still frees and that
-/// a later write would write THROUGH, reviving the alias PHP's `unset()` just broke. The
-/// backend used to skip the shape quietly, which left `isset()` answering `true` after an
-/// `unset()` where PHP answers `false`.
+/// Verifies `unset()` of a by-reference property breaks the alias: `isset()` answers `false`, a
+/// later write or a new binding leaves the caller's variable alone, and the shared cell is freed
+/// once.
 #[test]
-fn test_unset_by_reference_property_is_rejected() {
-    let error = compile_source_expect_backend_error(
+fn test_unset_by_reference_property_breaks_the_alias() {
+    let out = compile_and_run_with_heap_debug(
         r#"<?php
 class R { public function __construct(public int &$p) {} }
-$v = 3;
-$r = new R($v);
-unset($r->p);
+$v = 3; $r = new R($v); var_dump(isset($r->p)); unset($r->p); var_dump(isset($r->p), $v);
+try { echo $r->p, "\n"; } catch (Error $e) { echo $e->getMessage(), "\n"; }
+$r->p = 9; var_dump($r->p, $v); $v = 5; var_dump($r->p);
+$w = 1; $r->p = &$w; $r->p++; var_dump($w); unset($r->p); $w = 8; var_dump(isset($r->p)); unset($r); var_dump($v, $w);
 "#,
     );
-    assert!(
-        error.contains("unset() of by-reference property R::$p"),
-        "the diagnostic must name the by-reference property, got: {}",
-        error
+    assert!(out.success, "program failed: {}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        r##"bool(true)
+bool(false)
+int(3)
+Typed property R::$p must not be accessed before initialization
+int(9)
+int(3)
+int(9)
+int(2)
+bool(false)
+int(5)
+int(8)
+"##
     );
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
 }
 
 /// Verifies `unset()` never stamps the removed marker into packed native field storage.
