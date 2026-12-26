@@ -93,8 +93,28 @@ pub(crate) extern "C" fn retire_array_reference_cell_callback(cell: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::{ElephcEvalContext, EvalArrayReferenceKey, EvalReferenceTarget};
+    use crate::context::{ElephcEvalContext, EvalArrayCursor, EvalArrayReferenceKey, EvalReferenceTarget};
     use crate::value::RuntimeCellHandle;
+
+    /// A retired cell's cursor never revives for a later allocation at the same address.
+    #[test]
+    fn retired_array_cell_cannot_inherit_cursor_metadata() {
+        let allocation = Box::new(0_u8);
+        let address = (&*allocation as *const u8) as usize;
+        let cell = RuntimeCellHandle::from_raw(address as *mut _);
+        let mut context = ElephcEvalContext::new();
+        context.set_array_cursor(cell, EvalArrayCursor::Position(2));
+        assert_eq!(context.array_cursor(cell), EvalArrayCursor::Position(2));
+        retire_array_reference_cell(address);
+        // Dead lifetime: the lookup answers PHP's fresh-array default even before any prune.
+        assert_eq!(context.array_cursor(cell), EvalArrayCursor::Position(0));
+        // A newer allocation at the same address registers a distinct live token.
+        let replacement = RuntimeCellHandle::from_raw(address as *mut _);
+        context.set_array_cursor(replacement, EvalArrayCursor::Position(1));
+        assert_eq!(context.array_cursor(replacement), EvalArrayCursor::Position(1));
+        retire_array_reference_cell(address);
+        assert_eq!(context.array_cursor(replacement), EvalArrayCursor::Position(0));
+    }
 
     /// Reusing one address creates a new allocation token and never revives old reference targets.
     #[test]

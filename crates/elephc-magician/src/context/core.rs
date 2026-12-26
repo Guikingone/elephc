@@ -106,7 +106,7 @@ pub struct ElephcEvalContext {
     pub(super) dynamic_property_aliases: HashMap<(u64, String), EvalReferenceTarget>,
     pub(super) array_element_aliases: HashMap<usize, EvalArrayReferenceAliases>,
     pub(super) array_reference_retirements: crate::ffi::array_references::ArrayReferenceRetirements,
-    pub(super) array_cursors: HashMap<usize, EvalArrayCursor>,
+    pub(super) array_cursors: HashMap<usize, EvalArrayCursorEntry>,
     pub(super) pcntl_foreign_callables: HashMap<
         usize,
         (RuntimeCellHandle, pcntl_runtime::EvalPcntlContextLease),

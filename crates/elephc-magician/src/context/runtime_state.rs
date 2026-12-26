@@ -236,25 +236,34 @@ impl ElephcEvalContext {
     /// Returns the PHP internal array pointer tracked for one runtime array cell.
     ///
     /// Cells without a stored cursor answer `Position(0)`, matching PHP, where a
-    /// freshly built array points at its first element.
+    /// freshly built array points at its first element. An entry whose allocation
+    /// lifetime was retired by the heap-free callback also answers `Position(0)`:
+    /// the cell died and a later allocation reusing its address must start from
+    /// PHP's fresh-array state instead of inheriting the stale cursor.
     pub fn array_cursor(&self, array: RuntimeCellHandle) -> EvalArrayCursor {
-        self.array_cursors
-            .get(&(array.as_ptr() as usize))
-            .copied()
-            .unwrap_or(EvalArrayCursor::Position(0))
+        match self.array_cursors.get(&(array.as_ptr() as usize)) {
+            Some(entry) if entry.lifetime.is_live() => entry.cursor,
+            _ => EvalArrayCursor::Position(0),
+        }
     }
 
     /// Stores the PHP internal array pointer for one runtime array cell.
     ///
     /// The default cursor is dropped instead of stored so a later array cell that
-    /// reuses this address starts from PHP's fresh-array state.
+    /// reuses this address starts from PHP's fresh-array state. Stored cursors
+    /// carry the cell's allocation lifetime token, so the heap-free retirement
+    /// callback invalidates them before the allocator recycles the address.
     pub fn set_array_cursor(&mut self, array: RuntimeCellHandle, cursor: EvalArrayCursor) {
         let key = array.as_ptr() as usize;
         if cursor == EvalArrayCursor::Position(0) {
             self.array_cursors.remove(&key);
             return;
         }
-        self.array_cursors.insert(key, cursor);
+        let lifetime = crate::ffi::array_references::register_array_reference_cell(
+            key,
+            &self.array_reference_retirements,
+        );
+        self.array_cursors.insert(key, EvalArrayCursorEntry { cursor, lifetime });
     }
 
     /// Returns true when an eval include key was already loaded by this context.

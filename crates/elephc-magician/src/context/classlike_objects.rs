@@ -489,11 +489,17 @@ impl ElephcEvalContext {
         let source_id = source.as_ptr() as usize;
         let target_id = target.as_ptr() as usize;
         if source_id == target_id { return; }
-        let cursor = self.array_cursors.get(&source_id).copied();
+        let cursor = self.array_cursors.get(&source_id).map(|entry| entry.cursor);
         self.clone_array_element_aliases(source, target, None);
         self.array_cursors.remove(&target_id);
         if let Some(cursor) = cursor {
-            self.array_cursors.insert(target_id, cursor);
+            // The target is a live allocation: its cursor entry carries the
+            // target's own lifetime token, not the source's.
+            let lifetime = crate::ffi::array_references::register_array_reference_cell(
+                target_id,
+                &self.array_reference_retirements,
+            );
+            self.array_cursors.insert(target_id, EvalArrayCursorEntry { cursor, lifetime });
         }
     }
 
@@ -502,6 +508,9 @@ impl ElephcEvalContext {
         for address in self.array_reference_retirements.take() {
             if self.array_element_aliases.get(&address).is_some_and(|aliases| !aliases.lifetime.is_live()) {
                 self.array_element_aliases.remove(&address);
+            }
+            if self.array_cursors.get(&address).is_some_and(|entry| !entry.lifetime.is_live()) {
+                self.array_cursors.remove(&address);
             }
         }
     }

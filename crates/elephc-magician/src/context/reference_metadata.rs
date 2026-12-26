@@ -251,6 +251,18 @@ pub enum EvalArrayCursor {
     Invalid,
 }
 
+/// Cursor state valid only while its original boxed array allocation is live.
+///
+/// Mirrors `EvalArrayReferenceAliases`: the generated heap-free callback retires
+/// the cell's lifetime token before the allocator recycles its address, so a
+/// later allocation reusing the address never inherits the stale cursor
+/// (Greptile P1 on PR 1568, « Cursor survives array cell release »).
+#[derive(Clone)]
+pub(crate) struct EvalArrayCursorEntry {
+    pub(super) cursor: EvalArrayCursor,
+    pub(super) lifetime: crate::ffi::array_references::ArrayReferenceCellLifetime,
+}
+
 /// Late-static dispatch metadata attached to eval-created static callable arrays.
 #[derive(Clone)]
 pub(super) struct EvalStaticCallableMetadata {
