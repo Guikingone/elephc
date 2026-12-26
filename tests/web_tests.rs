@@ -3226,12 +3226,12 @@ fn web_late_header_and_status_emit_headers_already_sent_warnings() {
     // displayed diagnostic in the response body, not the legacy line on stderr.
     let body = raw_response_body(&response);
     assert!(
-        body.contains("Warning: Cannot modify header information - headers already sent by (output started at ")
+        body.contains("<b>Warning</b>:  Cannot modify header information - headers already sent by (output started at ")
             && body.contains(".php:1)"),
         "missing late header warning: {diagnostics:?}"
     );
     assert!(
-        diagnostics.contains("Warning: http_response_code(): Cannot set response code - headers already sent (output started at ")
+        diagnostics.contains("<b>Warning</b>:  http_response_code(): Cannot set response code - headers already sent (output started at ")
             && diagnostics.matches("headers already sent").count() >= 2,
         "missing late response-code warning: {diagnostics:?}"
     );
@@ -3254,7 +3254,7 @@ fn serve_once_with_flags(name: &str, source: &str, flags: &[&str]) -> String {
 fn head_warnings(response: &str) -> Vec<String> {
     raw_response_body(response)
         .lines()
-        .filter_map(|line| line.strip_prefix("Warning: "))
+        .filter_map(|line| line.strip_prefix("<b>Warning</b>:  "))
         .map(|line| line.split(" (output started at ").next().unwrap_or(line).to_string())
         .collect()
 }
@@ -5081,7 +5081,9 @@ fn web_files_limit_flag_matches_php() {
     parts.push(upload_part("latefile", Some("z.txt"), None, "Z"));
     let body = post_multipart(&addr, "/", &parts);
     let expected = r#"{"FILES":{"f0":{"name":"n0.txt","full_path":"n0.txt","type":"text/plain","tmp_name":"<TMP>","error":0,"size":2},"f1":{"name":"n1.txt","full_path":"n1.txt","type":"text/plain","tmp_name":"<TMP>","error":0,"size":2},"f2":{"name":"n2.txt","full_path":"n2.txt","type":"text/plain","tmp_name":"<TMP>","error":0,"size":2}}}"#;
-    assert_eq!(mask_upload_paths(&body), expected);
+    let warning = "<br />\n<b>Warning</b>:  PHP Request Startup: Maximum number of allowable file uploads has been exceeded in <b>Unknown</b> on line <b>0</b><br />\n";
+    let body = body.strip_prefix(warning).expect("php shows the refusal first");
+    assert_eq!(mask_upload_paths(body), expected);
     assert_eq!(spooled_uploads(&tmp), 0, "the request's files are removed once it ends");
 }
 
@@ -5200,7 +5202,7 @@ fn web_files_oversized_requests_are_bounded() {
         "<?php $n = 0; foreach (scandir('{probe}') as $e) {{ if (strncmp($e, 'elephc_up', 9) === 0) {{ $n++; }} }} \
          echo count($_FILES), '|', $n;"
     );
-    let bin = compile_web(&dir, &src, "app");
+    let bin = compile_web_with_flags(&dir, &src, "app", &["--ini", "display_errors=0"]);
     let addr = format!("127.0.0.1:{}", free_port());
     let _server = spawn_server_in_tmp(&bin, &addr, &tmp, &[]);
     let many: Vec<String> = (0..20_000)
@@ -6527,7 +6529,46 @@ fn web_request_input_shapes_match_php() {
 /// Compiles a dump app that prints how many variables each superglobal kept, plus its pid.
 fn input_count_app(dir: &Path, flags: &[&str]) -> PathBuf {
     let src = "<?php echo count($_GET), ',', count($_POST), ',', count($_COOKIE), ',', count($_REQUEST), ',', getmypid(), ',', json_encode(array_key_last($_GET)), ',', json_encode(array_key_last($_POST)), ',', json_encode(array_key_last($_COOKIE));";
-    compile_web_with_flags(dir, src, "app", flags)
+    // The counts are read from the body, where php would show its startup warnings first.
+    let flags = [&["--ini", "display_errors=0"], flags].concat();
+    compile_web_with_flags(dir, src, "app", &flags)
+}
+
+/// php shows a startup warning at the head of the response while `display_errors` is on, in the
+/// layout `html_errors` selects, and commits the response head with it: a later
+/// `http_response_code()` changes nothing. The two ports of `$_SERVER` are strings.
+#[test]
+fn web_startup_warnings_head_the_response_like_php() {
+    let dir = make_test_dir("web_startup_warning");
+    let src = "<?php http_response_code(404); echo count($_GET), '|', gettype($_SERVER['REMOTE_PORT']), gettype($_SERVER['SERVER_PORT']);";
+    let query = format!("/?{}", numbered_fields(4, "k%"));
+    let message = "Input variables exceeded 3. To increase the limit change max_input_vars in php.ini. in";
+    for (flags, shown) in [
+        (&["--ini", "max_input_vars=3"][..], format!("<br />\n<b>Warning</b>:  PHP Request Startup: {message} <b>Unknown</b> on line <b>0</b><br />\n")),
+        (&["--ini", "max_input_vars=3", "--ini", "html_errors=0"][..], format!("\nWarning: PHP Request Startup: {message} Unknown on line 0\n")),
+    ] {
+        let bin = compile_web_with_flags(&dir, src, "app", flags);
+        let addr = format!("127.0.0.1:{}", free_port());
+        let _server = spawn_server(&bin, &addr, "1");
+        let response = http_request(&addr, "GET", &query, &[], "");
+        assert!(response.starts_with("HTTP/1.1 200"), "the warning commits the head: {response:?}");
+        assert!(response.contains(&shown), "{response:?}");
+        assert!(response.contains("3|stringstring"), "{response:?}");
+        let within = http_request(&addr, "GET", "/?k0=1", &[], "");
+        assert!(within.starts_with("HTTP/1.1 404") && within.ends_with("1|stringstring"), "{within:?}");
+    }
+}
+
+/// `phpinfo()` prints an HTML page under a web SAPI.
+#[test]
+fn web_phpinfo_is_an_html_page() {
+    let dir = make_test_dir("web_phpinfo");
+    let bin = compile_web(&dir, "<?php phpinfo();", "app");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let _server = spawn_server(&bin, &addr, "1");
+    let body = body_of(&addr, "GET", "/", &[], "");
+    assert!(body.starts_with("<!DOCTYPE html") && body.ends_with("</div></body></html>"), "{body}");
+    assert!(body.contains("<tr><td class=\"e\">html_errors </td><td class=\"v\">On </td></tr>"), "{body}");
 }
 
 /// Builds `n` fields `k0=0&k1=1…` with an optional name wrapper (`a[k%]`).
@@ -6628,7 +6669,7 @@ fn web_max_input_nesting_level_drops_deep_names_like_php() {
 fn web_hostile_input_shapes_are_cheap_and_leave_the_worker_alive() {
     let dir = make_test_dir("web_input_hostile");
     let src = "<?php function leaves($v) { $n = 0; foreach ($v as $x) { $n += is_array($x) ? leaves($x) : 1; } return $n; } echo count($_POST), ',', leaves($_POST), ',', getmypid(), ',', isset($_POST['v']) ? strlen($_POST['v']) : 0;";
-    let bin = compile_web(&dir, src, "app");
+    let bin = compile_web_with_flags(&dir, src, "app", &["--ini", "display_errors=0"]);
     let addr = format!("127.0.0.1:{}", free_port());
     let _server = spawn_server(&bin, &addr, "1");
     let urlenc = [("Content-Type", "application/x-www-form-urlencoded")];
@@ -6823,7 +6864,7 @@ else { try { echo $pick(); } catch (\Throwable $e) { http_response_code(500); ec
         // php keeps 200 while display_errors shows the report.
         let uncaught = http_get(&addr, "/?k=z&bare=1");
         assert!(uncaught.starts_with("HTTP/1.1 200"), "{uncaught}");
-        assert!(uncaught.contains("Fatal error: Uncaught UnhandledMatchError: "), "{uncaught}");
+        assert!(uncaught.contains("<b>Fatal error</b>:  Uncaught UnhandledMatchError: "), "{uncaught}");
         let next = http_get(&addr, "/?k=b");
         assert!(next.starts_with("HTTP/1.1 200"), "{next}");
         assert_eq!(raw_response_body(&next), "B", "{next}");
@@ -6859,7 +6900,7 @@ else { try { echo $run(); } catch (\ArgumentCountError $e) { http_response_code(
         let uncaught = http_get(&addr, &format!("/?k={kind}&bare=1"));
         // php keeps 200 while display_errors shows the report.
         assert!(uncaught.starts_with("HTTP/1.1 200"), "{kind}: {uncaught}");
-        assert!(uncaught.contains("Fatal error: Uncaught ArgumentCountError: "), "{kind}: {uncaught}");
+        assert!(uncaught.contains("<b>Fatal error</b>:  Uncaught ArgumentCountError: "), "{kind}: {uncaught}");
         let next = http_get(&addr, "/?k=ok");
         assert!(next.starts_with("HTTP/1.1 200"), "{kind}: {next}");
         assert_eq!(raw_response_body(&next), "12", "{kind}: {next}");

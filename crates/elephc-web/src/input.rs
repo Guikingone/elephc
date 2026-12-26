@@ -217,9 +217,25 @@ pub(crate) fn exceeded_message(limit: usize) -> String {
     )
 }
 
-/// Logs one php startup warning to stderr, the way php's error log shows it for a request.
-pub(crate) fn log_startup_warning(message: &str) {
+/// Reports one php startup warning for a request: to stderr, the way php's error log shows it, and
+/// at the head of the response while `display_errors` shows errors there. That output commits the
+/// response head before the program runs, as in php without `output_buffering`.
+pub(crate) fn report_startup_warning(message: &str) {
     eprintln!("PHP Warning:  PHP Request Startup: {message} in Unknown on line 0");
+    if let Some(html) = crate::request_state::startup_errors_shown() {
+        let shown = startup_warning_display(message, html);
+        // SAFETY: called while a request is being installed, by the one thread that serves it.
+        unsafe { crate::request_state::elephc_web_write(shown.as_ptr(), shown.len()) };
+    }
+}
+
+/// The text php shows for a startup warning, with `html_errors` on or off.
+fn startup_warning_display(message: &str, html: bool) -> String {
+    if html {
+        format!("<br />\n<b>Warning</b>:  PHP Request Startup: {message} in <b>Unknown</b> on line <b>0</b><br />\n")
+    } else {
+        format!("\nWarning: PHP Request Startup: {message} in Unknown on line 0\n")
+    }
 }
 
 /// Reads a C string argument as text, empty when null.
@@ -257,7 +273,7 @@ pub unsafe extern "C" fn elephc_web_cookie_query(header: *const c_char) -> *cons
     let limit = max_input_vars();
     let (query, exceeded) = cookie_query(header, limit);
     if exceeded {
-        log_startup_warning(&exceeded_message(limit));
+        report_startup_warning(&exceeded_message(limit));
     }
     // The query holds only `%XX` escapes and ASCII alphanumerics, `=` and `&`: no NUL byte.
     let stored = replace_slot(&mut *core::ptr::addr_of_mut!(COOKIE_QUERY), CString::new(query).unwrap_or_default());
@@ -275,13 +291,26 @@ fn replace_slot<T>(slot: &mut Option<T>, value: T) -> &T {
 #[no_mangle]
 pub extern "C" fn elephc_web_input_exceeded(limit_plus_one: i64) {
     if limit_plus_one > 0 {
-        log_startup_warning(&exceeded_message(usize::try_from(limit_plus_one - 1).unwrap_or(0)));
+        report_startup_warning(&exceeded_message(usize::try_from(limit_plus_one - 1).unwrap_or(0)));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Verifies the two layouts php gives a startup warning it shows.
+    #[test]
+    fn startup_warnings_are_shown_like_php() {
+        assert_eq!(
+            startup_warning_display("m", true),
+            "<br />\n<b>Warning</b>:  PHP Request Startup: m in <b>Unknown</b> on line <b>0</b><br />\n"
+        );
+        assert_eq!(
+            startup_warning_display("m", false),
+            "\nWarning: PHP Request Startup: m in Unknown on line 0\n"
+        );
+    }
 
     /// Decodes the `%XX` escapes of a generated query back to text, for readable assertions.
     fn show(query: &[u8]) -> String {

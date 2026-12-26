@@ -53,11 +53,11 @@ echo '|after';
     let response = http_get_with_timeout(&addr, "/", Duration::from_secs(5)).unwrap();
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     let body = raw_response_body(&response);
-    let start = body.find(" in /").expect("the warning names its file");
-    let end = body.find(" on line ").expect("the warning names its line");
+    let start = body.find(" in <b>/").expect("the warning names its file");
+    let end = body.find("</b> on line ").expect("the warning names its line");
     assert_eq!(
         format!("{} in FILE{}", &body[..start], &body[end..]),
-        "before|\nWarning: Undefined array key 5 in FILE on line 4\n|after",
+        "before|<br />\n<b>Warning</b>:  Undefined array key 5 in FILE</b> on line <b>4</b><br />\n|after",
         "php -S prints the warning inline in the response body"
     );
     server.kill().unwrap();

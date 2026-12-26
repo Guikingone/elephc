@@ -220,6 +220,11 @@ See `examples/web-request/` for a runnable demo covering `$_SERVER`, `$_GET`,
 
 ## Response control
 
+Like php's own SAPIs, a `--web` binary starts with `html_errors=1`: warnings and error reports use
+php's HTML layout, and `phpinfo()` prints a page (`--ini html_errors=0` turns the first off).
+A startup warning, such as a request with more than `max_input_vars` fields, is shown at the head of
+the response and commits it, as php does without `output_buffering`.
+
 Like php's own SAPIs, a `--web` binary starts with `display_errors=1` and `expose_php=1`, so a
 warning (with its absolute source path) reaches the response body and every response carries
 `X-Powered-By`. A production build sets both off with `--ini display_errors=0 --ini expose_php=0`

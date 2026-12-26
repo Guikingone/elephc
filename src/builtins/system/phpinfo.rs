@@ -12,6 +12,7 @@
 //! - The `$flags` argument is accepted and evaluated. `INFO_MODULES` selects the compact
 //!   module table, zero prints only the page header, and every other value emits the complete
 //!   compile-time table (what the fileinfo compatibility corpus needs).
+//! - A web program prints the report as an HTML page, as php does under a web SAPI.
 
 use crate::builtins::semantics::{
     BuiltinCallablePolicy, BuiltinEffects, BuiltinLowering, BuiltinLoweringContext,
@@ -54,32 +55,28 @@ fn lower(
         .copied()
         .and_then(|value| ctx.constant_i64(value));
     let text = crate::phpinfo_table::render(flags);
-    let data = ctx.intern_string(&text);
-    let message = ctx.emit_value(
-        Op::ConstStr,
-        Vec::new(),
-        Some(Immediate::Data(data)),
-        PhpType::Str,
-        Op::ConstStr.default_effects(),
-        Some(call.span),
-    );
-    ctx.emit_void(
-        Op::EchoValue,
-        vec![message.value],
-        None,
-        Op::EchoValue.default_effects(),
-        Some(call.span),
-    );
+    let page = crate::phpinfo_table::web_page(&text);
+    let (head, tail) = page.as_ref().map_or((text.as_str(), None), |(head, tail)| (head.as_str(), Some(*tail)));
+    echo_text(ctx, head, call.span);
     // The compile-time table names the loaded extensions but cannot know libcurl's runtime
     // feature bits. When the curl prelude is part of the program, append its section from the
     // same `curl_version()` answer PHP reports, so `phpinfo()` and the runtime never disagree.
     if ctx.has_function("curl_version") || ctx.has_class("CurlHandle") {
+        if tail.is_some() {
+            echo_text(ctx, "<pre>", call.span);
+        }
         let _ = ctx.emit_user_call(
             "__elephc_curl_phpinfo_section",
             Vec::new(),
             PhpType::Void,
             Some(call.span),
         );
+        if tail.is_some() {
+            echo_text(ctx, "</pre>\n", call.span);
+        }
+    }
+    if let Some(tail) = tail {
+        echo_text(ctx, tail, call.span);
     }
     Ok(ctx.emit_value(
         Op::ConstBool,
@@ -89,4 +86,24 @@ fn lower(
         Op::ConstBool.default_effects(),
         Some(call.span),
     ))
+}
+
+/// Emits the output of one literal text.
+fn echo_text(ctx: &mut dyn BuiltinLoweringContext, text: &str, span: crate::span::Span) {
+    let data = ctx.intern_string(text);
+    let message = ctx.emit_value(
+        Op::ConstStr,
+        Vec::new(),
+        Some(Immediate::Data(data)),
+        PhpType::Str,
+        Op::ConstStr.default_effects(),
+        Some(span),
+    );
+    ctx.emit_void(
+        Op::EchoValue,
+        vec![message.value],
+        None,
+        Op::EchoValue.default_effects(),
+        Some(span),
+    );
 }

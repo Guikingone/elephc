@@ -135,7 +135,7 @@ pub(crate) fn process(
             if !limit_warned {
                 limit_warned = true;
                 out.warnings.push(
-                    "PHP Request Startup: Maximum number of allowable file uploads has been exceeded"
+                    "Maximum number of allowable file uploads has been exceeded"
                         .to_string(),
                 );
             }
@@ -182,7 +182,7 @@ pub(crate) fn process(
     }
     if scan.truncated {
         out.warnings.push(format!(
-            "PHP Request Startup: Multipart body parts limit exceeded {max_parts}. To increase the limit change max_multipart_body_parts in php.ini."
+            "Multipart body parts limit exceeded {max_parts}. To increase the limit change max_multipart_body_parts in php.ini."
         ));
     }
     out.field_query = CString::new(field_query).unwrap_or_default();

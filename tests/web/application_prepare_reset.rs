@@ -65,7 +65,7 @@ class Application implements Elephc\Web\WorkerApplication {
 Elephc\Web\Worker::register(new Application());
 "#;
     let binary = compile_web_with_flags(
-        &dir, source, "input_limit", &["--web-lifecycle=application", "--ini", "max_input_vars=2"],
+        &dir, source, "input_limit", &["--web-lifecycle=application", "--ini", "max_input_vars=2", "--ini", "display_errors=0"],
     );
     let addr = format!("127.0.0.1:{}", free_port());
     let _server = spawn_server(&binary, &addr, "1");

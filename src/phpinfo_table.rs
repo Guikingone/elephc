@@ -46,13 +46,23 @@ pub(crate) fn render(flags: Option<i64>) -> String {
     text
 }
 
+/// The page a web SAPI prints for the report `text`, in two parts: a program can list one more
+/// section, as text, between them. `None` for a console program, which prints `text` itself.
+pub(crate) fn web_page(text: &str) -> Option<(String, &'static str)> {
+    use elephc_builtin_contract::phpinfo::{render_html, HTML_TAIL};
+    crate::codegen_support::compile_is_web_sapi().then(|| {
+        let version = crate::codegen_support::compile_php_version().reported_version_string();
+        (render_html(&version, text), HTML_TAIL)
+    })
+}
+
 /// Builds the complete compile-time fingerprint the memoized table depends on.
 fn render_key(flags: Option<i64>) -> String {
     let version = crate::codegen_support::compile_php_version();
     let extensions = crate::codegen_support::loaded_extension_names();
     format!(
         "{flags:?}|{}|{}|{}|{}|{:?}",
-        version.version_string(),
+        version.reported_version_string(),
         crate::codegen_support::compile_target().as_str(),
         crate::codegen_support::compile_is_web_sapi(),
         extensions.join(","),
@@ -138,7 +148,7 @@ fn compile_time_table() -> String {
         }
     }
     let environment = vec![
-        ("ELEPHC_PHP_VERSION".to_string(), version.version_string().to_string()),
+        ("ELEPHC_PHP_VERSION".to_string(), version.reported_version_string()),
         ("ELEPHC_TARGET".to_string(), crate::codegen_support::compile_target().to_string()),
         (
             "ELEPHC_SAPI".to_string(),
@@ -147,7 +157,7 @@ fn compile_time_table() -> String {
         ("ELEPHC_EXTENSIONS".to_string(), extensions.join(", ")),
     ];
     elephc_builtin_contract::phpinfo::render(&elephc_builtin_contract::phpinfo::PhpinfoTable {
-        php_version: version.version_string(),
+        php_version: &version.reported_version_string(),
         system: crate::codegen_support::compile_target().as_str(),
         server_api: if crate::codegen_support::compile_is_web_sapi() {
             "Built-in Web Server"

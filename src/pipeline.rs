@@ -243,8 +243,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     codegen::set_compile_profile(php_version, web);
     codegen::set_compile_target(target);
     let mut ini_overrides = ini_overrides.clone();
-    // php's own `html_errors` default is on; an application worker starts with it like php-fpm.
-    if web_application && !ini_overrides.iter().any(|(name, _)| name == "html_errors") {
+    // php's own `html_errors` default is on, and only its CLI turns it off.
+    if web && !ini_overrides.iter().any(|(name, _)| name == "html_errors") {
         ini_overrides.push(("html_errors".to_string(), "1".to_string()));
     }
     // php refuses an unknown `date.timezone` at startup and keeps UTC.

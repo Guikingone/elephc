@@ -1072,7 +1072,7 @@ fn decl_stmt_bootstrap_9() -> Stmt {
 
 /// `bootstrap 10` — transcribed from the PHP form.
 fn decl_stmt_bootstrap_10() -> Stmt {
-    s_array_assign("_SERVER", e_str("REMOTE_PORT"), e_call("elephc_web_remote_port", vec![]))
+    s_array_assign("_SERVER", e_str("REMOTE_PORT"), e_cast(CastType::String, e_call("elephc_web_remote_port", vec![])))
 }
 
 /// `bootstrap 11` — transcribed from the PHP form.
@@ -1082,7 +1082,7 @@ fn decl_stmt_bootstrap_11() -> Stmt {
 
 /// `bootstrap 12` — transcribed from the PHP form.
 fn decl_stmt_bootstrap_12() -> Stmt {
-    s_array_assign("_SERVER", e_str("SERVER_PORT"), e_call("elephc_web_server_port", vec![]))
+    s_array_assign("_SERVER", e_str("SERVER_PORT"), e_cast(CastType::String, e_call("elephc_web_server_port", vec![])))
 }
 
 /// `bootstrap 13` — transcribed from the PHP form.

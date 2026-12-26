@@ -356,6 +356,26 @@ fn display_errors_mode() -> u64 {
     TEST_DISPLAY_ERRORS.load(core::sync::atomic::Ordering::SeqCst)
 }
 
+/// The live `html_errors` flag while `display_errors` writes to the response, `None` otherwise.
+#[cfg(not(test))]
+pub(crate) fn startup_errors_shown() -> Option<bool> {
+    extern "C" {
+        // Spelled like `_rt_display_errors` above.
+        #[cfg_attr(target_vendor = "apple", link_name = "rt_html_errors")]
+        #[cfg_attr(not(target_vendor = "apple"), link_name = "_rt_html_errors")]
+        static runtime_html_errors: u64;
+    }
+    // SAFETY: a quad in the program's runtime data, written only by the serving thread.
+    (display_errors_mode() == 1)
+        .then(|| unsafe { core::ptr::read(core::ptr::addr_of!(runtime_html_errors)) } != 0)
+}
+
+/// The unit tests show no startup warning: they check its text alone.
+#[cfg(test)]
+pub(crate) fn startup_errors_shown() -> Option<bool> {
+    None
+}
+
 /// Sets a failed request's status as php does: a 500 only while `display_errors` is off and
 /// nothing has chosen another status, so a response that shows its error keeps its status.
 ///
@@ -1178,7 +1198,7 @@ unsafe fn uploads() -> &'static crate::uploads::Processed {
             &mut crate::uploads::spool_to_temp_file,
         );
         for warning in &processed.warnings {
-            eprintln!("PHP Warning:  {warning} in Unknown on line 0");
+            crate::input::report_startup_warning(warning);
         }
         core::ptr::write(slot, Some(processed));
     }
