@@ -1377,6 +1377,9 @@ pub struct EnumCaseInfo {
     /// access. Keeping the flag here lets lowering raise the notice without re-reading
     /// the (folded) value expression.
     pub deprecated_mt_rand_php: bool,
+    /// The written backing value of a user case when it is more than a literal. php evaluates it
+    /// at the enum's first use, where a deprecated constant it reads is reported.
+    pub value_expr: Option<Expr>,
     pub attribute_names: Vec<String>,
     pub attribute_args: Vec<Option<Vec<AttrArgEntry>>>,
 }

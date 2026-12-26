@@ -914,12 +914,14 @@ echo fallback(null);
             assert!(loads.iter().all(|inst| inst.result_type == IrType::TaggedScalar),
                 "{name}: {}", crate::ir::print_function(function));
         }
-        for function_name in ["convertedFallback", "incrementedFallback", "dynamicFallback", "conditionalWidenFallback", "freshGuardIncrement", "loopGuardIncrement"] {
+        for function_name in ["convertedFallback", "incrementedFallback", "dynamicFallback", "conditionalWidenFallback", "freshGuardIncrement", "loopGuardIncrement",
+            // A `use (&$value)` capture boxes the variable from its first store.
+            "capturedLoopIncrement"] {
             let widened = module.functions.iter().find(|function| function.name == function_name).unwrap();
             assert!(widened.instructions.iter().any(|inst|
                 inst.result_type == IrType::Heap(IrHeapKind::Mixed)), "{name}: {function_name}");
         }
-        for function_name in ["incomingGuardIncrement", "incomingLoopIncrement", "capturedLoopIncrement"] {
+        for function_name in ["incomingGuardIncrement", "incomingLoopIncrement"] {
             let incoming = module.functions.iter().find(|function|
                 function.name == function_name).unwrap();
             assert!(incoming.instructions.iter().any(|inst| inst.op == Op::ICheckedAddToInt), "{name}: {function_name}");

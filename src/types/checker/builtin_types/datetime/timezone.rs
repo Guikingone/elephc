@@ -478,7 +478,7 @@ pub(super) fn datetime_zone_list_identifiers() -> ClassMethod {
 /// each build against the PHP below.
 #[cfg(test)]
 pub(super) const GET_LOCATION_SRC: &str = r#"<?php
-$raw = elephc_tz_location($this->name);
+$raw = elephc_tz_location($this->__elephc_name);
 if ($raw === "") {
     return false;
 }
@@ -494,7 +494,7 @@ return [
 /// Test-only: the compilation path builds this body; the oracle checks the two agree.
 #[cfg(test)]
 pub(super) const GET_TRANSITIONS_SRC: &str = r#"<?php
-$raw = elephc_tz_transitions($this->name);
+$raw = elephc_tz_transitions($this->__elephc_name);
 if ($raw === "") {
     return false;
 }

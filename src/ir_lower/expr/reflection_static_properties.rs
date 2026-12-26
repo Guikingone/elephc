@@ -353,7 +353,11 @@ pub(super) fn lower_static_property_get_by_class_name_with_op(
     expr: &Expr,
     op: Op,
 ) -> LoweredValue {
-    if let Some(error) = crate::ir_lower::property_default_errors::for_class(ctx, class_name, expr.span) {
+    // The error stands where the read's value is used, so it takes that type: a branch on the
+    // "initialized" probe needs a bool.
+    if let Some(error) = crate::ir_lower::property_default_errors::for_class_as(
+        ctx, class_name, expr.span, result_type.clone(),
+    ) {
         return error;
     }
     let data = ctx.intern_string(&format!("{}::{}", class_name, property));

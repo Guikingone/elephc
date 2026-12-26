@@ -20,7 +20,7 @@ fn enum_condition_defaults_retain_materialization_on_all_targets() {
         module.enum_infos.insert("E".into(), crate::types::EnumInfo {
             backing_type: None,
             cases: vec![crate::types::EnumCaseInfo {
-                name: "A".into(), value: None, span: None, deprecated_mt_rand_php: false,
+                name: "A".into(), value: None, span: None, deprecated_mt_rand_php: false, value_expr: None,
                 attribute_names: Vec::new(), attribute_args: Vec::new(),
             }],
         });
@@ -160,7 +160,7 @@ fn enum_dependent_keys_and_offsets_retain_ordered_reads_on_all_targets() {
         module.enum_infos.insert("E".into(), crate::types::EnumInfo {
             backing_type: None,
             cases: ["A", "B", "C"].into_iter().map(|name| crate::types::EnumCaseInfo {
-                name: name.into(), value: None, span: None, deprecated_mt_rand_php: false,
+                name: name.into(), value: None, span: None, deprecated_mt_rand_php: false, value_expr: None,
                 attribute_names: Vec::new(), attribute_args: Vec::new(),
             }).collect(),
         });

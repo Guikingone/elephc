@@ -1943,6 +1943,49 @@ echo counter(), "\n";
     );
 }
 
+/// A compiled backed enum evaluates its cases at its first use, in declaration order among its
+/// constants, and each deprecated constant a case reads reports once, on the line it is written.
+/// A static method does not count as a use, and `cases()` evaluates the cases alone.
+#[test]
+fn test_date_rfc7231_compiled_enum_cases_deprecate_at_first_use() {
+    let out = compile_and_run(
+        r##"<?php
+set_error_handler(function (int $l, string $m, string $f, int $n): bool { echo "[$l ", substr($m, 0, strpos($m, " is dep")), " @$n]\n"; return true; });
+if ($argc) { enum E1: string { case H = DateTime::RFC7231; case P = "p"; } }
+enum E2: string {
+    case P = "p";
+    const A = 1;
+    case H =
+        "x" . DateTime::RFC7231;
+    const B = DATE_RFC7231;
+    case Last = DATE_RSS;
+    public static function hi(): string { return "hi"; }
+}
+enum E3: string { case H = DATE_RFC7231; }
+enum E4: string { case H = DATE_RFC7231; case Q = "q"; }
+enum E6: int { case H = MT_RAND_PHP; case I = 7; }
+echo "start\n", E1::P->value, "\n", E2::hi(), "\n", E2::A, "\n", E2::P->value, "\n", E2::H->value, "\n";
+echo count(E3::cases()), count(E3::cases()), "\n", E4::from("q")->name, E4::tryFrom("z")?->name, "\n", E6::I->value, "\n";
+"##,
+    );
+    assert_eq!(out, r##"start
+[8192 Constant DateTimeInterface::RFC7231 @3]
+p
+hi
+[8192 Constant DateTimeInterface::RFC7231 @8]
+[8192 Constant DATE_RFC7231 @16]
+1
+p
+xD, d M Y H:i:s \G\M\T
+[8192 Constant DATE_RFC7231 @13]
+11
+[8192 Constant DATE_RFC7231 @14]
+Q
+[8192 Constant MT_RAND_PHP @15]
+7
+"##);
+}
+
 /// In `eval()`, backed enum case values deprecate once, on the first use of the enum (a case
 /// fetch here, or `cases()`/`from()`/`tryFrom()`), not when the enum is declared, and a
 /// `static` variable initializer on the function's first call only.

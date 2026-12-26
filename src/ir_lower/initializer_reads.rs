@@ -782,23 +782,58 @@ fn visible_static_slots<'a>(ctx: &'a LoweringContext<'_, '_>, class_name: &str) 
     slots
 }
 
-/// Names and declaration spans of `class_name`'s int enum cases written `MT_RAND_PHP`, which the
-/// checker folds to `1` and flags, in declaration order.
-pub(crate) fn flagged_enum_cases(ctx: &LoweringContext<'_, '_>, class_name: &str) -> Vec<(String, Span)> {
+/// Names, declaration spans and written values of `class_name`'s enum cases whose backing value
+/// reads a deprecated constant, in declaration order. An int case written `MT_RAND_PHP`, which the
+/// checker folds to `1` and flags, has no value here.
+fn deprecated_enum_cases(ctx: &LoweringContext<'_, '_>, class_name: &str) -> Vec<(String, Span, Option<Expr>)> {
     let Some(info) = ctx.enums.get(class_name.trim_start_matches('\\')) else { return Vec::new() };
-    let mut cases: Vec<(String, Span)> = info
+    let mut cases: Vec<(String, Span, Option<Expr>)> = info
         .cases
         .iter()
-        .filter(|case| case.deprecated_mt_rand_php)
-        .filter_map(|case| Some((case.name.clone(), case.span?)))
+        .filter_map(|case| {
+            let span = case.span?;
+            if case.deprecated_mt_rand_php {
+                return Some((case.name.clone(), span, None));
+            }
+            let value = case.value_expr.as_ref()?;
+            reaches_deprecated_read_in(ctx, Some(class_name), value)
+                .then(|| (case.name.clone(), span, Some(value.clone())))
+        })
         .collect();
-    cases.sort_by_key(|(_, span)| (span.line, span.col));
+    cases.sort_by_key(|(_, span, _)| (span.line, span.col));
     cases
+}
+
+/// Reports what evaluating every case of `enum_name` raises, once per case: php's `cases()`
+/// evaluates the cases it lists and none of the enum's other constants.
+pub(crate) fn emit_enum_cases_evaluation(ctx: &mut LoweringContext<'_, '_>, enum_name: &str) {
+    let enum_name = enum_name.trim_start_matches('\\');
+    for case in deprecated_enum_cases(ctx, enum_name) {
+        emit_enum_case_evaluation(ctx, enum_name, case);
+    }
+}
+
+/// Reports, once, the deprecated constants the backing value of case `enum_name::case` reads.
+/// php compiles the value inside the case's own constant expression, so even a bare global
+/// constant reports the line it is written on.
+fn emit_enum_case_evaluation(
+    ctx: &mut LoweringContext<'_, '_>,
+    enum_name: &str,
+    (case, span, value): (String, Span, Option<Expr>),
+) {
+    use crate::ir_lower::initializer_evaluation::{class_constant_once_key, InitializerFrame, LineSource};
+    let Some(value) = value else {
+        crate::ir_lower::expr::emit_mt_rand_php_deprecation(ctx, span, span);
+        return;
+    };
+    let once = Some(class_constant_once_key(enum_name, &case));
+    let frame = InitializerFrame::top(true, LineSource::Static(span), None, once);
+    emit_initializer_reads(ctx, &value, Some(enum_name), &frame);
 }
 
 /// Evaluates `class_name`'s constant table the way php-src does on a class initialization or a
 /// reflection `getConstant()`/`getConstants()`: in table order, each constant's first
-/// evaluation reporting at `line`. An enum's flagged `MT_RAND_PHP` cases are constants of that
+/// evaluation reporting at `line`. An enum's cases reading a deprecated constant are constants of that
 /// table too, so their notices (at the case declaration, once per case) come in declaration
 /// order among the enum's own constants, all before the inherited ones (an interface's).
 pub(crate) fn emit_constant_table_evaluation(
@@ -807,32 +842,32 @@ pub(crate) fn emit_constant_table_evaluation(
     line: crate::ir_lower::initializer_evaluation::LineSource,
 ) {
     let class_name = class_name.trim_start_matches('\\');
-    let mut cases = flagged_enum_cases(ctx, class_name);
+    let mut cases = deprecated_enum_cases(ctx, class_name);
     for (owner, name) in class_constant_table(ctx, class_name) {
         let own = owner.eq_ignore_ascii_case(class_name);
         // A case's own slot in the table (the enum's declarations, before imported trait
         // constants) evaluates it; the first inherited constant follows every case.
         if own {
-            if let Some(position) = cases.iter().position(|(case, _)| *case == name) {
-                let (_, span) = cases.remove(position);
-                crate::ir_lower::expr::emit_mt_rand_php_deprecation(ctx, span, span);
+            if let Some(position) = cases.iter().position(|(case, ..)| *case == name) {
+                let case = cases.remove(position);
+                emit_enum_case_evaluation(ctx, class_name, case);
                 continue;
             }
         } else {
-            for (_, span) in std::mem::take(&mut cases) {
-                crate::ir_lower::expr::emit_mt_rand_php_deprecation(ctx, span, span);
+            for case in std::mem::take(&mut cases) {
+                emit_enum_case_evaluation(ctx, class_name, case);
             }
         }
         emit_class_constant_evaluation(ctx, &owner, &name, line);
     }
-    for (_, span) in cases {
-        crate::ir_lower::expr::emit_mt_rand_php_deprecation(ctx, span, span);
+    for case in cases {
+        emit_enum_case_evaluation(ctx, class_name, case);
     }
 }
 
 /// Reports whether evaluating `class_name`'s constant table can raise a deprecation.
 pub(crate) fn constant_table_reports(ctx: &LoweringContext<'_, '_>, class_name: &str) -> bool {
-    !flagged_enum_cases(ctx, class_name).is_empty()
+    !deprecated_enum_cases(ctx, class_name).is_empty()
         || class_constant_table(ctx, class_name).iter().any(|(owner, name)| {
             ctx.scoped_constant_value(owner, name).is_some_and(|value| reaches_deprecated_read_in(ctx, Some(owner), &value))
         })

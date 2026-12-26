@@ -1075,11 +1075,11 @@ pub(super) fn static_late_binding_receiver_type_for_ir(
     }
 }
 
-/// Raises the case-table deprecation when `cases()`, `from()` or `tryFrom()` first
-/// materializes an enum whose backing value read `MT_RAND_PHP`.
+/// Raises the case-table deprecations when `cases()`, `from()` or `tryFrom()` first
+/// materializes an enum whose backing values read deprecated constants.
 ///
-/// php-src evaluates the whole case table for these calls, so the notice fires there just
-/// like a direct case fetch and shares the same once-per-declaration guard.
+/// php-src evaluates the whole case table for these calls, so the notices fire there just
+/// like a direct case fetch and share the same once-per-case guard.
 pub(super) fn emit_deprecated_enum_case_notice(
     ctx: &mut LoweringContext<'_, '_>,
     receiver: &StaticReceiver,
@@ -1105,15 +1105,7 @@ pub(super) fn emit_deprecated_enum_case_notice(
         }
         StaticReceiver::Generic(_) | StaticReceiver::Dynamic(_) => return,
     };
-    let declaration_span = ctx.enums.get(enum_name.trim_start_matches('\\')).and_then(|info| {
-        info.cases
-            .iter()
-            .find(|case| case.deprecated_mt_rand_php)
-            .and_then(|case| case.span)
-    });
-    if let Some(span) = declaration_span {
-        super::constants::emit_mt_rand_php_deprecation(ctx, span, span);
-    }
+    crate::ir_lower::initializer_reads::emit_enum_cases_evaluation(ctx, &enum_name);
 }
 
 /// Lowers the sole argument of an int-backed enum's `from()`/`tryFrom()` that is a boxed

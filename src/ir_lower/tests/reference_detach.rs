@@ -5,7 +5,8 @@
 //! - The AST-to-EIR unit suite.
 //!
 //! Key details:
-//! - Retiring a binding must preserve the old closure's concrete payload ABI.
+//! - A captured variable is boxed from its first store (`array_ref_scan`), and retiring a binding
+//!   must leave the old closure's cell in that one payload representation.
 //! - New captures use separate owner slots, and all supported targets emit the same semantics.
 
 use crate::codegen::platform::Target;
@@ -13,7 +14,7 @@ use crate::ir::{Immediate, LocalKind, Op};
 use crate::types::PhpType;
 use std::path::Path;
 
-/// The original loop's final unset cannot retroactively box the captured string storage.
+/// The original loop's final unset cannot change the captured string's payload representation.
 #[test]
 fn captured_string_detach_preserves_payload_type_on_all_targets() {
     let source = r#"<?php
@@ -39,9 +40,9 @@ unset($text, $saved);
             { Some((first, second)) }
             _ => None,
         }).expect("the loop must promote its captured text");
-        assert_eq!(main.locals[slot.as_raw() as usize].php_type, PhpType::Str, "{name}");
+        assert_eq!(main.locals[slot.as_raw() as usize].php_type, PhpType::Mixed, "{name}");
         assert_eq!(main.locals[owner.as_raw() as usize].kind, LocalKind::RefCell, "{name}");
-        assert_eq!(main.locals[owner.as_raw() as usize].php_type, PhpType::Str, "{name}");
+        assert_eq!(main.locals[owner.as_raw() as usize].php_type, PhpType::Mixed, "{name}");
         let detached = main.instructions.iter().position(|inst| {
             inst.op == Op::UnsetLocal && inst.immediate == Some(Immediate::LocalSlot(slot))
         }).expect("the final unset must clear promotion state");
@@ -55,9 +56,9 @@ unset($text, $saved);
     }
 }
 
-/// Probing an unset name cannot give the replacement capture boxed storage or reuse its old owner.
+/// Probing an unset name cannot give the replacement capture other storage or its old owner.
 #[test]
-fn rebound_string_captures_have_distinct_concrete_owner_slots_on_all_targets() {
+fn rebound_string_captures_have_distinct_owner_slots_on_all_targets() {
     let source = r#"<?php
 $text = str_repeat("x", $argc);
 $old = function() use (&$text): string { return $text; };
@@ -84,8 +85,8 @@ unset($text, $old, $fresh);
         assert_ne!(pairs[0].0, pairs[1].0, "{name}: replacement binding needs separate storage");
         assert_ne!(pairs[0].1, pairs[1].1, "{name}: the old descriptor must keep its old cell");
         for (slot, owner) in pairs {
-            assert_eq!(main.locals[slot.as_raw() as usize].php_type, PhpType::Str, "{name}");
-            assert_eq!(main.locals[owner.as_raw() as usize].php_type, PhpType::Str, "{name}");
+            assert_eq!(main.locals[slot.as_raw() as usize].php_type, PhpType::Mixed, "{name}");
+            assert_eq!(main.locals[owner.as_raw() as usize].php_type, PhpType::Mixed, "{name}");
         }
         assert_eq!(
             main.instructions

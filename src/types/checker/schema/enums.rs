@@ -325,6 +325,9 @@ pub(crate) fn build_enum_info(
             value,
             span: Some(case.span),
             deprecated_mt_rand_php,
+            value_expr: case.value.as_ref()
+                .filter(|value| !matches!(value.kind, ExprKind::StringLiteral(_) | ExprKind::IntLiteral(_)))
+                .cloned(),
             attribute_names: collect_attribute_names(&case.attributes),
             attribute_args: collect_attribute_args(&case.attributes),
         });

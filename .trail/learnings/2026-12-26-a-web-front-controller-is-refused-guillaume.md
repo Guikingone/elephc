@@ -28,12 +28,16 @@ The master process calls libcurl's global initialization at startup, as php does
 - A declared `array` result travels as a boxed cell; `iterable` alone is a raw heap pointer. So `iterable` on an interface method, an abstract method, or a method a descendant overrides is stored as `array|Traversable` (boxed), and the existing return adapters and ancestor adoption do the rest.
 - A generator body always built a raw object. Its constructor now boxes it when the method's signature says the result is boxed.
 - `$object::m()` is late bound like `$object->m()`: the object gives the class at run time.
+- A computed template include runs as a scoped closure. A template is refused only when it mentions a by-reference parameter or a name the caller reads after the include. Symfony's exception page reads a by-value parameter of the method that includes it, and refusing that left every error page without its template.
+- An enum case keeps its written backing value, so a deprecated constant it reads is reported once, on the line it is written, when the enum is first used. `cases()` evaluates the cases only; `from()`, a case or a constant fetch evaluates the constants too.
+- A local captured by reference is boxed from its first store. Unit tests that expected a raw string or int cell there described the older storage.
 
 ## Tried and ruled out
 Reading the worker's exit code: 255 with no text says nothing, the refused include wrote its message to an output that was then dropped.
 Looking for the double free in the closure cleanup or in the property reset where it was reported. Both were correct: the missing reference came from the array union several calls earlier.
 Turning off the macOS fork safety check, by environment or by a marker in the binary: a worker could then block on a lock that was held at the moment of the fork.
 - Making the override return the raw pointer: a caller typed at the override then sees `iterable` where the source says `array`, and indexing the result is refused.
+- Counting every parameter as a name the caller reads: too strict, nobody reads a by-value parameter after the include.
 
 ## Watch out
 `emit_load_symbol_to_reg` clobbers x9 on aarch64: a route kept in x9 across it sent CLI memory fatals to stderr.
@@ -46,3 +50,6 @@ In the code: emit_web_curl_startup in src/codegen/frame.rs, elephc_curl_startup 
 - `iterable` stays raw for final uses that nothing overrides, so both forms exist: accept `iterable` wherever `array|Traversable` is accepted, and the reverse.
 - An override of a static method that widens a declared parameter still gets an empty argument through `static::`.
 In the code: `PhpType::php_iterable`, `build_method_sig`, `ancestor_return_storage`, `emit_generator_constructor`.
+- A deferred property-default error must take the type of the read it replaces: a branch on it failed validation when it was null.
+- `constant()` with a computed name still reports no deprecation.
+In the code: `rewrite_body` in scoped_include_units.rs, `deprecated_enum_cases` in initializer_reads.rs, `for_class_as`, `array_referenced_locals`.
