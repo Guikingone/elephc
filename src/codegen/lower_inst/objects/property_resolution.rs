@@ -1365,7 +1365,7 @@ fn class_declares_property_magic(
             .is_some_and(|class_info| class_info.methods.contains_key(&php_symbol_key(magic)))
     };
     match mode {
-        PropertyFetchMode::Read | PropertyFetchMode::QuietRead => declares("__get"),
+        PropertyFetchMode::Read | PropertyFetchMode::WriteFetch | PropertyFetchMode::QuietRead => declares("__get"),
         // `isset()` asks `__isset` alone.
         PropertyFetchMode::Probe | PropertyFetchMode::Isset => declares("__isset"),
         // `??` consults `__isset` first and then `__get`, so either accessor takes the name away

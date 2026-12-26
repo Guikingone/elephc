@@ -332,7 +332,9 @@ fn copy_reference_result(
 }
 
 /// Inserts a null cell through the owning hash slot, preserving lazy allocation and COW.
-fn create_null(ctx: &mut FunctionContext<'_>, hash: usize) {
+///
+/// Consumes the 32-byte receiver/name block and leaves the inserted cell, retained, as the result.
+pub(super) fn create_null(ctx: &mut FunctionContext<'_>, hash: usize) {
     emit_boxed_null(ctx);
     // Hash insertion consumes one owner; the returned container read keeps the other.
     abi::emit_incref_if_refcounted(ctx.emitter, &PhpType::Mixed);

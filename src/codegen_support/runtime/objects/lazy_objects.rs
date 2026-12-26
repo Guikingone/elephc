@@ -29,6 +29,7 @@
 use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
+use crate::codegen_support::runtime::io::VD_DESC_ROW_BYTES;
 
 /// Bit of the heap kind word that marks an uninitialized lazy object.
 const LAZY_OBJECT_BIT: u32 = 13;
@@ -90,6 +91,10 @@ pub(crate) enum LazyOp {
     MarkProxy = 12,
     /// Answers and clears the kind of access that touches the object, a [`LazyAccess`].
     AccessKind = 13,
+    /// Answers 1 when slot `index` belongs to a property with a declared type.
+    SlotIsTyped = 14,
+    /// Takes the calling function out of the backtraces.
+    HideFrame = 15,
 }
 
 /// What a property instruction does to the property it touches a lazy object for, when php would
@@ -541,6 +546,8 @@ fn emit_op_aarch64(emitter: &mut Emitter) {
         (LazyOp::Destruct, "destruct"),
         (LazyOp::MarkProxy, "mark_proxy"),
         (LazyOp::AccessKind, "access_kind"),
+        (LazyOp::SlotIsTyped, "slot_is_typed"),
+        (LazyOp::HideFrame, "hide_frame"),
     ] {
         emitter.instruction(&format!("cmp x2, #{}", op as i64));                // is it this primitive?
         emitter.instruction(&format!("b.eq __rt_lazy_op_{label}"));             // run it
@@ -659,6 +666,44 @@ fn emit_op_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x0, [x9]");                                        // the kind the property instruction left
     emitter.instruction("str xzr, [x9]");                                       // it describes this touch only
     emitter.instruction("ret");                                                 // return to the prelude
+    // -- the property descriptor whose offset is that of the slot --
+    emitter.label("__rt_lazy_op_slot_is_typed");
+    emitter.instruction("stp x29, x30, [sp, #-32]!");                           // preserve the caller frame
+    emitter.instruction("mov x29, sp");                                         // establish the helper frame
+    emitter.instruction("str x3, [sp, #16]");                                   // preserve the slot index
+    emitter.instruction("bl __rt_vd_obj_desc");                                 // x0 = the class's property descriptors
+    emitter.instruction("ldr x3, [sp, #16]");                                   // reload the slot index
+    emitter.instruction("ldp x29, x30, [sp], #32");                             // release the helper frame
+    emitter.instruction("lsl x3, x3, #4");                                      // sixteen bytes per slot
+    emitter.instruction("add x3, x3, #8");                                      // past the class id
+    emitter.instruction("ldr x9, [x0], #8");                                    // the row count, then the first row
+    emitter.label("__rt_lazy_op_slot_is_typed_next");
+    emitter.instruction("cbz x9, __rt_lazy_op_zero");                           // no row describes the slot
+    emitter.instruction("ldr x10, [x0, #16]");                                  // the offset of the row's property
+    emitter.instruction("cmp x10, x3");                                         // is it the slot?
+    emitter.instruction("b.eq __rt_lazy_op_slot_is_typed_found");               // yes: read its type
+    emitter.instruction(&format!("add x0, x0, #{VD_DESC_ROW_BYTES}"));          // step to the next row
+    emitter.instruction("sub x9, x9, #1");                                      // one row less
+    emitter.instruction("b __rt_lazy_op_slot_is_typed_next");                   // look at it
+    emitter.label("__rt_lazy_op_slot_is_typed_found");
+    emitter.instruction("ldr x9, [x0, #40]");                                   // the length of the declared type's text
+    emitter.instruction("cmp x9, #0");                                          // an untyped property has none
+    emitter.instruction("cset x0, ne");                                         // answer the question
+    emitter.instruction("ret");                                                 // return to the prelude
+    // -- a frame without a reader is not listed --
+    emitter.label("__rt_lazy_op_hide_frame");
+    abi::emit_load_symbol_to_reg(emitter, "x10", "_exc_call_frame_top", 0);
+    emitter.label("__rt_lazy_op_hide_frame_next");
+    emitter.instruction("cbz x10, __rt_lazy_op_zero");                          // the calling function published no frame
+    emitter.instruction("ldp x11, x12, [x10, #16]");                            // the record's frame pointer and frame reader
+    emitter.instruction("cmp x11, x29");                                        // is it the calling function's?
+    emitter.instruction("ccmp x12, #0, #4, eq");                                // and its frame rather than an operand it holds?
+    emitter.instruction("b.ne __rt_lazy_op_hide_frame_found");                  // yes: hide it
+    emitter.instruction("ldr x10, [x10]");                                      // the record published before
+    emitter.instruction("b __rt_lazy_op_hide_frame_next");                      // look at it
+    emitter.label("__rt_lazy_op_hide_frame_found");
+    emitter.instruction("str xzr, [x10, #24]");                                 // forget its frame reader
+    emitter.instruction("b __rt_lazy_op_zero");                                 // nothing to answer
     emitter.label("__rt_lazy_op_mark_proxy");
     emitter.instruction("ldr x9, [x0, #-8]");                                   // read the heap kind word
     emitter.instruction("orr x9, x9, #0x7000");                                 // lazy, a proxy, and never destructed itself
@@ -831,6 +876,8 @@ fn emit_op_x86_64(emitter: &mut Emitter) {
         (LazyOp::Destruct, "destruct"),
         (LazyOp::MarkProxy, "mark_proxy"),
         (LazyOp::AccessKind, "access_kind"),
+        (LazyOp::SlotIsTyped, "slot_is_typed"),
+        (LazyOp::HideFrame, "hide_frame"),
     ] {
         emitter.instruction(&format!("cmp rdx, {}", op as i64));                // is it this primitive?
         emitter.instruction(&format!("je __rt_lazy_op_{label}"));               // run it
@@ -954,6 +1001,45 @@ fn emit_op_x86_64(emitter: &mut Emitter) {
     emitter.instruction("xor eax, eax");                                        // the word describes this touch only
     emitter.instruction("xchg rax, QWORD PTR [r10]");                           // the kind the property instruction left
     emitter.instruction("ret");                                                 // return to the prelude
+    // -- the property descriptor whose offset is that of the slot --
+    emitter.label("__rt_lazy_op_slot_is_typed");
+    emitter.instruction("push rcx");                                            // preserve the slot index and align the stack
+    emitter.instruction("call __rt_vd_obj_desc");                               // rax = the class's property descriptors
+    emitter.instruction("pop rcx");                                             // reload the slot index
+    emitter.instruction("shl rcx, 4");                                          // sixteen bytes per slot
+    emitter.instruction("add rcx, 8");                                          // past the class id
+    emitter.instruction("mov r9, QWORD PTR [rax]");                             // the row count
+    emitter.instruction("add rax, 8");                                          // the first row
+    emitter.label("__rt_lazy_op_slot_is_typed_next");
+    emitter.instruction("test r9, r9");                                         // no row describes the slot?
+    emitter.instruction("jz __rt_lazy_op_zero");                                // then it has no type
+    emitter.instruction("cmp QWORD PTR [rax + 16], rcx");                       // does the row describe the slot?
+    emitter.instruction("je __rt_lazy_op_slot_is_typed_found");                 // yes: read its type
+    emitter.instruction(&format!("add rax, {VD_DESC_ROW_BYTES}"));              // step to the next row
+    emitter.instruction("dec r9");                                              // one row less
+    emitter.instruction("jmp __rt_lazy_op_slot_is_typed_next");                 // look at it
+    emitter.label("__rt_lazy_op_slot_is_typed_found");
+    emitter.instruction("xor ecx, ecx");                                        // an untyped property has no type text
+    emitter.instruction("cmp QWORD PTR [rax + 40], 0");                         // the length of the declared type's text
+    emitter.instruction("setne cl");                                            // answer the question
+    emitter.instruction("mov rax, rcx");                                        // in the result register
+    emitter.instruction("ret");                                                 // return to the prelude
+    // -- a frame without a reader is not listed --
+    emitter.label("__rt_lazy_op_hide_frame");
+    abi::emit_load_symbol_to_reg(emitter, "r10", "_exc_call_frame_top", 0);
+    emitter.label("__rt_lazy_op_hide_frame_next");
+    emitter.instruction("test r10, r10");                                       // did the calling function publish no frame?
+    emitter.instruction("jz __rt_lazy_op_zero");                                // then there is none to hide
+    emitter.instruction("cmp QWORD PTR [r10 + 16], rbp");                       // is the record the calling function's?
+    emitter.instruction("jne __rt_lazy_op_hide_frame_older");                   // no: look at the one before
+    emitter.instruction("cmp QWORD PTR [r10 + 24], 0");                         // its frame, rather than an operand it holds?
+    emitter.instruction("jne __rt_lazy_op_hide_frame_found");                   // yes: hide it
+    emitter.label("__rt_lazy_op_hide_frame_older");
+    emitter.instruction("mov r10, QWORD PTR [r10]");                            // the record published before
+    emitter.instruction("jmp __rt_lazy_op_hide_frame_next");                    // look at it
+    emitter.label("__rt_lazy_op_hide_frame_found");
+    emitter.instruction("mov QWORD PTR [r10 + 24], 0");                         // forget its frame reader
+    emitter.instruction("jmp __rt_lazy_op_zero");                               // nothing to answer
     emitter.label("__rt_lazy_op_mark_proxy");
     emitter.instruction("or QWORD PTR [rdi - 8], 0x7000");                      // lazy, a proxy, and never destructed itself
     emitter.instruction("jmp __rt_lazy_op_zero");                               // done

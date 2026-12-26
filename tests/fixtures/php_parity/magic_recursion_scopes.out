@@ -1,0 +1,22 @@
+[2] Attempt to read property "v" on null @4
+NULL
+[2] Undefined property: F::$q @7
+NULL
+aab c__get
+[2] Undefined property: Ut::$zz @11
+int(1)
+bool(true)
+bool(false)
+NULL
+[2] Undefined property: class@anonymous::$foo @13
+NULL
+it
+16Cannot access private property Q::$h
+#0 F(17): readit(Object(Q), 'h')
+#1 F(18): mid(Object(Q), 'h')
+#2 F(19): W->go('h')
+#3 {main}
+21Cannot access private property Om::$h
+#0 F(20): outside(Object(Om), 'h')
+#1 F(22): Om->__get('h')
+#2 {main}

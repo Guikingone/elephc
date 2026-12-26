@@ -53,6 +53,10 @@ pub(super) fn lower_unset_locals(
                 crate::ir_lower::local_definedness::note_unset(ctx, name);
                 None
             }
+            ExprKind::ArrayAccess { array, .. } if needs_runtime_named_element(ctx, arg, array) => {
+                lower_unset_runtime_named_element(ctx, arg);
+                None
+            }
             ExprKind::ArrayAccess { array, index } => {
                 lower_unset_array_access(ctx, array, index, arg)
             }
@@ -77,6 +81,92 @@ pub(super) fn lower_unset_locals(
         super::unset_collection::collect_after_unset(ctx, changed, unconditional, expr.span);
     }
     Some(null)
+}
+
+/// Splits `$object->$name[$k1]…[$kn]` into the receiver, the name expression and the keys, outermost
+/// container first. `None` for any other `unset()` target.
+fn runtime_named_element(arg: &Expr) -> Option<(&Expr, &Expr, Vec<&Expr>)> {
+    let mut keys = Vec::new();
+    let mut base = arg;
+    while let ExprKind::ArrayAccess { array, index } = &base.kind {
+        keys.push(&**index);
+        base = array;
+    }
+    keys.reverse();
+    match &base.kind {
+        ExprKind::DynamicPropertyAccess { object, property } if !keys.is_empty() => {
+            Some((object, property, keys))
+        }
+        _ => None,
+    }
+}
+
+/// Returns whether an element of a runtime-named property is left to
+/// [`lower_unset_runtime_named_element`]: a program with native XML objects lowers these targets
+/// through its own dimension paths.
+fn needs_runtime_named_element(ctx: &LoweringContext<'_, '_>, arg: &Expr, array: &Expr) -> bool {
+    runtime_named_element(arg).is_some()
+        && !opaque_property_dimension::supports(ctx, array)
+        && !mixed_dimension::supports(ctx, array)
+}
+
+/// Lowers `unset($object->$name[$key]…)`: every operand is evaluated once, then the property's
+/// value is taken into a temporary, shortened there and stored back under the same name. A
+/// missing or null property is left alone, and an object the property holds has already served
+/// the removal through its own `offsetUnset()`, so it is not stored again.
+fn lower_unset_runtime_named_element(ctx: &mut LoweringContext<'_, '_>, arg: &Expr) {
+    use crate::synthetic_class::{e_call, e_not, e_var, s_assign, s_expr, s_if};
+    let Some((object, property, keys)) = runtime_named_element(arg) else {
+        return;
+    };
+    let mut temps = Vec::new();
+    let mut once = |ctx: &mut LoweringContext<'_, '_>, operand: &Expr| {
+        let (named, temp) = evaluate_once(ctx, operand, arg);
+        temps.push(temp);
+        named
+    };
+    let object = once(ctx, object);
+    let property = once(ctx, property);
+    let keys: Vec<Expr> = keys.into_iter().map(|key| once(ctx, key)).collect();
+    let member = Expr::new(
+        ExprKind::DynamicPropertyAccess {
+            object: Box::new(object.clone()),
+            property: Box::new(property.clone()),
+        },
+        arg.span,
+    );
+    let held = ctx.declare_hidden_temp(PhpType::Mixed);
+    let element = keys.into_iter().fold(e_var(&held), |array, index| {
+        Expr::new(
+            ExprKind::ArrayAccess { array: Box::new(array), index: Box::new(index) },
+            arg.span,
+        )
+    });
+    let store = Expr::new(
+        ExprKind::Assignment {
+            target: Box::new(member.clone()),
+            value: Box::new(e_var(&held)),
+            result_target: None,
+            prelude: Vec::new(),
+            conditional_value_temp: None,
+        },
+        arg.span,
+    );
+    let rewrite = s_if(
+        e_call("isset", vec![member.clone()]),
+        vec![
+            s_assign(&held, member),
+            s_expr(e_call("unset", vec![element])),
+            s_if(e_not(e_call("is_object", vec![e_var(&held)])), vec![s_expr(store)], vec![], None),
+        ],
+        vec![],
+        None,
+    );
+    crate::ir_lower::stmt::lower_stmt(ctx, &rewrite);
+    release_evaluated_once(ctx, Some(held), arg.span);
+    for temp in temps {
+        release_evaluated_once(ctx, temp, arg.span);
+    }
 }
 
 /// Returns whether an object class declares or inherits a PHP `__destruct`.
@@ -105,6 +195,7 @@ pub(super) fn unset_target_supported(ctx: &LoweringContext<'_, '_>, arg: &Expr) 
         ExprKind::Variable(_) => true,
         ExprKind::ArrayAccess { array, .. } => {
             globals_nested_unset_target(arg)
+                || needs_runtime_named_element(ctx, arg, array)
                 || unset_array_access_has_object_receiver(ctx, array)
                 || unset_array_access_has_local_array_receiver(ctx, array)
                 || mixed_dimension::supports(ctx, array)

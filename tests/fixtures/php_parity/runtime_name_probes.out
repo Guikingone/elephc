@@ -1,0 +1,89 @@
+int(1)
+bool(true)
+bool(false)
+int(1)
+int(1)
+int(1)
+[Undefined property: D::$zz @4]
+[Undefined property: D::$zz @6]
+[Undefined property: D::$zz @6]
+NULL
+bool(false)
+bool(true)
+string(1) "d"
+NULL
+NULL
+NULL
+bool(false)
+bool(true)
+string(1) "d"
+NULL
+NULL
+[Undefined property: E::$zz @4]
+[Undefined property: E::$zz @6]
+[Undefined property: E::$zz @6]
+NULL
+bool(false)
+bool(true)
+string(1) "d"
+NULL
+NULL
+[Undefined property: stdClass::$a @4]
+[Undefined property: stdClass::$a @6]
+[Undefined property: stdClass::$a @6]
+NULL
+bool(false)
+bool(true)
+string(1) "d"
+NULL
+NULL
+[Undefined property: stdClass::$zz @4]
+[Undefined property: stdClass::$zz @6]
+[Undefined property: stdClass::$zz @6]
+NULL
+bool(false)
+bool(true)
+string(1) "d"
+NULL
+NULL
+NULL
+bool(false)
+bool(true)
+string(1) "d"
+NULL
+NULL
+string(3) "mzz"
+bool(false)
+bool(true)
+string(3) "mzz"
+string(3) "mzz"
+string(3) "mzz"
+[Undefined property: D::$zz @4]
+NULL
+[Undefined property: D::$zz @7]
+[Undefined property: D::$zz @7]
+NULL
+bool(false)
+string(1) "d"
+bool(false)
+NULL
+E Object
+(
+    [a] => 
+    [p] => Array
+        (
+            [k] => 2
+        )
+
+)
+stdClass Object
+(
+    [p] => Array
+        (
+            [k] => 2
+        )
+
+)
+[Undefined property: E::$i @9]
+int(1)
+int(3)

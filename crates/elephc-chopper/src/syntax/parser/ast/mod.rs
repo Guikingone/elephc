@@ -66,6 +66,10 @@ pub const NESTED_APPEND_TEMP_PREFIX: &str = "__elephc_napp_";
 /// is handed to the runtime autoloader (or the build is refused) instead of miscompiling.
 pub const ARRAY_PROPERTY_REF_TEMP_PREFIX: &str = "__elephc_refsrc_";
 
+/// Name prefix of the hidden local an append through `$object->{$name}[$key][]` reads the property
+/// into before writing it back: php fetches that property for writing, without a missing-name warning.
+pub const DYNAMIC_ROOT_TEMP_PREFIX: &str = "__elephc_dynroot_";
+
 /// Captures introduced by statement write planners, owned only until that statement ends.
 pub const SCOPED_WRITE_TEMP_PREFIX: &str = "__elephc_scoped_write_";
 

@@ -142,7 +142,9 @@ for ($global = 0; $global < 1; $global++) {
             let function = module.functions.iter().find(|function| function.name == name).unwrap();
             let member = function.instructions.iter().find(|inst| inst.op == op).unwrap();
             if name == "buffer_probe" {
-                assert_eq!(member.result_php_type, PhpType::Buffer(Box::new(PhpType::Int)));
+                // A runtime name can select a property of any type, so the read answers a box.
+                assert_eq!(member.result_php_type.codegen_repr(), PhpType::Mixed);
+                continue;
             }
             let receiver = function.value(member.operands[0]).unwrap();
             assert_eq!(receiver.php_type, PhpType::Object(expected.into()), "{target}: {name}");

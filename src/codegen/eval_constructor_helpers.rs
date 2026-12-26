@@ -2106,7 +2106,7 @@ mod catalog_tests {
         }
     }
 
-    /// Eval construction selects the previous owner from the concrete layout on every target.
+    /// Eval construction checks the previous argument is an object, then retains its boxed cell.
     #[test]
     fn throwable_previous_initialization_preserves_ordinary_boxed_storage() {
         for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
@@ -2116,11 +2116,11 @@ mod catalog_tests {
             let selection = match target.arch {
                 super::Arch::AArch64 => {
                     super::emit_aarch64_builtin_throwable_previous_arg(&module, &mut emitter, "fail", "done");
-                    "csel x0, x1, x0, eq"
+                    "cmp x0, #6"
                 }
                 super::Arch::X86_64 => {
                     super::emit_x86_64_builtin_throwable_previous_arg(&module, &mut emitter, "fail", "done");
-                    "cmove rax, rdi"
+                    "cmp rax, 6"
                 }
             };
             let asm = emitter.output();

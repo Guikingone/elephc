@@ -379,8 +379,14 @@ fn fetched(
     magic: bool, writeback: bool, index: LoweredValue, value: LoweredValue,
     compound: Option<(&BinOp, &Expr)>, span: Span, diagnosed: bool,
 ) {
+    // A compound write reads the container's element first, so php reports a missing property.
+    let mode = if compound.is_some() {
+        crate::ir::PropertyFetchMode::Read
+    } else {
+        crate::ir::PropertyFetchMode::WriteFetch
+    };
     let current = ctx.emit_owned_value(Op::DynamicPropGet, vec![object.value, name.value],
-        Some(Immediate::PropertyFetchMode(crate::ir::PropertyFetchMode::Read)), PhpType::Mixed,
+        Some(Immediate::PropertyFetchMode(mode)), PhpType::Mixed,
         Op::DynamicPropGet.default_effects(), Some(span));
     // A by-value getter may expose storage shared with its backing field. Its temporary
     // zval must detach before an array write, while an object keeps its identity.

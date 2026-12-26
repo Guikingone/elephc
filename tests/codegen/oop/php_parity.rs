@@ -274,3 +274,120 @@ fn test_php_parity_uninitialized_property_types() {
         include_str!("../../fixtures/php_parity/uninitialized_property_types.out"),
     );
 }
+
+/// `__get`, `__isset` and `__unset` are not entered twice for one object and name: the inner access is an ordinary one.
+#[test]
+fn test_php_parity_magic_recursion() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/magic_recursion.php"),
+        include_str!("../../fixtures/php_parity/magic_recursion.out"),
+    );
+}
+
+/// The refused inner access is judged from the scope that makes it, also in a fiber, a trait and another object.
+#[test]
+fn test_php_parity_magic_recursion_scopes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/magic_recursion_scopes.php"),
+        include_str!("../../fixtures/php_parity/magic_recursion_scopes.out"),
+    );
+}
+
+/// Names known only at run time reach the magic methods, and a runtime name can miss every declared property.
+#[test]
+fn test_php_parity_magic_runtime_names() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/magic_runtime_names.php"),
+        include_str!("../../fixtures/php_parity/magic_runtime_names.out"),
+    );
+}
+
+/// A by-reference `foreach` over a boxed value walks a plain object's visible properties, an array, or neither.
+#[test]
+fn test_php_parity_by_ref_walk_boxed() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/by_ref_walk_boxed.php"),
+        include_str!("../../fixtures/php_parity/by_ref_walk_boxed.out"),
+    );
+}
+
+/// The element of a by-reference walk is walked by reference in turn, whether it is an object or an array.
+#[test]
+fn test_php_parity_by_ref_walk_nested() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/by_ref_walk_nested.php"),
+        include_str!("../../fixtures/php_parity/by_ref_walk_nested.out"),
+    );
+}
+
+/// The nested walk compiles for several classes reaching the same loop.
+#[test]
+fn test_php_parity_by_ref_walk_nested_classes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/by_ref_walk_nested_classes.php"),
+        include_str!("../../fixtures/php_parity/by_ref_walk_nested_classes.out"),
+    );
+}
+
+/// A receiver typed `object` is walked by reference over the properties its scope sees.
+#[test]
+fn test_php_parity_by_ref_walk_object() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/by_ref_walk_object.php"),
+        include_str!("../../fixtures/php_parity/by_ref_walk_object.out"),
+    );
+}
+
+/// `ArrayObject` and `ArrayIterator` are walked over their storage; any other iterator and a generator throw php's refusals.
+#[test]
+fn test_php_parity_by_ref_walk_iterators() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/by_ref_walk_iterators.php"),
+        include_str!("../../fixtures/php_parity/by_ref_walk_iterators.out"),
+    );
+}
+
+/// Reads, `isset`, `empty`, `??` and updates of a property whose name is known only at run time.
+#[test]
+fn test_php_parity_runtime_name_probes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/runtime_name_probes.php"),
+        include_str!("../../fixtures/php_parity/runtime_name_probes.out"),
+    );
+}
+
+/// A nested write through a runtime name creates the missing property, with php's deprecation for a class without dynamic properties.
+#[test]
+fn test_php_parity_runtime_name_creation() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/runtime_name_creation.php"),
+        include_str!("../../fixtures/php_parity/runtime_name_creation.out"),
+    );
+}
+
+/// A nested write through a runtime name reaches declared, typed and nullable array properties.
+#[test]
+fn test_php_parity_runtime_name_nested_writes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/runtime_name_nested_writes.php"),
+        include_str!("../../fixtures/php_parity/runtime_name_nested_writes.out"),
+    );
+}
+
+/// An untyped receiver called with two classes keeps its writes on the second one.
+#[test]
+fn test_php_parity_runtime_name_two_classes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/runtime_name_two_classes.php"),
+        include_str!("../../fixtures/php_parity/runtime_name_two_classes.out"),
+    );
+}
+
+/// A nested write into a missing property creates it without a warning, and probes stay silent.
+#[test]
+fn test_php_parity_missing_property_nested_writes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/missing_property_nested_writes.php"),
+        include_str!("../../fixtures/php_parity/missing_property_nested_writes.out"),
+    );
+}

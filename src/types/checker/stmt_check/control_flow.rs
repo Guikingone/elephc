@@ -626,6 +626,8 @@ impl Checker {
                 if *value_by_ref
                     && matches!(array.kind, ExprKind::Variable(_))
                     && !self.iterator_by_ref_inner_spans.contains(&stmt.span)
+                    // The ordinary loop inside a boxed-source walk already sits inside this one.
+                    && !self.boxed_by_ref_inner_spans.contains(&stmt.span)
                     && match &arr_ty {
                         PhpType::Mixed | PhpType::Iterable => true,
                         PhpType::Union(members) => members
@@ -646,6 +648,40 @@ impl Checker {
                             || (self.program_contains_eval && !self.null_probe_scope_is_top_level),
                     );
                     return self.check_stmt(&walk, env);
+                }
+                // A round that saw another source type may have recorded the object-only walk; a
+                // dispatching walk stays, since it handles every source.
+                let dispatches = *value_by_ref
+                    && self.iterator_by_ref_foreach_sites.get(&stmt.span).is_some_and(|site| {
+                        site.0 == crate::stdclass_by_ref_walk::SITE_BOXED_SOURCE
+                    });
+                if *value_by_ref {
+                    self.stdclass_by_ref_walk_sites.remove(&stmt.span);
+                }
+                // A boxed source may hold a plain object, whose visible properties php walks.
+                if *value_by_ref
+                    && !self.boxed_by_ref_inner_spans.contains(&stmt.span)
+                    && match &arr_ty {
+                        PhpType::Mixed => true,
+                        PhpType::Object(_) => dispatches,
+                        PhpType::Union(members) => members
+                            .iter()
+                            .any(|member| matches!(member, PhpType::Object(_) | PhpType::Mixed)),
+                        _ => false,
+                    }
+                    && crate::stdclass_by_ref_walk::is_rereadable(array)
+                {
+                    if let Some(walk) = crate::stdclass_by_ref_walk::boxed_rewrite(
+                        array, key_var.as_deref(), value_var, body, stmt.span,
+                    ) {
+                        self.boxed_by_ref_inner_spans
+                            .insert(crate::stdclass_by_ref_walk::boxed_source_inner_span(stmt.span));
+                        self.iterator_by_ref_foreach_sites.insert(
+                            stmt.span,
+                            (crate::stdclass_by_ref_walk::SITE_BOXED_SOURCE, Vec::new()),
+                        );
+                        return self.check_stmt(&walk, env);
+                    }
                 }
                 let warning_site = (self.current_loop_storage_scope.clone(), stmt.span);
                 self.foreach_warnings.remove(&warning_site);

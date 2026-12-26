@@ -617,13 +617,41 @@ fn initialize_dynamic_iterable_iterator(
     ctx.emitter.label(&object_case);
     if by_ref {
         // php raises this at `ZEND_FE_RESET_RW`, before any element, so an empty iterator throws too.
-        super::exceptions::emit_error(ctx, "An iterator cannot be used with foreach by reference");
+        let object_reg = abi::int_result_reg(ctx.emitter);
+        abi::load_at_offset(ctx.emitter, object_reg, offset - ITER_SOURCE_OFFSET_DELTA);
+        emit_by_ref_iterator_refusal(ctx, object_reg);
     }
     store_iterator_cursor(ctx, offset, 0);
     resolve_dynamic_object_iterator_source(ctx, offset, owner)?;
     emit_interface_iterator_method_call(ctx, offset, "Iterator", "rewind")?;
     ctx.emitter.label(&done);
     Ok(())
+}
+
+/// Throws php's refusal of a by-reference walk over the Traversable in `object_reg`: an
+/// `Exception` of its own wording for a generator, an `Error` for every other iterator.
+fn emit_by_ref_iterator_refusal(ctx: &mut FunctionContext<'_>, object_reg: &str) {
+    let not_generator = ctx.next_label("iter_ref_refusal_not_generator");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("ldr x10, [{}]", object_reg));     // load the iterator's class id
+            abi::emit_load_symbol_to_reg(ctx.emitter, "x11", "_generator_class_id", 0);
+            ctx.emitter.instruction("cmp x10, x11");                            // is it the built-in Generator?
+            ctx.emitter.instruction(&format!("b.ne {}", not_generator));        // other iterators get the general refusal
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction(&format!("mov r10, QWORD PTR [{}]", object_reg)); // load the iterator's class id
+            abi::emit_load_symbol_to_reg(ctx.emitter, "r11", "_generator_class_id", 0);
+            ctx.emitter.instruction("cmp r10, r11");                            // is it the built-in Generator?
+            ctx.emitter.instruction(&format!("jne {}", not_generator));         // other iterators get the general refusal
+        }
+    }
+    super::exceptions::emit_exception(
+        ctx,
+        "You can only iterate a generator by-reference if it declared that it yields by-reference",
+    );
+    ctx.emitter.label(&not_generator);
+    super::exceptions::emit_error(ctx, "An iterator cannot be used with foreach by reference");
 }
 
 /// Initializes a `Mixed`-typed iterator by unboxing the source once into raw iterable state.
@@ -675,7 +703,11 @@ fn initialize_dynamic_mixed_iterator(
     if by_ref {
         // Drop the saved box pointer before the throw leaves this sequence.
         abi::emit_pop_reg(ctx.emitter, abi::temp_int_reg(ctx.emitter.target));
-        super::exceptions::emit_error(ctx, "An iterator cannot be used with foreach by reference");
+        let object_reg = match ctx.emitter.target.arch {
+            Arch::AArch64 => "x1",
+            Arch::X86_64 => "rdi",
+        };
+        emit_by_ref_iterator_refusal(ctx, object_reg);
     }
     store_mixed_payload_low_as_iterator_source(ctx, offset);
     store_iterator_cursor(ctx, offset, 0);

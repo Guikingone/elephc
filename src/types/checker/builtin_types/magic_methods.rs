@@ -117,6 +117,19 @@ fn patch_magic_signatures_in<S: std::hash::BuildHasher, T: std::hash::BuildHashe
     }
 }
 
+/// Whether parameter `index` of `method_key` is the member name php hands to a magic method.
+///
+/// The compiler calls these methods itself and passes the name as a `string`, so the type that
+/// [`patch_magic_method_signatures`] gives the parameter is an ABI: an explicit call
+/// (`parent::__get($mixed)`) converts its argument and must not widen it.
+pub(crate) fn is_magic_name_param(method_key: &str, index: usize) -> bool {
+    index == 0
+        && matches!(
+            method_key,
+            "__get" | "__isset" | "__unset" | "__set" | "__call" | "__callstatic"
+        )
+}
+
 /// Validates that user-declared magic methods (`__toString`, `__get`, `__set`,
 /// `__isset`, `__unset`, `__call`, `__callStatic`, `__invoke`, `__clone`,
 /// `__destruct`)

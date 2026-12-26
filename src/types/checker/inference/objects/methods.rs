@@ -15,6 +15,7 @@ use crate::names::php_symbol_key;
 use crate::parser::ast::{Expr, ExprKind, StaticReceiver, TypeExpr};
 use crate::types::{FunctionSig, PhpType, TypeEnv};
 
+use super::super::super::builtin_types::is_magic_name_param;
 use super::super::super::{Checker, MethodOwnerIndex};
 use super::super::syntactic::wider_type_syntactic;
 
@@ -1667,6 +1668,7 @@ impl Checker {
                 for (i, arg_ty) in arg_types.iter().enumerate() {
                     if i < regular_param_count
                         && !declared_flags.get(i).copied().unwrap_or(false)
+                        && !is_magic_name_param(&method_key, i)
                         && !self.interface_method_boxed_params.contains(&(
                             format!("{}::{}", impl_class_name, method_key), i,
                         ))
@@ -2850,6 +2852,7 @@ impl Checker {
                 for (i, arg_ty) in arg_types.iter().enumerate() {
                     if i < regular_param_count
                         && !static_declared_flags.get(i).copied().unwrap_or(false)
+                        && !is_magic_name_param(&method_key, i)
                         && !static_tested_flags.get(i).copied().unwrap_or(false)
                         && !matches!(*arg_ty, PhpType::Void | PhpType::Never)
                     {
@@ -2924,6 +2927,7 @@ impl Checker {
                 for (i, arg_ty) in arg_types.iter().enumerate() {
                     if i < regular_param_count
                         && !instance_declared_flags.get(i).copied().unwrap_or(false)
+                        && !is_magic_name_param(&method_key, i)
                         && !matches!(*arg_ty, PhpType::Void | PhpType::Never)
                     {
                         let key = (format!("{}::{}", direct_impl_class_name, method), i);

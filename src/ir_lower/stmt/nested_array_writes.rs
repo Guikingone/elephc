@@ -988,6 +988,9 @@ fn lower_nested_assign_parent_with_diagnosed_key_inner(
                 ctx, object, property, expr, PropertyDimensionFetchMode::Write,
             );
         }
+        if let ExprKind::DynamicPropertyAccess { object, property } = &expr.kind {
+            return crate::ir_lower::expr::lower_dynamic_property_write_fetch(ctx, object, property, expr);
+        }
         return lower_expr(ctx, expr);
     };
     // Concrete container locals: ensure the element exists through the

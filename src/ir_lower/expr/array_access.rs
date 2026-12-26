@@ -448,6 +448,12 @@ pub(super) fn lower_subscript_receiver_silently(
             return lower_quiet_element_property(ctx, object, property, array);
         }
     }
+    // A runtime-named link is fetched like `??` does: silently, `__isset` and then `__get`.
+    if let ExprKind::DynamicPropertyAccess { object, property } = &array.kind {
+        return super::property_access::lower_dynamic_property_fetch(
+            ctx, object, property, PropertyFetchMode::Coalesce, array,
+        );
+    }
     if let Some(value) =
         super::lazy_branches::lower_magic_property_null_coalesce_probe(ctx, array)
     {

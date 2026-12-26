@@ -198,6 +198,7 @@ fn check_unset_arg(checker: &mut Checker, arg: &Expr, env: &TypeEnv) -> Result<(
                     ExprKind::StringLiteral(name) => Some(name.as_str()),
                     _ => None,
                 };
+                let object_ty = checker.runtime_name_receiver_type(object, &object_ty);
                 crate::types::checker::clone_override_storage::record_property_unset_destination(
                     checker,
                     &object_ty,
@@ -215,6 +216,7 @@ fn check_unset_arg(checker: &mut Checker, arg: &Expr, env: &TypeEnv) -> Result<(
             ExprKind::StringLiteral(name) => Some(name.as_str()),
             _ => None,
         };
+        let object_ty = checker.runtime_name_receiver_type(object, &object_ty);
         crate::types::checker::clone_override_storage::record_property_unset_destination(
             checker,
             &object_ty,

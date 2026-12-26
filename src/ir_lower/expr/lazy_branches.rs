@@ -237,6 +237,11 @@ pub(super) fn lower_null_coalesce_value(ctx: &mut LoweringContext<'_, '_>, value
                 let receiver = lower_array_access_with_missing_warning(ctx, array, index, object, false);
                 refine_member_receiver(ctx, receiver, receiver_expr)
             }
+            // A runtime-named link is a silent fetch too.
+            ExprKind::DynamicPropertyAccess { .. } => {
+                let receiver = super::array_access::lower_subscript_receiver_silently(ctx, receiver_expr);
+                refine_member_receiver(ctx, receiver, receiver_expr)
+            }
             // A link on a dynamic-hash class (stdClass, `AllowDynamicProperties`) is a silent fetch.
             ExprKind::PropertyAccess { object: inner, property: inner_property }
                 if super::native_isset::property_probe_is_silent_hash_fetch(

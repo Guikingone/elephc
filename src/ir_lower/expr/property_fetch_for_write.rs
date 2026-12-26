@@ -276,6 +276,23 @@ fn lower_property_write_source_from_value(
         };
     }
     if !property_fetch_for_write_applies(ctx, &object_value, property, expr, mixed_root, scoped_receiver) {
+        // A name only the object's dynamic properties can hold is created by the fetch, silently.
+        let undeclared = opaque || singular_object_class(&object_type).is_some_and(|(class, nullable)| {
+            !nullable
+                && (crate::types::checker::builtin_stdclass::is_stdclass(class)
+                    || ctx.classes.get(class).is_some_and(|info| {
+                        info.dynamic_property_hash_is_name_addressable()
+                            && !info.properties.iter().any(|(name, _)| name == property)
+                    }))
+        });
+        if mixed_root && undeclared && !property.starts_with("__elephc_") {
+            return ByRefForeachPropertySource {
+                value: property_access::lower_property_fetch_mode_from_value(
+                    ctx, object_value, property, crate::ir::PropertyFetchMode::WriteFetch, expr,
+                ),
+                receiver: None,
+            };
+        }
         return ByRefForeachPropertySource {
             value: lower_property_get_from_value(ctx, object_value, property, Op::PropGet, expr),
             receiver: None,

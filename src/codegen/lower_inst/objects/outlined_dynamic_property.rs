@@ -1045,6 +1045,7 @@ fn emit_get_helper_body(
         if eval_fallback {
             emit_return_zero_unless_eval_asked(ctx, &finish_label);
         }
+        super::dynamic_property_read_resolution::emit_runtime_name_miss_warning(ctx, &inst);
         abi::emit_release_temporary_stack(ctx.emitter, LADDER_FRAME_BYTES);
         emit_dynamic_property_miss_result(ctx, &inst);
         abi::emit_jump(ctx.emitter, &done_label);

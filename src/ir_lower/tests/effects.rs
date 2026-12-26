@@ -328,7 +328,8 @@ final class HookBox {
     let magic_effects = named_property_read(magic, &module, "missing").effects;
     assert!(magic_effects.contains(Effects::READS_HEAP));
     assert!(magic_effects.contains(Effects::OUTPUT));
-    assert!(!magic_effects.contains(Effects::MAY_DEOPT));
+    // The accessor carries the recursion guard, which can answer php's `Undefined property`.
+    assert!(magic_effects.contains(Effects::MAY_WARN));
     let hook_effects = hook
         .instructions
         .iter()

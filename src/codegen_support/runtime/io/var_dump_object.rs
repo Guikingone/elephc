@@ -113,7 +113,7 @@ fn emit_flag_shared_reference_property_x86_64(emitter: &mut Emitter) {
 const VD_SEEN_CAPACITY: u64 = 256;
 
 /// Byte width of one `_class_vd_desc_*` property row.
-const VD_DESC_ROW_BYTES: u64 = 48;
+pub(crate) const VD_DESC_ROW_BYTES: u64 = 48;
 
 /// The count `debug_zval_dump()` prints for a reference property whose slot borrows storage
 /// it does not own (a constructor-promoted by-reference property): the property and the

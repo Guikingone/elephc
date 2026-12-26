@@ -468,6 +468,7 @@ pub(super) fn check_nested_array_assign(
         checker.infer_type_with_assignment_effects(value, env)?;
     }
     widen_nested_root_storage(checker, target, env);
+    record_runtime_named_root(checker, target, env)?;
     match arr_ty {
         PhpType::Mixed => Ok(()),
         PhpType::Array(_) | PhpType::AssocArray { .. } => Ok(()),
@@ -497,6 +498,33 @@ pub(super) fn check_nested_array_assign(
             "Nested array assignment requires a Mixed or ArrayAccess target",
         )),
     }
+}
+
+/// Records the slots an element write through a runtime property name (`$o->$name['k'] = $v`) can
+/// reach: the array it stores back holds boxed elements, which an untyped slot refined to a
+/// narrower array cannot, and the name may be missing from the class altogether.
+fn record_runtime_named_root(
+    checker: &mut Checker,
+    target: &Expr,
+    env: &mut TypeEnv,
+) -> Result<(), CompileError> {
+    let mut root = target;
+    while let ExprKind::ArrayAccess { array, .. } = &root.kind {
+        root = array;
+    }
+    let ExprKind::DynamicPropertyAccess { object, property } = &root.kind else { return Ok(()) };
+    if matches!(property.kind, ExprKind::StringLiteral(_)) {
+        return Ok(());
+    }
+    let receiver = checker.infer_type(object, env)?;
+    let receiver = checker.runtime_name_receiver_type(object, &receiver);
+    crate::types::checker::scope_dynamic_storage::record_scope_dynamic_runtime_name_receiver_mutation(
+        checker, &receiver,
+    );
+    crate::types::checker::clone_override_storage::record_dynamic_property_write_destination(
+        checker, &receiver, &PhpType::Mixed,
+    );
+    Ok(())
 }
 
 /// Returns whether a nested write parent may contain a promotable false or null.

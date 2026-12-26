@@ -803,9 +803,11 @@ pub(crate) fn program_guards_class_use(usage: &crate::ast_usage::Usage) -> bool 
 }
 
 pub fn inject_if_used(
-    program: Program,
+    mut program: Program,
     inventory: &mut crate::optimize::reachability::PreludeInventory,
 ) -> Program {
+    // First, so that the usage scan sees the calls the guards add.
+    let needs_magic_guards = crate::magic_guard_prelude::guard_accessors(&mut program);
     let usage = crate::ast_usage::collect(&program);
     let mut sources = Vec::new();
     let mut needs_class_guard = false;
@@ -1023,6 +1025,7 @@ pub fn inject_if_used(
             .iter()
             .any(|name| usage.references(name));
     if sources.is_empty()
+        && !needs_magic_guards
         && !needs_csv_long_forms
         && !needs_array_find
         && !needs_array_splice
@@ -1191,6 +1194,11 @@ pub fn inject_if_used(
     }
     if needs_lazy_objects {
         let declarations = crate::lazy_object_prelude::declarations();
+        inventory.record_program(BACKEND_GAP_GROUP, &declarations);
+        combined.extend(declarations);
+    }
+    if needs_magic_guards {
+        let declarations = crate::magic_guard_prelude::declarations();
         inventory.record_program(BACKEND_GAP_GROUP, &declarations);
         combined.extend(declarations);
     }

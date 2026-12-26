@@ -1,0 +1,96 @@
+E Object
+(
+    [a] => 
+    [p] => Array
+        (
+            [a] => Array
+                (
+                    [b] => 1
+                )
+
+        )
+
+    [p2] => Array
+        (
+            [a] => 3
+        )
+
+)
+stdClass Object
+(
+    [p] => Array
+        (
+            [a] => Array
+                (
+                    [b] => 1
+                )
+
+        )
+
+    [p2] => Array
+        (
+            [a] => 3
+        )
+
+)
+E Object
+(
+    [a] => 
+    [p] => Array
+        (
+            [k] => 4
+        )
+
+    [p5] => 5
+)
+stdClass Object
+(
+    [p] => Array
+        (
+            [k] => 4
+        )
+
+    [p5] => 5
+)
+[Creation of dynamic property D::$l2 is deprecated @5]
+D Object
+(
+    [l] => Array
+        (
+            [a] => Array
+                (
+                    [b] => 1
+                )
+
+        )
+
+    [l2] => Array
+        (
+            [a] => 3
+        )
+
+)
+[Undefined property: stdClass::$qz @8]
+[Undefined property: E::$qz @8]
+array(2) {
+  [0]=>
+  NULL
+  [1]=>
+  NULL
+}
+array(2) {
+  [0]=>
+  NULL
+  [1]=>
+  NULL
+}
+[Undefined property: stdClass::$x @9]
+NULL
+string(1) "v"
+NULL
+object(stdClass)#3 (1) {
+  ["b"]=>
+  int(1)
+}
+[Undefined property: stdClass::$c @10]
+NULL

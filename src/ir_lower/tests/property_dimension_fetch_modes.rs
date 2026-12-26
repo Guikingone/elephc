@@ -8,7 +8,7 @@
 //! - Concrete nonnullable slots only probe initialization before a write.
 //! - Nested updates select a property in RW mode before their first element read.
 
-use crate::ir::Op;
+use crate::ir::{Immediate, Op, PropertyFetchMode};
 
 /// Fused property appends perform a W initialization fetch before probing an uninitialized array.
 #[test]
@@ -24,7 +24,8 @@ initializeNestedAppendArray(new NestedAppendUninitializedArray());
         let function = module.functions.iter().find(|function| function.name == "initializeNestedAppendArray").unwrap();
         let initialized = function.instructions.iter().position(|inst| inst.op == Op::PropInitialized)
             .expect("a nested W append must probe initialization before reading its declared root");
-        let read = function.instructions.iter().position(|inst| matches!(inst.op, Op::PropGet | Op::PropGetForWrite))
+        let read = function.instructions.iter().position(|inst| matches!(inst.op, Op::PropGet | Op::PropGetForWrite)
+            || inst.op == Op::DynamicPropGet && inst.immediate == Some(Immediate::PropertyFetchMode(PropertyFetchMode::WriteFetch)))
             .expect("the root property must be read after initialization");
         assert!(initialized < read, "{target}: nested append read precedes initialization");
         crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();

@@ -63,7 +63,7 @@ pub(crate) const INITIALIZER: &str = "__elephc_lazy_initializer";
 /// The internal builtin over `__rt_lazy_op`.
 pub(crate) const OP: &str = "__elephc_lazy_op";
 /// The internal builtin over `__rt_lazy_key`.
-const KEY: &str = "__elephc_lazy_key";
+pub(crate) const KEY: &str = "__elephc_lazy_key";
 /// Builds the proxy a clone of a proxy is: `(mixed $proxy, mixed $clone): mixed`, `$clone` being
 /// the clone of the real instance.
 pub(crate) const WRAP: &str = "__elephc_lazy_wrap_clone";

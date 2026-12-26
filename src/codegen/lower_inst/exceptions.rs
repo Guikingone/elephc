@@ -38,6 +38,11 @@ pub(in crate::codegen) fn emit_error(ctx: &mut FunctionContext<'_>, message: &st
     emit_static_exception(ctx, "Error", "_spl_error_class_id", message);
 }
 
+/// Throws a catchable PHP `Exception` carrying a static message.
+pub(super) fn emit_exception(ctx: &mut FunctionContext<'_>, message: &str) {
+    emit_static_exception(ctx, "Exception", "_spl_exception_class_id", message);
+}
+
 /// Throws a catchable PHP `Error` carrying a static message and a source location.
 pub(super) fn emit_error_at(
     ctx: &mut FunctionContext<'_>,

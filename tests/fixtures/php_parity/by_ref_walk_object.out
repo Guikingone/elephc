@@ -1,0 +1,44 @@
+id
+n
+s
+object(A)#1 (5) {
+  ["id"]=>
+  int(7)
+  ["n"]=>
+  int(7)
+  ["z":"A":private]=>
+  int(5)
+  ["s"]=>
+  string(1) "7"
+  ["q":protected]=>
+  int(3)
+}
+object(A)#1 (5) {
+  ["id"]=>
+  int(7)
+  ["n"]=>
+  string(1) "x"
+  ["z":"A":private]=>
+  int(5)
+  ["s"]=>
+  string(1) "7"
+  ["q":protected]=>
+  int(3)
+}
+object(Ho)#2 (1) {
+  ["o"]=>
+  object(A)#3 (5) {
+    ["id"]=>
+    int(9)
+    ["n"]=>
+    int(9)
+    ["z":"A":private]=>
+    int(5)
+    ["s"]=>
+    string(1) "9"
+    ["q":protected]=>
+    int(3)
+  }
+}
+0
+1

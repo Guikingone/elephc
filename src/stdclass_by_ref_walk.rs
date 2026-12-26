@@ -86,6 +86,72 @@ pub(crate) const SITE_MIXED_SOURCE: u8 = 4;
 /// undefined-variable error for the checker).
 pub(crate) const SITE_VALUE_BOUND: u8 = 8;
 
+/// The source is boxed and may hold a plain object: the loop dispatches on it (`boxed_rewrite`).
+pub(crate) const SITE_BOXED_SOURCE: u8 = 16;
+
+/// The span of the by-reference loop a boxed source that holds no plain object keeps.
+pub(crate) fn boxed_source_inner_span(span: Span) -> Span {
+    Span { col: span.col.wrapping_add(40_021), ..span }
+}
+
+/// Whether reading `source` a second time has no effect and gives the same value, so the walk can
+/// look at what it holds before the by-reference fetch.
+pub(crate) fn is_rereadable(source: &Expr) -> bool {
+    match &source.kind {
+        ExprKind::Variable(_)
+        | ExprKind::This
+        | ExprKind::StaticPropertyAccess { .. }
+        | ExprKind::StringLiteral(_)
+        | ExprKind::IntLiteral(_)
+        | ExprKind::ClassConstant { .. } => true,
+        ExprKind::PropertyAccess { object, .. } => is_rereadable(object),
+        ExprKind::DynamicPropertyAccess { object, property } => {
+            is_rereadable(object) && is_rereadable(property)
+        }
+        ExprKind::ArrayAccess { array, index } => is_rereadable(array) && is_rereadable(index),
+        _ => false,
+    }
+}
+
+/// `foreach ($boxed as [$key =>] &$value)` when the boxed source may hold a plain object: such an
+/// object is walked by its property names, anything else by the ordinary by-reference loop.
+pub(crate) fn boxed_rewrite(
+    array: &Expr,
+    key_var: Option<&str>,
+    value_var: &str,
+    body: &[Stmt],
+    span: Span,
+) -> Option<Stmt> {
+    use crate::synthetic_class::*;
+
+    let inner = boxed_source_inner_span(span);
+    let mut walk = rewrite(array, key_var, value_var, body, inner)?;
+    walk.span = Span { col: span.col.wrapping_add(40_022), ..span };
+    let ordinary = Stmt::new(
+        StmtKind::Foreach {
+            array: array.clone(),
+            key_var: key_var.map(str::to_string),
+            value_var: value_var.to_string(),
+            value_by_ref: true,
+            body: body.to_vec(),
+        },
+        inner,
+    );
+    let held = Expr::new(
+        ExprKind::NullCoalesce { value: Box::new(array.clone()), default: Box::new(e_null()) },
+        Span::dummy(),
+    );
+    let plain_object = e_binop(
+        call("is_object", vec![held]),
+        BinOp::And,
+        e_not(e_instance_of(array.clone(), "Traversable")),
+    );
+    Some(Stmt::new(
+        StmtKind::Synthetic(vec![s_if(e_not(plain_object), vec![ordinary], vec![], Some(vec![walk]))]),
+        span,
+    ))
+}
+
 /// The span of the ordinary by-reference loop a mixed source falls back to.
 pub(crate) fn mixed_source_inner_span(span: Span) -> Span {
     Span { col: span.col.wrapping_add(40_009), ..span }

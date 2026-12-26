@@ -795,6 +795,9 @@ pub enum MixedNumericOp {
 pub enum PropertyFetchMode {
     /// An ordinary value read: refuse an inaccessible name, warn on an undefined one.
     Read,
+    /// The fetch of a container about to be written into: a `Read` that does not warn about a
+    /// name no class declares, because the write creates it.
+    WriteFetch,
     /// An unset container fetch: quiet declared slots, direct `__get`, and missing dynamic null slots.
     QuietRead,
     /// A silent existence probe: an inaccessible or undefined name answers `null`.
@@ -817,6 +820,7 @@ impl PropertyFetchMode {
     pub const fn as_eir(self) -> &'static str {
         match self {
             Self::Read => "read",
+            Self::WriteFetch => "write_fetch",
             Self::QuietRead => "quiet_read",
             Self::Probe => "probe",
             Self::Isset => "isset",
@@ -833,12 +837,12 @@ impl PropertyFetchMode {
 
     /// Selects a value getter and ordinary visibility checks instead of an isset guard.
     pub const fn uses_magic_get(self) -> bool {
-        matches!(self, Self::Read | Self::QuietRead)
+        matches!(self, Self::Read | Self::WriteFetch | Self::QuietRead)
     }
 
     /// Returns whether missing and uninitialized slots use ordinary value-read diagnostics.
     pub const fn is_read(self) -> bool {
-        matches!(self, Self::Read)
+        matches!(self, Self::Read | Self::WriteFetch)
     }
 }
 

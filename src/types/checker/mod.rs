@@ -1059,6 +1059,9 @@ pub(crate) struct Checker {
     /// The by-reference loops over a mixed variable that the rewrite keeps for non-iterator
     /// values (arrays, plain objects): checked as they are, never rewritten again.
     pub iterator_by_ref_inner_spans: HashSet<Span>,
+    /// The loops a boxed source that holds no plain object keeps
+    /// (`stdclass_by_ref_walk::boxed_rewrite`): never rewritten again.
+    pub boxed_by_ref_inner_spans: HashSet<Span>,
     /// Whether the program (vendor code included) names `ArrayObject` or `ArrayIterator`: only
     /// then can a variable of unknown type hold one, and a by-reference loop over such a variable
     /// is worth the run-time dispatch of `stdclass_by_ref_walk`.

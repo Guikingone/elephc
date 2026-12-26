@@ -1475,9 +1475,10 @@ impl Module {
     /// `func_get_args()` (the core prelude's `ErrorException::__construct` does) counts too.
     pub(crate) fn uses_php_backtrace(&self) -> bool {
         self.calls_php_backtrace()
-            || self
-                .scan_bodies("uses_php_backtrace")
-                .any(Function::keeps_backtrace_argument_snapshot)
+            || self.scan_bodies("uses_php_backtrace").any(|function| {
+                function.keeps_backtrace_argument_snapshot()
+                    || crate::magic_guard_prelude::asks_own_backtrace(&function.name)
+            })
     }
 
     /// Returns whether a backtrace or generated diagnostic observes the physical PHP call chain.
@@ -1492,6 +1493,7 @@ impl Module {
             return true;
         }
         self.scan_bodies("calls_php_backtrace")
+            .filter(|function| !crate::magic_guard_prelude::asks_own_backtrace(&function.name))
             .flat_map(|function| function.instructions.iter())
             .any(|inst| {
                 inst.op == crate::ir::Op::CoreBuiltin

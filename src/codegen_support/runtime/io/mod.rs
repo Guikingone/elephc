@@ -336,6 +336,7 @@ pub(crate) use ob_handler::{
 pub(crate) use ob_status::{emit_ob_get_status, emit_ob_list_handlers, emit_ob_status_entry};
 pub(crate) use debug_zval::emit_debug_zval_helpers;
 pub(crate) use var_dump_object::{
+    VD_DESC_ROW_BYTES,
     emit_var_dump_emit_object_key, emit_var_dump_emit_recursion_line,
     emit_var_dump_emit_uninit_line, emit_var_dump_object, emit_var_dump_open_object,
     emit_vd_obj_count, emit_vd_obj_desc, emit_vd_seen_find, emit_vd_seen_pop, emit_vd_seen_push,

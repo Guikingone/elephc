@@ -3807,6 +3807,53 @@ pub(super) fn emit_runtime_stdclass_get_for_stacked_name(
         }
     }
     abi::emit_call_label(ctx.emitter, "__rt_stdclass_get");
+    if (object_stack_offset, name_stack_offset) == (16, 0)
+        && property_fetch_mode(inst) == PropertyFetchMode::WriteFetch
+    {
+        // The write that follows goes through the returned cell, so the property must hold it.
+        let present = ctx.next_label("stdclass_fetch_present");
+        let done = ctx.next_label("stdclass_fetch_done");
+        let result = abi::int_result_reg(ctx.emitter);
+        abi::emit_push_reg(ctx.emitter, result);
+        emit_branch_if_stacked_runtime_hash_contains(ctx, 8, 32, 16, &present);
+        abi::emit_pop_reg(ctx.emitter, result);
+        abi::emit_call_label(ctx.emitter, "__rt_decref_mixed");
+        abi::emit_reserve_temporary_stack(ctx.emitter, 32);
+        for offset in [0, 8, 16] {
+            let scratch = abi::symbol_scratch_reg(ctx.emitter);
+            abi::emit_load_temporary_stack_slot(ctx.emitter, scratch, 32 + offset);
+            abi::emit_store_to_sp(ctx.emitter, scratch, offset);
+        }
+        super::unset_property_reads::create_null(ctx, 8);
+        abi::emit_jump(ctx.emitter, &done);
+        ctx.emitter.label(&present);
+        abi::emit_pop_reg(ctx.emitter, result);
+        ctx.emitter.label(&done);
+    } else if (object_stack_offset, name_stack_offset) == (16, 0)
+        && super::dynamic_property_read_resolution::warns_on_runtime_name_miss(inst)
+    {
+        // Only a null answer can stand for an absent name, so a found value pays one compare.
+        let present = ctx.next_label("stdclass_get_present");
+        let declared_null = ctx.next_label("stdclass_get_declared_null");
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction("ldr x9, [x0]");                        // the answer's value tag
+                ctx.emitter.instruction("cmp x9, #8");                          // is it null?
+                ctx.emitter.instruction(&format!("b.ne {}", present));          // a value: the property exists
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction("cmp QWORD PTR [rax], 8");              // is the answer null?
+                ctx.emitter.instruction(&format!("jne {}", present));           // a value: the property exists
+            }
+        }
+        // Every null answer is a fresh or retained box: drop it, and hand a fresh one back.
+        abi::emit_call_label(ctx.emitter, "__rt_decref_mixed");
+        emit_branch_if_stacked_runtime_hash_contains(ctx, 8, 16, 0, &declared_null);
+        super::dynamic_property_read_resolution::emit_runtime_name_miss_warning(ctx, inst);
+        ctx.emitter.label(&declared_null);
+        emit_boxed_null(ctx);
+        ctx.emitter.label(&present);
+    }
     cast_loaded_mixed_pointer_to_result(ctx, &inst.result_php_type.codegen_repr())
 }
 
@@ -4216,6 +4263,7 @@ fn lower_runtime_object_prop_unset(
     ctx.load_string_value_to_regs(property_value, ptr_reg, len_reg)?;
     abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
 
+    emit_runtime_name_magic_unset(ctx, Some(class_name), &done_label, inst)?;
     for (property, label) in property_names.iter().zip(match_labels.iter()) {
         emit_branch_if_dynamic_name_matches(ctx, property, label);
     }
@@ -4233,6 +4281,88 @@ fn lower_runtime_object_prop_unset(
     emit_runtime_name_hash_unset(ctx, class_name, inst)?;
     ctx.emitter.label(&done_label);
     Ok(())
+}
+
+/// Calls `__unset()` for a runtime name that php removes through it, before the removal ladder.
+///
+/// The receiver is at offset 16 of the caller's 32-byte block and the name at 0. A class with an
+/// `__unset()` answers a name it neither declares nor stores, or that this scope may not reach;
+/// every other name, and every other class, goes on to the ladder with the block untouched. The
+/// taken arm releases the block and converges on `done_label`.
+fn emit_runtime_name_magic_unset(
+    ctx: &mut FunctionContext<'_>,
+    static_class: Option<&str>,
+    done_label: &str,
+    inst: &Instruction,
+) -> Result<()> {
+    let mut classes = Vec::new();
+    for (class_name, info) in &ctx.module.class_infos {
+        if info.is_internal
+            || !super::property_resolution::class_declares_method(ctx, class_name, "__unset")
+            || static_class.is_some_and(|base| !class_is_or_extends(ctx, class_name, base))
+        {
+            continue;
+        }
+        classes.push((info.class_id, class_name.clone()));
+    }
+    if classes.is_empty() {
+        return Ok(());
+    }
+    classes.sort();
+    let ladder = ctx.next_label("dyn_prop_unset_ladder");
+    let arms = classes.iter().map(|_| ctx.next_label("dyn_prop_unset_magic")).collect::<Vec<_>>();
+    for ((class_id, _), arm) in classes.iter().zip(&arms) {
+        emit_branch_if_stacked_object_class_matches(ctx, *class_id, 16, arm);
+    }
+    abi::emit_jump(ctx.emitter, &ladder);
+    for ((_, class_name), arm) in classes.iter().zip(&arms) {
+        ctx.emitter.label(arm);
+        let call = ctx.next_label("dyn_prop_unset_magic_call");
+        let properties = ctx.module.class_infos[class_name]
+            .properties
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        for property in properties {
+            let action = resolve_property_runtime_action(
+                ctx,
+                class_name,
+                &property,
+                PropertyAccessKind::RuntimeUnset,
+                inst,
+            );
+            let label = if matches!(action, Ok(PropertyRuntimeAction::MagicDeferred)) { &call } else { &ladder };
+            emit_branch_if_dynamic_name_matches(ctx, &property, label);
+        }
+        if let Some(hash_offset) = dynamic_property_hash_offset_for_class(ctx, class_name, "")? {
+            emit_branch_if_stacked_runtime_hash_contains(ctx, hash_offset, 16, 0, &ladder);
+        }
+        ctx.emitter.label(&call);
+        let target = resolve_method_call_target(ctx, class_name, "__unset", 2)?;
+        for (argument, offset) in [(0, 16), (1, 0), (2, 8)] {
+            let register = abi::int_arg_reg_name(ctx.emitter.target, argument);
+            abi::emit_load_temporary_stack_slot(ctx.emitter, register, offset);
+        }
+        emit_resolved_method_call(ctx, &target)?;
+        abi::emit_decref_if_refcounted(ctx.emitter, &target.return_ty.codegen_repr());
+        abi::emit_release_temporary_stack(ctx.emitter, 32);
+        abi::emit_jump(ctx.emitter, done_label);
+    }
+    ctx.emitter.label(&ladder);
+    Ok(())
+}
+
+/// Whether `class_name` is `base` or one of its descendants.
+fn class_is_or_extends(ctx: &FunctionContext<'_>, class_name: &str, base: &str) -> bool {
+    let base = base.trim_start_matches('\\');
+    let mut current = Some(class_name.to_string());
+    while let Some(name) = current {
+        if name.trim_start_matches('\\').eq_ignore_ascii_case(base) {
+            return true;
+        }
+        current = ctx.module.class_infos.get(name.trim_start_matches('\\')).and_then(|info| info.parent.clone());
+    }
+    false
 }
 
 /// Emits one matched-name arm of a runtime-name removal on a known receiver class.
@@ -4453,6 +4583,8 @@ fn lower_runtime_mixed_prop_unset(
     let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
     ctx.load_string_value_to_regs(property_value, ptr_reg, len_reg)?;
     abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
+
+    emit_runtime_name_magic_unset(ctx, None, &done_label, inst)?;
 
     // Every DECLARED name is probed before any class-only arm, so a name a class declares takes
     // its own slot answer and only the names it does not declare reach that class's hash.

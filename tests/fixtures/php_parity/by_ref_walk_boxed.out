@@ -1,0 +1,179 @@
+A Object
+(
+    [id] => 11
+    [n] => 12
+    [z:A:private] => 5
+    [s] => a!
+    [q:protected] => 3
+    [sub] => 
+    [arr] => Array
+        (
+            [0] => 1
+            [1] => 2
+        )
+
+)
+3'n'
+Array
+(
+    [0] => 11
+    [1] => a!
+    [2] => 2.5
+)
+31
+stdClass Object
+(
+    [x] => 11
+    [y] => b!
+)
+2NULL
+Array
+(
+    [k] => 14
+)
+1NULL
+id n z s q sub arr A Object
+(
+    [id] => 2
+    [n] => 3
+    [z:A:private] => 6
+    [s] => a
+    [q:protected] => 4
+    [sub] => 
+    [arr] => Array
+        (
+            [0] => 1
+            [1] => 2
+        )
+
+)
+0 Array
+(
+    [0] => 6
+)
+Ho Object
+(
+    [o] => A Object
+        (
+            [id] => 9
+            [n] => 9
+            [z:A:private] => 5
+            [s] => a
+            [q:protected] => 3
+            [sub] => 
+            [arr] => Array
+                (
+                    [0] => 1
+                    [1] => 2
+                )
+
+        )
+
+    [m] => 
+    [l] => Array
+        (
+        )
+
+)
+A Object
+(
+    [id] => 1
+    [n] => 2
+    [z:A:private] => 5
+    [s] => a
+    [q:protected] => 3
+    [sub] => 
+    [arr] => Array
+        (
+            [0] => 2
+            [1] => 4
+        )
+
+)
+Array
+(
+    [0] => 3
+    [1] => 6
+)
+st
+el
+A Object
+(
+    [id] => 1
+    [n] => 2
+    [z:A:private] => 5
+    [s] => a
+    [q:protected] => 3
+    [sub] => A Object
+        (
+            [id] => -1
+            [n] => -2
+            [z:A:private] => 5
+            [s] => a
+            [q:protected] => 3
+            [sub] => 
+            [arr] => Array
+                (
+                    [0] => 1
+                    [1] => 2
+                )
+
+        )
+
+    [arr] => Array
+        (
+            [0] => -1
+            [1] => -2
+        )
+
+)
+Array
+(
+    [0] => 1
+    [1] => Array
+        (
+            [0] => -2
+        )
+
+    [2] => A Object
+        (
+            [id] => -1
+            [n] => -2
+            [z:A:private] => 5
+            [s] => a
+            [q:protected] => 3
+            [sub] => 
+            [arr] => Array
+                (
+                    [0] => 1
+                    [1] => 2
+                )
+
+        )
+
+)
+string(4) "kept"
+string(4) "kept"
+int(3)
+array(2) {
+  [0]=>
+  int(1)
+  [1]=>
+  int(2)
+}
+A Object
+(
+    [id] => 1
+    [n] => 2
+    [z:A:private] => 5
+    [s] => a
+    [q:protected] => 3
+    [sub] => 
+    [arr] => last
+)
+Array
+(
+    [0] => 1
+    [1] => last
+)
+ExceptionYou can only iterate a generator by-reference if it declared that it yields by-reference

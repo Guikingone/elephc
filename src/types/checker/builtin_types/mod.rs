@@ -60,7 +60,7 @@ pub(crate) use fiber::patch_builtin_fiber_signatures;
 /// For `__set`: parameter 0 is `PhpType::Str`, parameter 1 is `PhpType::Mixed`.
 /// For `__call`: parameter 0 is `PhpType::Str`, parameter 1 is `PhpType::Array` of `PhpType::Never`.
 /// Does nothing for classes that do not declare these methods.
-pub(crate) use magic_methods::{patch_magic_method_signatures, validate_magic_method_contracts};
+pub(crate) use magic_methods::{is_magic_name_param, patch_magic_method_signatures, validate_magic_method_contracts};
 pub(crate) use reflection::{
     inject_builtin_reflection, patch_builtin_reflection_signatures,
     program_may_reference_reflection, REFLECTION_CLASS_NAMES,

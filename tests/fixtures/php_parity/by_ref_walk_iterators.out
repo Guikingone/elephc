@@ -1,0 +1,16 @@
+done
+Array
+(
+    [0] => 1x
+    [1] => 2x
+)
+done
+Array
+(
+    [a] => 1x
+)
+done
+Error:An iterator cannot be used with foreach by reference
+Exception:You can only iterate a generator by-reference if it declared that it yields by-reference
+done
+done

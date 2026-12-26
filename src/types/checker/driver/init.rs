@@ -269,6 +269,7 @@ impl Checker {
             stdclass_by_ref_walk_sites: HashSet::default(),
             iterator_by_ref_foreach_sites: HashMap::default(),
             iterator_by_ref_inner_spans: HashSet::default(),
+            boxed_by_ref_inner_spans: HashSet::default(),
             program_names_array_iterators: false,
             runtime_define_names: HashSet::default(),
             runtime_define_types: HashMap::default(),

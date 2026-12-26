@@ -395,9 +395,11 @@ fn refined_instruction_effects(
         }
         Op::DynamicPropGet => {
             let effects = dynamic_property_effects(function, instruction, context).unwrap_or(instruction.effects);
-            if instruction.immediate == Some(Immediate::PropertyFetchMode(crate::ir::PropertyFetchMode::QuietRead)) {
-                // Quiet traversal can materialize a missing XML child even when the
-                // ordinary property metadata only describes a read.
+            if matches!(instruction.immediate, Some(Immediate::PropertyFetchMode(
+                crate::ir::PropertyFetchMode::QuietRead | crate::ir::PropertyFetchMode::WriteFetch,
+            ))) {
+                // Quiet traversal can materialize a missing XML child, and a write fetch a missing
+                // property, even when the ordinary property metadata only describes a read.
                 effects | Effects::WRITES_HEAP | Effects::ALLOC_HEAP | Effects::REFCOUNT_OP
             } else { effects }
         }

@@ -2171,7 +2171,12 @@ impl EffectfulTargetLowerer {
                     }
                     None => false,
                 };
-                let temp = self.next_temp_name();
+                let temp = crate::syntax::names::generated_local_name(&format!(
+                    "{}{}_{}_{}",
+                    crate::syntax::parser::ast::DYNAMIC_ROOT_TEMP_PREFIX,
+                    self.span.line, self.span.col, self.next_temp
+                ));
+                self.next_temp += 1;
                 self.stmts.push(Stmt::new(
                     StmtKind::Assign {
                         name: temp.clone(),

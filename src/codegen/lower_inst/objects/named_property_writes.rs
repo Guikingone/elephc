@@ -1031,6 +1031,43 @@ pub(super) fn emit_dynamic_property_creation_deprecation_of_runtime_class(
     emit_dynamic_property_creation_deprecation_text(ctx, None, None, hash_offset, receiver_offset, name_offset, line)
 }
 
+/// The notice for a write fetch that is about to create a property: raised when the receiver's
+/// `_class_dyn_hash_rows` row flags its class. Expects the 32-byte block with the name at 0 and
+/// the receiver at 16, and keeps it.
+pub(super) fn emit_table_flagged_creation_deprecation(
+    ctx: &mut FunctionContext<'_>,
+    hash_offset: usize,
+    line: u32,
+) -> Result<()> {
+    let skip = ctx.next_label("dyn_prop_fetch_create_silent");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            abi::emit_load_symbol_to_reg(ctx.emitter, "x11", "_class_name_count", 0);
+            ctx.emitter.instruction("ldr x10, [sp, #16]");                      // reload the receiver
+            ctx.emitter.instruction("ldr x10, [x10]");                          // load its runtime class id
+            ctx.emitter.instruction("cmp x10, x11");                            // ids outside the table have no row
+            ctx.emitter.instruction(&format!("b.hs {}", skip));                 // nothing to report for them
+            abi::emit_symbol_address(ctx.emitter, "x11", "_class_dyn_hash_rows");
+            ctx.emitter.instruction("add x11, x11, x10, lsl #4");               // locate the class's 16-byte row
+            ctx.emitter.instruction("ldr x11, [x11, #8]");                      // load the deprecation flag
+            ctx.emitter.instruction(&format!("cbz x11, {}", skip));             // the class may grow properties freely
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("mov r10, QWORD PTR [rsp + 16]");           // reload the receiver
+            ctx.emitter.instruction("mov r10, QWORD PTR [r10]");                // load its runtime class id
+            ctx.emitter.instruction("cmp r10, QWORD PTR [rip + _class_name_count]"); // ids outside the table have no row
+            ctx.emitter.instruction(&format!("jae {}", skip));                  // nothing to report for them
+            ctx.emitter.instruction("lea r11, [rip + _class_dyn_hash_rows]");   // materialize the row table
+            ctx.emitter.instruction("shl r10, 4");                              // scale the class id to its 16-byte row
+            ctx.emitter.instruction("cmp QWORD PTR [r11 + r10 + 8], 0");        // test the deprecation flag
+            ctx.emitter.instruction(&format!("je {}", skip));                   // the class may grow properties freely
+        }
+    }
+    emit_dynamic_property_creation_deprecation_of_runtime_class(ctx, hash_offset, 16, 0, line)?;
+    ctx.emitter.label(&skip);
+    Ok(())
+}
+
 /// Emits the creation notice; `class_name` is `None` to name the receiver's runtime class.
 fn emit_dynamic_property_creation_deprecation_text(
     ctx: &mut FunctionContext<'_>,

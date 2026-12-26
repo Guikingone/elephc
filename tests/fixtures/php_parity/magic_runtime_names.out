@@ -1,0 +1,67 @@
+un p
+bool(false)
+bool(true)
+bool(true)
+un p
+bool(false)
+bool(true)
+bool(true)
+un p
+un p
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(true)
+bool(true)
+bool(false)
+un zz
+bool(true)
+bool(true)
+bool(true)
+un zz
+bool(true)
+bool(true)
+bool(true)
+un zz
+un zz
+bool(false)
+bool(false)
+D x
+D x
+object(P)#5 (0) {
+}
+get q
+1
+get z
+is q
+bool(true)
+is z
+un q
+un z
+get dyn
+1is dyn
+bool(true)
+un dyn
+get mm
+1is mm
+bool(true)
+un mm
+get dyn
+1is dyn
+bool(true)
+un dyn
+[2] Undefined property: Two::$zz @24
+NULL
+[2] Undefined property: D1::$zz @24
+NULL
+[2] Undefined property: D0::$zz @24
+NULL
+[2] Undefined property: DS::$zz @24
+NULL
+int(7)

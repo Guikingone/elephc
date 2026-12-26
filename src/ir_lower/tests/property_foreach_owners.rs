@@ -30,8 +30,8 @@ function projectedForeachProperty(mixed $box): void {
         );
         for (name, owned) in [("borrowedForeachProperty", false), ("projectedForeachProperty", true)] {
             let function = module.functions.iter().find(|function| function.name == name).unwrap();
-            let probe = function.instructions.iter().position(|inst| inst.op == Op::PropInitialized)
-                .expect("typed property initialization probe");
+            let probe = function.instructions.iter().position(|inst| matches!(inst.op, Op::PropGetForWrite | Op::PropGet))
+                .expect("the fetch that refuses an uninitialized property");
             let receiver = function.instructions[probe].operands[0];
             let guard = function.instructions[..probe].iter().find(|inst| {
                 inst.immediate == Some(Immediate::RuntimeCall(RuntimeCallTarget::ExceptionGuardOwned))

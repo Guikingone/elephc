@@ -807,7 +807,10 @@ pub(super) fn magic_isset_alone(mode: PropertyFetchMode) -> bool {
 pub(super) fn magic_calls_get(mode: PropertyFetchMode) -> bool {
     matches!(
         mode,
-        PropertyFetchMode::Read | PropertyFetchMode::Coalesce | PropertyFetchMode::Empty
+        PropertyFetchMode::Read
+            | PropertyFetchMode::WriteFetch
+            | PropertyFetchMode::Coalesce
+            | PropertyFetchMode::Empty
     )
 }
 

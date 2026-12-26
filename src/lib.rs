@@ -95,6 +95,7 @@ mod randomizer_prelude;
 pub mod builtin_callable_prelude;
 mod invalid_callback_prelude;
 mod lazy_object_prelude;
+mod magic_guard_prelude;
 mod magic_call_prelude;
 pub mod static_ref_capture;
 /// Local Cargo source inputs shared by bridge discovery and integration-test builders.

@@ -1,0 +1,66 @@
+E Object
+(
+    [a] => 
+    [p] => Array
+        (
+            [a] => Array
+                (
+                    [b] => 1
+                )
+
+        )
+
+    [p2] => Array
+        (
+            [a] => 3
+        )
+
+)
+[Creation of dynamic property D::$l2 is deprecated]
+D Object
+(
+    [l] => Array
+        (
+            [a] => Array
+                (
+                    [b] => 1
+                )
+
+        )
+
+    [s] => 5
+    [l2] => Array
+        (
+            [a] => 3
+        )
+
+)
+E Object
+(
+    [a] => 
+    [p] => str
+    [p2] => 3
+)
+[Creation of dynamic property D::$s2 is deprecated]
+D Object
+(
+    [l] => Array
+        (
+        )
+
+    [s] => str
+    [s2] => 3
+)
+E Object
+(
+    [a] => 
+)
+D Object
+(
+    [l] => Array
+        (
+            [b] => 2
+        )
+
+    [s] => 5
+)

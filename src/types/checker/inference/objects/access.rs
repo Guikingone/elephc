@@ -344,6 +344,17 @@ impl Checker {
         }
     }
 
+    /// The type of a read that `__get()` answers.
+    ///
+    /// Inside a `__get()` the read may be the one php's recursion guard refuses, which answers
+    /// null whatever the accessor declares.
+    fn magic_get_read_type(&self, getter: &crate::types::FunctionSig) -> PhpType {
+        if self.current_method.as_deref().is_some_and(|method| method.eq_ignore_ascii_case("__get")) {
+            return PhpType::Mixed;
+        }
+        getter.return_type.clone()
+    }
+
     /// Resolves a property name against a known class's schema.
     ///
     /// Returns the property type after checking visibility, or errors on
@@ -452,7 +463,7 @@ impl Checker {
                     // class provides that hook.  Do not expose the private slot type: the
                     // caller observes the magic result, not the hidden storage.
                     if let Some(sig) = class_info.methods.get("__get") {
-                        return Ok(sig.return_type.clone());
+                        return Ok(self.magic_get_read_type(sig));
                     }
                     // `isset()`, `empty()` and `??` fetch in php's silent mode, which answers an
                     // inaccessible name as absent instead of raising. The runtime class may still
@@ -513,7 +524,7 @@ impl Checker {
                 {
                     return Ok(PhpType::Mixed);
                 }
-                return Ok(sig.return_type.clone());
+                return Ok(self.magic_get_read_type(sig));
             }
             if class_info.allow_dynamic_properties {
                 // PHP 8.2 #[\AllowDynamicProperties]: undeclared property

@@ -974,6 +974,21 @@ fn receiver_is_untyped_parameter(checker: &Checker, object: &Expr) -> bool {
     .unwrap_or(false)
 }
 
+impl Checker {
+    /// The receiver type a write through a RUNTIME property name is recorded with: `mixed` for an
+    /// untyped parameter, whose narrowed class is only what its first call site passes.
+    pub(in crate::types::checker) fn runtime_name_receiver_type(
+        &self,
+        object: &Expr,
+        inferred: &PhpType,
+    ) -> PhpType {
+        if receiver_is_untyped_parameter(self, object) {
+            return PhpType::Mixed;
+        }
+        inferred.clone()
+    }
+}
+
 /// Type-checks a local reference alias to a runtime-named declared property.
 ///
 /// A literal name selects one slot. A local whose value has a known string suffix selects only

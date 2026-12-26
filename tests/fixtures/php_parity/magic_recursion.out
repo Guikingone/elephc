@@ -1,0 +1,76 @@
+get q
+[2] Undefined property: A::$q @4
+NULL
+get q
+[2] Undefined property: A::$q @4
+NULL
+isset q
+isset q
+isset q
+isset q
+bool(false)
+bool(false)
+string(4) "dflt"
+bool(true)
+unset q
+unset q
+get p
+int(1)
+get u
+[2] Undefined property: A::$u @4
+NULL
+get t
+Typed property A::$t must not be accessed before initialization
+B q
+get q
+[2] Undefined property: B::$q @4
+NULL
+B z
+get z
+Cannot access private property B::$z 4
+#0 F(9): A->__get('z')
+#1 F(23): B->__get('z')
+#2 {main}
+S
+[2] Undefined property: S::$fixed @10
+S
+S
+[2] Undefined property: S::$fixed @10
+Si
+Si
+Si
+NULL
+NULL
+bool(false)
+bool(false)
+Su
+Su
+Su
+O h
+string(36) "Cannot access private property O::$h"
+O nope
+[2] Undefined property: O::$nope @12
+NULL
+E
+eq
+E
+eq
+M a
+M b
+[2] Undefined property: M::$a @15
+NULL
+R list
+[2] Undefined property: R::$list @16
+NULL
+[2] Undefined property: K::$q @17
+NULL
+direct
+get q
+get q
+[2] Undefined property: A::$q @4
+NULL
+isset q
+isset q
+bool(false)
+unset q
+unset q

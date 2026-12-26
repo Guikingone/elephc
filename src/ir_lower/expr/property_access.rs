@@ -1303,6 +1303,9 @@ fn lower_property_get_without_runtime_hooks(
     let reads_extern_cstr = op == Op::PropGet
         && result_type == PhpType::Str
         && extern_receiver_class(ctx, &ctx.builder.value_php_type(object.value)).is_some();
+    // A receiver unboxed from its variable is this read's own reference: an uninitialized property
+    // or a throwing accessor must release it on the way out.
+    let guarded = ctx.guard_owned_local_views(&[object], expr.span);
     let result = ctx.emit_value(
         op,
         vec![object.value],
@@ -1311,6 +1314,7 @@ fn lower_property_get_without_runtime_hooks(
         op.default_effects(),
         Some(expr.span),
     );
+    for receiver in guarded { ctx.unguard_call_argument(receiver, expr.span); }
     if ctx.compound_self_read.as_ref() == Some(expr) {
         ctx.builder.tag_last_instruction(crate::ir::PassOrigin::CompoundSelfRead);
     }
@@ -1407,6 +1411,7 @@ pub(super) fn lower_raw_property_get_from_value(
 ) -> LoweredValue {
     let data = ctx.intern_string(property);
     let result_type = property_get_result_type(ctx, object.value, property, Op::PropGet, expr);
+    let guarded = ctx.guard_owned_local_views(&[object], expr.span);
     let result = ctx.emit_value(
         Op::PropGet,
         vec![object.value],
@@ -1415,6 +1420,7 @@ pub(super) fn lower_raw_property_get_from_value(
         Op::PropGet.default_effects(),
         Some(expr.span),
     );
+    for receiver in guarded { ctx.unguard_call_argument(receiver, expr.span); }
     stabilize_borrowed_result_and_release_receiver(ctx, object, result, expr.span)
 }
 
@@ -1744,7 +1750,13 @@ pub(in crate::ir_lower) fn undeclared_read_may_hit_dynamic_storage(
 }
 
 /// Returns the normalized return type for a class `__get` magic property hook.
+///
+/// Inside a `__get()` the read may be the one php's recursion guard refuses, which answers null
+/// whatever the accessor declares.
 pub(super) fn magic_get_result_type(ctx: &LoweringContext<'_, '_>, class_name: &str) -> Option<PhpType> {
+    if ctx.owner_name().rsplit_once("::").is_some_and(|(_, method)| php_symbol_key(method) == "__get") {
+        return class_method_signature(ctx, class_name, &php_symbol_key("__get")).map(|_| PhpType::Mixed);
+    }
     class_method_signature(ctx, class_name, &php_symbol_key("__get"))
         .map(|signature| normalize_value_php_type(signature.return_type.clone()))
 }
@@ -2131,6 +2143,14 @@ pub(super) fn lower_dynamic_property_get(ctx: &mut LoweringContext<'_, '_>, obje
     lower_dynamic_property_fetch(ctx, object, property, PropertyFetchMode::Read, expr)
 }
 
+/// Fetches the container a runtime-named property holds for a write into it; a class with dynamic
+/// properties gets the missing one first, so the write reaches the object.
+pub(crate) fn lower_dynamic_property_write_fetch(
+    ctx: &mut LoweringContext<'_, '_>, object: &Expr, property: &Expr, expr: &Expr,
+) -> LoweredValue {
+    lower_dynamic_property_fetch(ctx, object, property, PropertyFetchMode::WriteFetch, expr)
+}
+
 /// Lowers a dynamic property fetch in php's read or silent-probe mode.
 pub(super) fn lower_dynamic_property_fetch(
     ctx: &mut LoweringContext<'_, '_>,
@@ -2141,7 +2161,7 @@ pub(super) fn lower_dynamic_property_fetch(
 ) -> LoweredValue {
     // A runtime name on CData reads a C field through the prelude's place view; the generic
     // dynamic ladder treats CData as an object with no declared slot and answers null.
-    if mode == PropertyFetchMode::Read
+    if mode.is_read()
         && !matches!(property.kind, ExprKind::StringLiteral(_))
         && matches!(
             super::array_cast_source::array_cast_source_type_for_ir(ctx, object).codegen_repr(),
@@ -2309,7 +2329,7 @@ fn lower_dynamic_property_fetch_without_native(
     ctx: &mut LoweringContext<'_, '_>, object: LoweredValue, property: LoweredValue,
     result_type: PhpType, mode: PropertyFetchMode, expr: &Expr,
 ) -> LoweredValue {
-    if mode == PropertyFetchMode::Read {
+    if mode.is_read() {
         if let Some(value) = runtime_hooks::lower_dynamic(ctx, object, property, expr) { return value; }
     }
     lower_dynamic_property_fetch_without_runtime_hooks(ctx, object, property, result_type, mode, expr)
@@ -2352,7 +2372,7 @@ fn lower_dynamic_property_fetch_without_runtime_hooks(
         vec![object.value, property.value],
         Some(Immediate::PropertyFetchMode(mode)),
         result_type,
-        Op::DynamicPropGet.default_effects() | if mode == PropertyFetchMode::QuietRead {
+        Op::DynamicPropGet.default_effects() | if matches!(mode, PropertyFetchMode::QuietRead | PropertyFetchMode::WriteFetch) {
             crate::ir::Effects::WRITES_HEAP | crate::ir::Effects::ALLOC_HEAP | crate::ir::Effects::REFCOUNT_OP
         } else { crate::ir::Effects::PURE },
         Some(expr.span),
@@ -2589,38 +2609,18 @@ pub(super) fn dynamic_property_get_result_type(
             PhpType::Mixed
         };
     }
-    let Some(class_info) = ctx.classes.get(normalized) else {
+    if !ctx.classes.contains_key(normalized) {
         return fallback_expr_type(expr);
-    };
-    // A class with a per-instance property hash can answer a name no declaration mentions, so the
-    // declared-slot union below would describe the wrong storage: the hash holds boxed `mixed`.
-    // Reading the union type instead re-interpreted a boxed cell as the single declared slot type,
-    // which printed the null sentinel as an int for `clone($plain, ["zz" => "x"])`.
-    // A name this scope resolves to a DYNAMIC property is dropped from the backend's declared-slot
-    // ladder, so the runtime name can miss and answer php `null`. Typing the read from the
-    // remaining declared slots printed the backend's own miss sentinel as an ordinary value.
-    if class_info.dynamic_property_hash_is_name_addressable()
-        || class_runtime_name_read_can_miss(ctx, normalized)
-    {
-        return if nullable {
-            nullable_result_type(PhpType::Mixed)
-        } else {
-            PhpType::Mixed
-        };
     }
-    let members = class_info
-        .properties
-        .iter()
-        .map(|(_, property_ty)| {
-            let property_ty = normalize_value_php_type(property_ty.clone());
-            if nullable {
-                nullable_result_type(property_ty)
-            } else {
-                property_ty
-            }
-        })
-        .collect::<Vec<_>>();
-    normalize_union_members(members).unwrap_or_else(|| fallback_expr_type(expr))
+    // A name known only at run time can always miss every declared slot, and php then answers null
+    // (or the class's `__get()`, or its dynamic properties). Typing the read from the declared
+    // slots printed the backend's miss sentinel as an ordinary value, or had no way to express
+    // the null at all (a class whose only property is a string).
+    if nullable {
+        nullable_result_type(PhpType::Mixed)
+    } else {
+        PhpType::Mixed
+    }
 }
 
 /// Returns whether php resolves `property` on `class_name` to a DYNAMIC property in this scope.
@@ -2662,31 +2662,6 @@ pub(super) fn property_name_is_inaccessible_in_scope(
         ),
         crate::types::PropertyNameResolution::Inaccessible(_)
     )
-}
-
-/// Returns whether a RUNTIME name on `class_name` can miss every slot the backend will dispatch.
-///
-/// A name this scope resolves to a dynamic property answers from the per-instance hash, and one
-/// php refuses is dropped from a silent probe's ladder. Both reach the ladder's miss arm, whose
-/// answer is php `null`, so a result type built only from the remaining declared slots would
-/// describe storage the read never produced.
-fn class_runtime_name_read_can_miss(ctx: &LoweringContext<'_, '_>, class_name: &str) -> bool {
-    let normalized = class_name.trim_start_matches('\\');
-    let Some(class_info) = ctx.classes.get(normalized) else {
-        return false;
-    };
-    class_info.properties.iter().any(|(name, _)| {
-        !matches!(
-            crate::types::resolve_property_name(
-                ctx.classes,
-                normalized,
-                name,
-                ctx.current_class.as_deref(),
-            ),
-            crate::types::PropertyNameResolution::Visible
-                | crate::types::PropertyNameResolution::ScopePrivate { .. }
-        )
-    })
 }
 
 /// Returns true when the normalized class name refers to PHP's builtin stdClass.

@@ -1990,9 +1990,8 @@ pub(super) fn lower_runtime_allow_dynamic_prop_get(
         name_offset + 8,
     );
     abi::emit_call_label(ctx.emitter, "__rt_hash_get");
-    // Released before the found test so the branch reads freshly computed flags on every target.
-    abi::emit_release_temporary_stack(ctx.emitter, frame_bytes);
     abi::emit_branch_if_int_result_zero(ctx.emitter, &miss_label);
+    abi::emit_release_temporary_stack(ctx.emitter, frame_bytes);
     match target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction("mov x0, x1");                              // return the boxed Mixed cell stored in the hash entry
@@ -2005,7 +2004,20 @@ pub(super) fn lower_runtime_allow_dynamic_prop_get(
     abi::emit_incref_if_refcounted(ctx.emitter, &PhpType::Mixed);
     abi::emit_jump(ctx.emitter, &done_label);
     ctx.emitter.label(&miss_label);
-    emit_boxed_null(ctx);
+    let stacked_pair = (receiver_offset, name_offset, frame_bytes) == (16, 0, 32);
+    if stacked_pair && property_fetch_mode(inst) == PropertyFetchMode::WriteFetch {
+        // The write that follows goes through this cell, so the property must hold it.
+        super::named_property_writes::emit_table_flagged_creation_deprecation(
+            ctx, hash_offset, inst.span.map_or(0, |span| span.line),
+        )?;
+        super::unset_property_reads::create_null(ctx, hash_offset);
+    } else {
+        if stacked_pair {
+            super::dynamic_property_read_resolution::emit_runtime_name_miss_warning(ctx, inst);
+        }
+        abi::emit_release_temporary_stack(ctx.emitter, frame_bytes);
+        emit_boxed_null(ctx);
+    }
     ctx.emitter.label(&done_label);
     cast_loaded_mixed_pointer_to_result(ctx, &inst.result_php_type.codegen_repr())
 }

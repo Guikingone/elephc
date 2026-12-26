@@ -78,7 +78,7 @@ pub fn emit_trace_cursor(emitter: &mut Emitter) {
     abi::emit_jump(emitter, "__rt_trace_record_check");
     emitter.label_global("__rt_trace_next_record");
     abi::emit_load_from_address(emitter, record, record, 0);
-    emitter.label("__rt_trace_record_check");
+    emitter.label_shared("__rt_trace_record_check");
     if arm {
         emitter.instruction("cbnz x0, __rt_trace_record_done");                 // a record of this stack
     } else {

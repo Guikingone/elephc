@@ -147,7 +147,8 @@ pub(super) fn lower_interface_adapter(
         &signature.params, None, false, Default::default(), Default::default(), None,
         module.source_path.clone(), None, module.web,
     );
-    debug_assert!(closures.is_empty(), "interface defaults must not create closures");
+    // A forwarded default can only generate throwing thunks for arguments its parameter refuses.
+    super::add_closures(module, closures);
     function
 }
 

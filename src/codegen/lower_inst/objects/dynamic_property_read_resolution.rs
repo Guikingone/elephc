@@ -370,18 +370,14 @@ pub(super) fn lower_runtime_dynamic_stdclass_prop_get(
     property_value: ValueId,
 ) -> Result<()> {
     ensure_runtime_dynamic_property_name(ctx, property_value, inst)?;
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            ctx.load_value_to_reg(object, "x0")?;
-            ctx.load_string_value_to_regs(property_value, "x1", "x2")?;
-        }
-        Arch::X86_64 => {
-            ctx.load_value_to_reg(object, "rdi")?;
-            ctx.load_string_value_to_regs(property_value, "rsi", "rdx")?;
-        }
-    }
-    abi::emit_call_label(ctx.emitter, "__rt_stdclass_get");
-    cast_loaded_mixed_pointer_to_result(ctx, &inst.result_php_type.codegen_repr())?;
+    let object_reg = abi::int_result_reg(ctx.emitter);
+    ctx.load_value_to_reg(object, object_reg)?;
+    abi::emit_push_reg(ctx.emitter, object_reg);
+    let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    ctx.load_string_value_to_regs(property_value, ptr_reg, len_reg)?;
+    abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
+    emit_runtime_stdclass_get_for_stacked_name(ctx, inst, 16, 0)?;
+    abi::emit_release_temporary_stack(ctx.emitter, 32);
     store_if_result(ctx, inst)
 }
 
@@ -490,6 +486,7 @@ pub(super) fn lower_runtime_dynamic_declared_prop_get(
                     lower_runtime_allow_dynamic_prop_get(ctx, inst, *hash_offset, 16, 0, 32)
                 }
                 _ => {
+                    emit_runtime_name_miss_warning(ctx, inst);
                     abi::emit_release_temporary_stack(ctx.emitter, 32);
                     emit_dynamic_property_miss_result(ctx, inst);
                     Ok(())
@@ -497,6 +494,7 @@ pub(super) fn lower_runtime_dynamic_declared_prop_get(
             },
         )?,
         None => {
+            emit_runtime_name_miss_warning(ctx, inst);
             abi::emit_release_temporary_stack(ctx.emitter, 32);
             emit_dynamic_property_miss_result(ctx, inst);
         }
@@ -784,6 +782,20 @@ pub(super) fn materialize_loaded_property_result(
         }
         _ => Ok(()),
     }
+}
+
+/// Emits php's `Undefined property` warning for a value read by a runtime name nothing answered.
+///
+/// The name is still stacked at offset 0 and the receiver at 16. Silent probes emit nothing.
+pub(super) fn emit_runtime_name_miss_warning(ctx: &mut FunctionContext<'_>, inst: &Instruction) {
+    if warns_on_runtime_name_miss(inst) {
+        super::dyn_prop_rows::emit_row_undefined_property_warning(ctx);
+    }
+}
+
+/// Whether `inst` reads the value of a property by name, so a name nothing answers is reported.
+pub(super) fn warns_on_runtime_name_miss(inst: &Instruction) -> bool {
+    inst.op == Op::DynamicPropGet && property_fetch_mode(inst) == PropertyFetchMode::Read
 }
 
 /// Emits a PHP null value for a dynamic property lookup that matched no declared slot.

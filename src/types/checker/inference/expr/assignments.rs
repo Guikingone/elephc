@@ -226,7 +226,7 @@ impl Checker {
         // name to a distinct dynamic property. The backend dispatches both answers per runtime
         // class, so every admitted receiver shape records the reachable class subtree for hash
         // reservation. See `crate::types::checker::scope_dynamic_storage`.
-        let receiver_ty = obj_ty.clone();
+        let receiver_ty = self.runtime_name_receiver_type(object, &obj_ty);
         crate::types::checker::scope_dynamic_storage::record_scope_dynamic_runtime_name_receiver_mutation(
             self,
             &receiver_ty,

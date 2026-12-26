@@ -121,6 +121,15 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext<'_, '_>, name: &str, value:
                 .then(|| crate::ir_lower::expr::lower_array_access_quietly(ctx, value))
                 .flatten()
         })
+        .or_else(|| match &value.kind {
+            // The root of an append through a runtime property name is fetched for writing.
+            ExprKind::DynamicPropertyAccess { object, property }
+                if name.starts_with(crate::parser::ast::DYNAMIC_ROOT_TEMP_PREFIX) =>
+            {
+                Some(crate::ir_lower::expr::lower_dynamic_property_write_fetch(ctx, object, property, value))
+            }
+            _ => None,
+        })
         .unwrap_or_else(|| lower_expr(ctx, value));
     if ctx.builder.insertion_block_is_terminated() {
         return;

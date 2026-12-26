@@ -134,8 +134,11 @@ pub(super) fn lower_dynamic_prop_get_nonnull(
     if property_fetch_mode(inst) == PropertyFetchMode::QuietRead {
         return super::unset_property_reads::lower(ctx, inst, object, property_value);
     }
-    if let Some(property) = const_string_operand(ctx, property_value)? {
-        return lower_const_dynamic_prop_get(ctx, object, property, inst);
+    // A fetch for writing creates the property it does not find, which the runtime-name ladders do.
+    if property_fetch_mode(inst) != PropertyFetchMode::WriteFetch {
+        if let Some(property) = const_string_operand(ctx, property_value)? {
+            return lower_const_dynamic_prop_get(ctx, object, property, inst);
+        }
     }
     if matches!(
         ctx.value_php_type(object)?.codegen_repr(),
@@ -1006,8 +1009,8 @@ pub(super) fn lower_runtime_dynamic_mixed_prop_get(
     abi::emit_jump(ctx.emitter, &done_label);
 
     ctx.emitter.label(&miss_label);
-    abi::emit_release_temporary_stack(ctx.emitter, 32);
     if eval_fallback {
+        abi::emit_release_temporary_stack(ctx.emitter, 32);
         let native_miss_label = ctx.next_label("mixed_dyn_prop_get_miss_native");
         builtins::lower_eval_owner_mixed_dynamic_property_get(
             ctx,
@@ -1017,7 +1020,16 @@ pub(super) fn lower_runtime_dynamic_mixed_prop_get(
             &eval_done_label,
         )?;
         ctx.emitter.label(&native_miss_label);
+        // The eval probe released the ladder's block: stack the receiver and name again.
+        ctx.load_value_to_reg(object, abi::int_result_reg(ctx.emitter))?;
+        abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+        push_mixed_unboxed_object_payload(ctx);
+        let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+        ctx.load_string_value_to_regs(property_value, ptr_reg, len_reg)?;
+        abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
     }
+    super::dynamic_property_read_resolution::emit_runtime_name_miss_warning(ctx, inst);
+    abi::emit_release_temporary_stack(ctx.emitter, 32);
     emit_dynamic_property_miss_result(ctx, inst);
     abi::emit_jump(ctx.emitter, &done_label);
 
