@@ -75,7 +75,10 @@ use crate::codegen::data_section::DataSection;
 use crate::codegen::emit::Emitter;
 use crate::codegen::platform::Arch;
 use crate::ir::Module;
-use crate::names::{enum_case_symbol, join_php_symbol};
+use crate::codegen_support::enum_symbols::{
+    enum_case_init_symbol, enum_init_all_symbol, materializer_symbol_for,
+};
+use crate::names::enum_case_symbol;
 use crate::types::{ClassInfo, EnumCaseInfo, EnumCaseValue, EnumInfo};
 
 use super::context::FunctionContext;
@@ -105,22 +108,6 @@ const X86_64_SAVED: [&str; 9] = [
     "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
 ];
 
-/// Returns the materializer symbol for one enum case of a PURE enum.
-///
-/// Format: `_enum_init_<enum>_<case>`. Uses the same injective `join_php_symbol()` encoding as
-/// `enum_case_symbol()` so the two symbols always agree on how a name was escaped.
-fn enum_case_init_symbol(enum_name: &str, case_name: &str) -> String {
-    join_php_symbol("_enum_init", &[enum_name, case_name])
-}
-
-/// Returns the whole-enum materializer symbol used by BACKED enums.
-///
-/// Format: `_enum_init_all_<enum>_<first_case>` — derived from the first case so it needs no
-/// separate mangling helper and cannot collide with a per-case symbol.
-fn enum_init_all_symbol(enum_name: &str, first_case: &str) -> String {
-    join_php_symbol("_enum_init_all", &[enum_name, first_case])
-}
-
 /// Returns the materializer to call before reading `enum_name::case_name`, or
 /// `None` when the enum has no runtime class shape (nothing can be materialized).
 ///
@@ -133,20 +120,6 @@ fn materializer_symbol(module: &Module, enum_name: &str, case_name: &str) -> Opt
     }
     module.class_infos.get(enum_name)?;
     Some(materializer_symbol_for(enum_info, enum_name, case_name))
-}
-
-/// Returns the materializer symbol for a case of an enum already known to exist.
-fn materializer_symbol_for(enum_info: &EnumInfo, enum_name: &str, case_name: &str) -> String {
-    if enum_info.backing_type.is_some() {
-        let first = enum_info
-            .cases
-            .first()
-            .map(|case| case.name.as_str())
-            .unwrap_or(case_name);
-        enum_init_all_symbol(enum_name, first)
-    } else {
-        enum_case_init_symbol(enum_name, case_name)
-    }
 }
 
 /// Emits the guarded lazy read of one enum case singleton into the integer result

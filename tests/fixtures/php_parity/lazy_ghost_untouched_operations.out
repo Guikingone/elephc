@@ -1,0 +1,28 @@
+id lazy
+author lazy
+int(4)
+cast lazy
+bool(true)
+postcast lazy
+oid lazy
+bool(false)
+bool(true)
+string(1) "U"
+string(1) "U"
+bool(true)
+bool(false)
+bool(true)
+ops lazy
+weak lazy
+call lazy
+spread lazy
+96
+serialize lazy
+clonepost lazy
+exists lazy
+objparam lazy
+inarr lazy
+int(4)
+getId lazy
+[load]string(4) "jane"
+name INIT

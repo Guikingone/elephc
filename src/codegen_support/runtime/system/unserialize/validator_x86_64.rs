@@ -105,6 +105,8 @@ pub(super) fn emit(emitter: &mut Emitter) {
     emitter.instruction("je __rt_unser_validate_object_x");                     // recurse over the object properties
     emitter.instruction("cmp r8d, 67");                                         // C uses the same class and counted envelope
     emitter.instruction("je __rt_unser_validate_object_x");                     // bound its opaque body before any callback
+    emitter.instruction("cmp r8d, 69");                                         // enum-case marker (E)?
+    emitter.instruction("je __rt_unser_validate_enum_x");                       // validate the enum case
     emitter.instruction("cmp r8d, 114");                                        // back-reference marker (r)?
     emitter.instruction("je __rt_unser_validate_ref_x");                        // validate the back-reference index
     emitter.instruction("cmp r8d, 82");                                         // by-reference marker (R)?
@@ -394,6 +396,63 @@ pub(super) fn emit(emitter: &mut Emitter) {
     emitter.instruction("jne __rt_unser_validate_at_fail_x");                   // body must end exactly at the brace
     emitter.instruction("add rdx, 1");                                          // position after complete container
     emitter.instruction("jmp __rt_unser_validate_at_ok_x");                     // container fully bounded
+
+    emitter.label("__rt_unser_validate_enum_x");
+    emitter.instruction("lea r8, [rsi + 1]");                                   // colon after E
+    emitter.instruction("cmp r8, rdx");                                         // is the colon in bounds?
+    emitter.instruction("mov rdx, rsi");                                        // an unreadable envelope fails at its start
+    emitter.instruction("jae __rt_unser_validate_at_fail_x");                   // truncated enum envelope
+    emitter.instruction("cmp BYTE PTR [rdi + r8], 58");                         // exact colon
+    emitter.instruction("jne __rt_unser_validate_at_fail_x");                   // E must be followed by a colon
+    emitter.instruction("lea rsi, [r8 + 1]");                                   // first length digit
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 24]");                       // source end
+    emitter.instruction("mov ecx, 58");                                         // length delimiter
+    emitter.instruction("call __rt_unser_validate_uint");                       // parse the declared name length
+    emitter.instruction("mov r11, rsi");                                        // declared name length
+    emitter.instruction("lea r8, [rdx + 1]");                                   // opening quote position
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                       // an unreadable envelope fails at its start
+    emitter.instruction("test rax, rax");                                       // did the length validate?
+    emitter.instruction("jz __rt_unser_validate_at_fail_x");                    // malformed length field
+    emitter.instruction("mov r9, QWORD PTR [rbp - 24]");                        // source end
+    emitter.instruction("cmp r8, r9");                                          // is the opening quote in bounds?
+    emitter.instruction("jae __rt_unser_validate_at_fail_x");                   // truncated before the opening quote
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // source base after the helper call
+    emitter.instruction("cmp BYTE PTR [rdi + r8], 34");                         // exact opening quote
+    emitter.instruction("jne __rt_unser_validate_at_fail_x");                   // the name must be quoted
+    emitter.instruction("add r8, 1");                                           // first byte of the name
+    emitter.instruction("add rdx, 2");                                          // php reports a wrong length at the length itself
+    emitter.instruction("test r11, r11");                                       // an empty name is no enum case
+    emitter.instruction("jz __rt_unser_validate_at_fail_x");                    // refuse it
+    emitter.instruction("mov r10, r9");                                         // source end
+    emitter.instruction("sub r10, r8");                                         // bytes left after the opening quote
+    emitter.instruction("cmp r11, r10");                                        // does the declared name fit?
+    emitter.instruction("ja __rt_unser_validate_at_fail_x");                    // declared length overruns the source
+    emitter.instruction("lea r10, [rdi + r8]");                                 // address of the name
+    emitter.instruction("add r8, r11");                                         // closing quote position
+    emitter.instruction("mov rdx, r8");                                         // report the closing-quote cursor on failure
+    emitter.instruction("cmp r8, r9");                                          // closing quote must be in bounds
+    emitter.instruction("jae __rt_unser_validate_at_fail_x");                   // the name ends the source
+    emitter.instruction("cmp BYTE PTR [rdi + r8], 34");                         // exact closing quote
+    emitter.instruction("jne __rt_unser_validate_at_fail_x");                   // the name must end at the declared length
+    emitter.instruction("add r8, 1");                                           // terminator position
+    emitter.instruction("mov rdx, r8");                                         // report the missing-semicolon cursor
+    emitter.instruction("cmp r8, r9");                                          // terminator must be in bounds
+    emitter.instruction("jae __rt_unser_validate_at_fail_x");                   // the quote ends the source
+    emitter.instruction("cmp BYTE PTR [rdi + r8], 59");                         // terminating semicolon
+    emitter.instruction("jne __rt_unser_validate_at_fail_x");                   // unterminated enum record
+    emitter.instruction("add r8, 1");                                           // position after the record
+    emitter.instruction("mov QWORD PTR [rbp - 40], r8");                        // keep it across the lookup
+    emitter.instruction("mov rdi, r10");                                        // the name
+    emitter.instruction("mov rsi, r11");                                        // and its length
+    emitter.instruction("xor edx, edx");                                        // check only: nothing is created before the whole source is valid
+    emitter.instruction("call __rt_unser_enum_resolve");                        // does it name a case? warns like php when not
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 40]");                       // position after the record
+    emitter.instruction("test rax, rax");                                       // a known case?
+    emitter.instruction("jz __rt_unser_validate_at_ok_x");                      // it is fully bounded
+    emitter.instruction("cmp rax, 1");                                          // does php report this failure at the record's start?
+    emitter.instruction("jne __rt_unser_validate_at_fail_x");                   // an unknown constant is reported past the record
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                       // the record's start
+    emitter.instruction("jmp __rt_unser_validate_at_fail_x");                   // report the failure
 
     emitter.label("__rt_unser_validate_ref_x");
     emitter.instruction("lea r8, [rsi + 1]");                                   // colon after r/R

@@ -270,6 +270,18 @@ pub(crate) const SERIALIZABLE_RESULT_SUFFIX: &str = "::serialize() must return a
 /// creates the object or decodes its body, and names the class as declared rather than as the
 /// wire spells it: `Unserialization of 'ReflectionClass' is not allowed`.
 pub(crate) const UNSERIALIZATION_DENIED_PREFIX: &str = "Unserialization of '";
+/// Prefix of PHP's Error for an `O:` envelope that names an enum.
+pub(crate) const ENUM_INSTANTIATION_PREFIX: &str = "Cannot instantiate enum ";
+/// Pieces of the warnings `unserialize()` raises for an `E:` envelope it cannot resolve.
+pub(crate) const UNSER_ENUM_WARNING: &str = "Warning: unserialize(): ";
+pub(crate) const UNSER_ENUM_INVALID: &str = "Warning: unserialize(): Invalid enum name '";
+pub(crate) const UNSER_ENUM_NO_COLON: &str = "' (missing colon)\n";
+pub(crate) const UNSER_ENUM_CLASS: &str = "Warning: unserialize(): Class '";
+pub(crate) const UNSER_ENUM_NOT_FOUND: &str = "' not found\n";
+pub(crate) const UNSER_ENUM_NOT_ENUM: &str = "' is not an enum\n";
+pub(crate) const UNSER_ENUM_UNDEFINED: &str = "Warning: unserialize(): Undefined constant ";
+pub(crate) const UNSER_ENUM_SEPARATOR: &str = "::";
+pub(crate) const UNSER_ENUM_NOT_CASE: &str = " is not an enum case\n";
 /// PHP spelling of the class a Closure value reports when `serialize()` refuses it.
 pub(crate) const CLOSURE_CLASS_NAME: &str = "Closure";
 /// The builtin classes elephc registers (natively or through a prelude) that PHP refuses to

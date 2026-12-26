@@ -1,0 +1,28 @@
+9object(U)#3 (2) {
+  ["b"]=>
+  int(2)
+  ["s"]=>
+  string(1) "x"
+}
+array(2) {
+  ["b"]=>
+  int(2)
+  ["s"]=>
+  string(1) "x"
+}
+U Object
+(
+    [b] => 2
+    [s] => x
+)
+object(U)#3 (0) {
+  ["b"]=>
+  uninitialized(int)
+}
+array(0) {
+}
+U Object
+(
+)
+0{}O:1:"U":0:{}\U::__set_state(array(
+))

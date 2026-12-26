@@ -495,7 +495,7 @@ pub(super) fn guard_scalar_param(
         (GuardSource::Recorded(arg_span), Some((all, failing)))
             if !release_on_refusal && also_release.is_empty() && !is_internal_uri_callee(&callable) =>
         {
-            super::call_arg_coercion::argument_declaration_span_at(ctx, arg_span).and_then(|decl| {
+            super::call_arg_coercion::argument_declaration_span_at(ctx, arg_span, index).and_then(|decl| {
                 let (callee_label, _) = prefix.split_once("(): ")?;
                 let tail = suffix.strip_prefix(" given")?.to_string();
                 let thunk = super::definite_argument_errors::register_runtime_type_binding_thunk(

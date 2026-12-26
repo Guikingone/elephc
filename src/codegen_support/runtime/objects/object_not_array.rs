@@ -33,7 +33,7 @@ use crate::codegen_support::platform::Arch;
 use crate::codegen_support::runtime::data::{
     BUFFER_VALUE_NAME, BUFFER_VALUE_PREFIX, BUFFER_VALUE_SUFFIX, PACKED_FIELD_PREFIX, PACKED_FIELD_SEPARATOR, PACKED_VALUE_NAME, OBJECT_NOT_ARRAY_PREFIX,
     OBJECT_NOT_ARRAY_SUFFIX, SERIALIZATION_DENIED_PREFIX,
-    SERIALIZATION_DENIED_SUFFIX, SERIALIZABLE_RESULT_SUFFIX, UNSERIALIZATION_DENIED_PREFIX,
+    ENUM_INSTANTIATION_PREFIX, SERIALIZATION_DENIED_SUFFIX, SERIALIZABLE_RESULT_SUFFIX, UNSERIALIZATION_DENIED_PREFIX,
 };
 use crate::codegen_support::sentinels::{
     emit_throwable_creation_line_from_call_site, x86_64_heap_kind_word,
@@ -138,6 +138,20 @@ const UNSERIALIZATION_DENIED: ClassNamedThrow = ClassNamedThrow {
     suffix_len: SERIALIZATION_DENIED_SUFFIX.len(),
     class_id_symbol: "_spl_exception_class_id",
     what: "unserialization-denied Exception",
+    frame_name: None,
+};
+
+/// PHP refuses an `O:` envelope naming an enum when it would create the object.
+const ENUM_INSTANTIATION: ClassNamedThrow = ClassNamedThrow {
+    label: None,
+    name_label: Some("__rt_throw_enum_instantiation_name"),
+    local: "__rt_enum_instantiation",
+    prefix_symbol: "_enum_instantiation_prefix",
+    prefix_len: ENUM_INSTANTIATION_PREFIX.len(),
+    suffix_symbol: "_serialization_denied_suffix",
+    suffix_len: 0,
+    class_id_symbol: "_spl_error_class_id",
+    what: "enum-instantiation Error",
     frame_name: None,
 };
 
@@ -260,9 +274,11 @@ pub fn emit_throw_serialization_denied(emitter: &mut Emitter) {
 }
 
 /// Emits `__rt_throw_unserialization_denied_name`. Input: the class name pair (AArch64 `x1`/`x2`,
-/// x86_64 `rax`/`rdx`): `unserialize()` refuses a class before it creates any object.
+/// x86_64 `rax`/`rdx`): `unserialize()` refuses a class before it creates any object. Also emits
+/// `__rt_throw_enum_instantiation_name`, the Error for an object envelope naming an enum.
 pub fn emit_throw_unserialization_denied(emitter: &mut Emitter) {
     emit_class_named_throw(emitter, &UNSERIALIZATION_DENIED);
+    emit_class_named_throw(emitter, &ENUM_INSTANTIATION);
 }
 
 /// Dispatches to the target-specific emitter for one class-named throw helper.

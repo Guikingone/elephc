@@ -86,6 +86,12 @@ thread_local! {
     static ENABLED: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Whether a trace must not name this function: php initializes a lazy object from the access
+/// itself, without a call. `FORCE` stands for `ReflectionClass::initializeLazyObject()` instead.
+pub(crate) fn is_invisible(function: &str) -> bool {
+    [TOUCH, INITIALIZE, RUN].contains(&function)
+}
+
 /// Whether the program being compiled on this thread can hold a lazy object. Lowering and codegen
 /// ask the module for [`TOUCH`] instead: codegen runs on worker threads.
 pub(crate) fn enabled() -> bool {

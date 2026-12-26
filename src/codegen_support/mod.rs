@@ -27,6 +27,7 @@ mod emitted_classes;
 pub(crate) mod curl;
 pub(crate) mod backtrace_tail;
 pub(crate) mod emit;
+pub(crate) mod enum_symbols;
 pub(crate) mod fd_tables;
 pub(crate) mod hash_crypto;
 pub(crate) mod iconv_bridge;

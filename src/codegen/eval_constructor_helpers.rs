@@ -884,12 +884,7 @@ fn emit_aarch64_builtin_throwable_previous_arg(
     emitter.instruction(&format!("b.eq {}", success_label));                    // keep the default raw null previous pointer
     emitter.instruction("cmp x0, #6");                                          // runtime tag 6 means the previous argument is an object
     emitter.instruction(&format!("b.ne {}", fail_label));                       // reject malformed non-object previous arguments
-    emitter.instruction("ldr x9, [sp, #16]");                                   // inspect the actual receiver allocated by AOT or the by-name eval bridge
-    emitter.instruction("ldr x10, [x9, #-8]");                                  // recover the heap kind independently of the PHP class id
-    emitter.instruction("and x10, x10, #0xff");                                 // discard collector and ownership flags
-    emitter.instruction("cmp x10, #6");                                         // only compact Throwable payloads own a raw previous pointer
-    emitter.instruction("ldr x0, [x29, #-16]");                                 // ordinary objects retain the nullable property's Mixed argument cell
-    emitter.instruction("csel x0, x1, x0, eq");                                 // compact objects instead retain the unboxed previous object
+    emitter.instruction("ldr x0, [x29, #-16]");                                 // the nullable property owns the argument's Mixed cell
     abi::emit_call_label(emitter, "__rt_incref");
     emitter.instruction("ldr x9, [sp, #16]");                                   // reload the receiver after retaining its previous owner
     emitter.instruction(&format!("str x0, [x9, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // store the previous owner in the representation its reader and cleanup expect
@@ -913,12 +908,7 @@ fn emit_x86_64_builtin_throwable_previous_arg(
     emitter.instruction(&format!("je {}", success_label));                      // keep the default raw null previous pointer
     emitter.instruction("cmp rax, 6");                                          // runtime tag 6 means the previous argument is an object
     emitter.instruction(&format!("jne {}", fail_label));                        // reject malformed non-object previous arguments
-    emitter.instruction("mov r11, QWORD PTR [rbp - 24]");                       // inspect the receiver allocated by AOT or the by-name eval bridge
-    emitter.instruction("mov r10, QWORD PTR [r11 - 8]");                        // recover the actual heap layout independently of the PHP class id
-    emitter.instruction("and r10, 0xff");                                       // discard the heap marker and collector flags
-    emitter.instruction("cmp r10, 6");                                          // compact Throwable payloads own raw previous pointers
-    emitter.instruction("mov rax, QWORD PTR [rbp - 40]");                       // ordinary objects retain the nullable property's Mixed argument cell
-    emitter.instruction("cmove rax, rdi");                                      // compact objects instead retain the unboxed previous object
+    emitter.instruction("mov rax, QWORD PTR [rbp - 40]");                       // the nullable property owns the argument's Mixed cell
     abi::emit_call_label(emitter, "__rt_incref");
     emitter.instruction("mov r11, QWORD PTR [rbp - 24]");                       // reload the receiver after retaining its previous owner
     emitter.instruction(&format!("mov QWORD PTR [r11 + {}], rax", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // store the previous owner in its reader and cleanup representation

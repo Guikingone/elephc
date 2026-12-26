@@ -32,7 +32,9 @@ use super::{
     UNSER_ALLOWED_CLASSES_POLICY_PREFIX, UNSER_OBJECT_STRING_ERROR_PREFIX,
     UNSER_OBJECT_STRING_ERROR_SUFFIX, UNSER_OPTIONS_TYPE_PREFIX, UNSER_PROPERTY_ASSIGN_PREFIX,
     UNSER_TYPE_GIVEN_SUFFIX, UNSER_ERROR_PREFIX, UNSER_ERROR_OF, UNSER_ERROR_BYTES_IN,
-    UNSER_ERROR_NEWLINE,
+    UNSER_ERROR_NEWLINE, ENUM_INSTANTIATION_PREFIX, UNSER_ENUM_WARNING, UNSER_ENUM_INVALID, UNSER_ENUM_NO_COLON,
+    UNSER_ENUM_CLASS, UNSER_ENUM_NOT_FOUND, UNSER_ENUM_NOT_ENUM, UNSER_ENUM_UNDEFINED, UNSER_ENUM_SEPARATOR,
+    UNSER_ENUM_NOT_CASE,
 };
 use super::super::system;
 use crate::codegen_support::data_section::{comm_directive, comm_directive_aligned};
@@ -231,6 +233,16 @@ pub(crate) fn emit_runtime_data_fixed(
         ("_unser_error_of", UNSER_ERROR_OF),
         ("_unser_error_bytes_in", UNSER_ERROR_BYTES_IN),
         ("_unser_error_newline", UNSER_ERROR_NEWLINE),
+        ("_enum_instantiation_prefix", ENUM_INSTANTIATION_PREFIX),
+        ("_unser_enum_warning", UNSER_ENUM_WARNING),
+        ("_unser_enum_invalid", UNSER_ENUM_INVALID),
+        ("_unser_enum_no_colon", UNSER_ENUM_NO_COLON),
+        ("_unser_enum_class", UNSER_ENUM_CLASS),
+        ("_unser_enum_not_found", UNSER_ENUM_NOT_FOUND),
+        ("_unser_enum_not_enum", UNSER_ENUM_NOT_ENUM),
+        ("_unser_enum_undefined", UNSER_ENUM_UNDEFINED),
+        ("_unser_enum_separator", UNSER_ENUM_SEPARATOR),
+        ("_unser_enum_not_case", UNSER_ENUM_NOT_CASE),
     ] {
         out.push_str(&format!(
             ".globl {label}\n{label}:\n    .ascii {message:?}\n"
@@ -2518,6 +2530,7 @@ pub(crate) fn emit_runtime_data_fixed(
         ("_bt_key_object", "object"),
         ("_bt_key_args", "args"),
         ("_bt_frame_hash", "#"),
+        ("_bt_frame_internal", "[internal function]: "),
         ("_bt_frame_space", " "),
         ("_bt_frame_open", "("),
         ("_bt_frame_mid", "): "),

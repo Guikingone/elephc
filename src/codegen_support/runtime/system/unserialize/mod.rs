@@ -14,6 +14,7 @@
 //!   reuse entries from the per-call registry. A class PHP refuses to unserialize throws
 //!   from the preflight, before anything is allocated or any hook runs, whether or not the
 //!   program declares it.
+//! - An enum case (`E:<n>:"Class:CASE";`) yields the case singleton (`enum_case.rs`).
 //! - Arrays build a hash (`__rt_hash_new` value_type 7) whose values are boxed Mixed
 //!   cells stored with per-entry tag 7, the canonical heterogeneous representation.
 //!   Scalar/value boxes come from `__rt_mixed_from_value` and transfer into the hash;
@@ -37,6 +38,7 @@ mod context;
 mod decoder_aarch64;
 mod duplicate_keys;
 mod decoder_x86_64;
+mod enum_case;
 mod error_warning;
 mod diagnostics;
 mod magic_call;
@@ -94,6 +96,7 @@ pub(crate) fn emit_unserialize(emitter: &mut Emitter) {
     diagnostics::emit_unserialize_object_string_error_helper(emitter);
     diagnostics::emit_unserialize_object_to_string_helper(emitter);
     refused_classes::emit_refuse_class(emitter);
+    enum_case::emit(emitter);
     duplicate_keys::emit(emitter);
     property_cleanup::emit(emitter);
 

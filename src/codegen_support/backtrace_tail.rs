@@ -500,7 +500,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter) {
 /// `{ptr, len}` pair; the info record is `{function ptr, len, class ptr, len, type ptr, len}`
 /// with a zero class pointer for a plain function. An include frame has no class and a
 /// negative type length: php stores its `function` key after `args`, and so does this helper.
-/// It returns the entry as an owned Mixed cell.
+/// A line of -1 leaves `file` and `line` out. It returns the entry as an owned Mixed cell.
 ///
 /// Every frame reader used to insert these keys itself, about 100 instructions per function.
 fn emit_frame_hash(emitter: &mut Emitter) {
@@ -573,7 +573,16 @@ fn emit_frame_hash(emitter: &mut Emitter) {
             emitter.instruction(&format!("ldp x1, x2, [x9, #{offset}]"));       // load the string pointer and length
         }
     };
-    // file
+    // file and line, which php omits for a function an internal one called (line -1)
+    let no_site = "__rt_bt_frame_hash_no_site";
+    if x86 {
+        emitter.instruction(&format!("cmp {}, -1", slot(2)));                   // is the call site known?
+        emitter.instruction(&format!("je {no_site}"));                          // neither key is present
+    } else {
+        emitter.instruction(&format!("ldr x9, {}", slot(2)));                   // load the line
+        emitter.instruction("cmn x9, #1");                                      // is the call site known?
+        emitter.instruction(&format!("b.eq {no_site}"));                        // neither key is present
+    }
     load_record_string(emitter, 1, 0);
     emit_box_current_value_as_mixed(emitter, &PhpType::Str);
     insert(emitter, "_bt_key_file", 4);
@@ -585,6 +594,7 @@ fn emit_frame_hash(emitter: &mut Emitter) {
     }
     emit_box_current_value_as_mixed(emitter, &PhpType::Int);
     insert(emitter, "_bt_key_line", 4);
+    emitter.label(no_site);
     // function, which php lists after `args` for an include frame
     let function_later = "__rt_bt_frame_hash_function_later";
     if x86 {

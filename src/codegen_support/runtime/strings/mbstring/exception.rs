@@ -63,9 +63,11 @@ fn aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldp x9, x10, [sp, #56]");                              // recover the native-owned binary message
     crate::codegen_support::throwable_layout::emit_throwable_message_pair_store(emitter, "x0", "x9", "x10");                               // transfer message pointer and length into the Throwable
     crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(emitter, "x0");
-    emitter.instruction("ldr x9, [sp, #16]");                                   // consume the previously completed chain
-    emitter.instruction(&format!("str x9, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET));                                   // make the earlier error the new Throwable's previous owner
+    emitter.instruction("ldr x1, [sp, #16]");                                   // consume the previously completed chain
     emitter.instruction("str x0, [sp, #16]");                                   // retain the new complete chain until validated publication
+    emitter.instruction("cbz x1, __rt_mbstring_exception_linked");              // the oldest error has no previous
+    emitter.instruction("bl __rt_throwable_append_previous");                   // box the earlier error into the new Throwable's previous slot
+    emitter.label("__rt_mbstring_exception_linked");
     emitter.instruction("ldr x9, [sp, #8]");                                    // recover the completed record index
     emitter.instruction("add x9, x9, #1");                                      // advance after ownership has transferred successfully
     emitter.instruction("str x9, [sp, #8]");                                    // retain the next index across the Rust decoder call
@@ -132,9 +134,13 @@ fn x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov r10, QWORD PTR [rsp + 64]");                       // recover the exact message byte length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", "r10");                       // transfer complete binary message metadata
     crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(emitter, "rax");
-    emitter.instruction("mov r10, QWORD PTR [rsp + 16]");                       // consume the earlier completed chain's sole owner
-    emitter.instruction(&format!("mov QWORD PTR [rax + {}], r10", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET));                       // retain every earlier exception as previous
+    emitter.instruction("mov rsi, QWORD PTR [rsp + 16]");                       // consume the earlier completed chain's sole owner
     emitter.instruction("mov QWORD PTR [rsp + 16], rax");                       // retain this complete chain until final publication
+    emitter.instruction("test rsi, rsi");                                       // is there an earlier error?
+    emitter.instruction("jz __rt_mbstring_exception_linked");                   // the oldest error has no previous
+    emitter.instruction("mov rdi, rax");                                        // the new Throwable receives the link
+    emitter.instruction("call __rt_throwable_append_previous");                 // box the earlier error into its previous slot
+    emitter.label("__rt_mbstring_exception_linked");
     emitter.instruction("add QWORD PTR [rsp + 8], 1");                          // advance only after message and previous ownership transfer
     emitter.instruction("jmp __rt_mbstring_exception_next");                    // construct each later error in observable order
     emitter.label("__rt_mbstring_exception_publish");

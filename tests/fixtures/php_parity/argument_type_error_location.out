@@ -1,0 +1,8 @@
+5 Post->setP:16 2 Post::setP(): Argument #2 ($p) must be of type DateTimeImmutable, null given
+11 Row->setP:17 2 Row::setP(): Argument #2 ($p) must be of type DateTimeImmutable, null given
+11 Row->setP:18 2 Row::setP(): Argument #2 ($p) must be of type DateTimeImmutable, null given
+11 Row->setP:19 2 Row::setP(): Argument #2 ($p) must be of type DateTimeImmutable, null given
+7 Post->a:20 1 Post::a(): Argument #1 ($x) must be of type array, null given
+8 Post::st:21 1 Post::st(): Argument #1 ($p) must be of type DateTimeImmutable, null given
+13 fn1:22 1 fn1(): Argument #1 ($p) must be of type DateTimeImmutable, null given
+13 fn1:23 1 fn1(): Argument #1 ($p) must be of type DateTimeImmutable, null given

@@ -1,0 +1,11 @@
+explicit: P|->|{closure:P::make():13}@- < ReflectionClass|->|initializeLazyObject@18 < P|->|init@23
+read: P|->|{closure:P::make():13}@19 < P|->|read@24
+n
+getter: P|->|{closure:P::make():13}@3 < U|->|getName@25
+n
+isset: P|->|{closure:P::make():13}@20 < P|::|viaIsset@26
+bool(true)
+write: P|->|{closure:P::make():13}@27
+foreach: P|->|{closure:P::make():13}@28
+idname
+clone: P|->|{closure:P::make():13}@29

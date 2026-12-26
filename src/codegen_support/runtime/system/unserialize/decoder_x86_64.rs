@@ -159,6 +159,8 @@ pub(super) fn emit_parser(emitter: &mut Emitter) {
     emitter.instruction("je __rt_unser_at_array");                              // parse array
     emitter.instruction("cmp r9d, 79");                                         // ASCII 'O' (object)?
     emitter.instruction("je __rt_unser_at_object");                             // parse object
+    emitter.instruction("cmp r9d, 69");                                         // ASCII 'E' (enum case)?
+    emitter.instruction("je __rt_unser_at_enum");                               // fetch the case singleton
     emitter.instruction("cmp r9d, 67");                                         // C carries an opaque Serializable payload
     emitter.instruction("je __rt_unser_at_object");                             // share class allocation and reference publication
     emitter.instruction("jmp __rt_unser_at_fail");                              // unsupported wire form
@@ -293,6 +295,36 @@ pub(super) fn emit_parser(emitter: &mut Emitter) {
     emitter.instruction("add r10, 2");                                          // skip closing '\"' and ';'
     emitter.instruction("mov rdx, r10");                                        // newpos
     emitter.instruction("jmp __rt_unser_at_ret");                               // return box and new position
+
+    // -- enum case (see the AArch64 decoder) --
+    emitter.label("__rt_unser_at_enum");
+    emit_tag_scalar_position(emitter, "enum");
+    emitter.instruction("mov r10, QWORD PTR [rbp - 8]");                        // source base
+    emitter.instruction("add r10, QWORD PTR [rbp - 16]");                       // the type byte
+    emitter.instruction("add r10, 2");                                          // first length digit
+    emitter.instruction("xor esi, esi");                                        // length accumulator
+    emitter.label("__rt_unser_at_enumlen");
+    emitter.instruction("movzx r9d, BYTE PTR [r10]");                           // next length byte
+    emitter.instruction("add r10, 1");                                          // advance the cursor
+    emitter.instruction("cmp r9d, 58");                                         // the validated ':' delimiter?
+    emitter.instruction("je __rt_unser_at_enumlen_done");                       // the length is complete
+    emitter.instruction("sub r9d, 48");                                         // digit value
+    emitter.instruction("imul rsi, rsi, 10");                                   // shift the accumulator
+    emitter.instruction("add rsi, r9");                                         // append the digit
+    emitter.instruction("jmp __rt_unser_at_enumlen");                           // continue
+    emitter.label("__rt_unser_at_enumlen_done");
+    emitter.instruction("lea rdi, [r10 + 1]");                                  // the name, past the opening quote
+    emitter.instruction("lea r9, [rdi + rsi + 2]");                             // past the closing quote and ';'
+    emitter.instruction("sub r9, QWORD PTR [rbp - 8]");                         // position after the record
+    emitter.instruction("mov QWORD PTR [rbp - 72], r9");                        // keep it across the calls
+    emitter.instruction("mov edx, 1");                                          // fetch the case the preflight already checked
+    emitter.instruction("call __rt_unser_enum_resolve");                        // borrow the singleton
+    emitter.instruction("mov rdi, rax");                                        // payload = the case object
+    emitter.instruction("mov eax, 6");                                          // value tag = object
+    emitter.instruction("xor esi, esi");                                        // objects carry no high word
+    emitter.instruction("call __rt_mixed_from_value");                          // box it with an owner of its own
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 72]");                       // position after the record
+    emitter.instruction("jmp __rt_unser_at_ret");                               // return the box and new position
 
     // -- array: "a:" + count + ":{" + count*(key value) + "}" --
     emitter.label("__rt_unser_at_array");
@@ -779,7 +811,13 @@ pub(super) fn emit_parser(emitter: &mut Emitter) {
     // reserves one registry index, which is handed back so the R: itself consumes none.
     emitter.label("__rt_unser_at_ref_scalar");
     emitter.instruction("cmp QWORD PTR [rbp - 72], 114");                       // lowercase r denotes object identity only
-    emitter.instruction("je __rt_unser_at_ref_fail");                           // a scalar is never an object target
+    emitter.instruction("jne __rt_unser_at_ref_redecode");                      // uppercase R accepts any value
+    emitter.instruction("mov r10, r9");                                         // the target's tagged wire position
+    emitter.instruction("shr r10, 1");                                          // its position
+    emitter.instruction("add r10, QWORD PTR [rbp - 8]");                        // its type byte
+    emitter.instruction("cmp BYTE PTR [r10], 69");                              // an enum case?
+    emitter.instruction("jne __rt_unser_at_ref_fail");                          // a scalar is never an object target
+    emitter.label("__rt_unser_at_ref_redecode");
     crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_unser_count");
     emitter.instruction("mov r11, QWORD PTR [r10]");                            // registry count before the nested decode
     emitter.instruction("mov QWORD PTR [rbp - 80], r11");                       // keep it to hand the index back
@@ -788,9 +826,12 @@ pub(super) fn emit_parser(emitter: &mut Emitter) {
     emitter.instruction("shr rsi, 1");                                          // recover the scalar's wire position
     emitter.instruction("mov rdx, QWORD PTR [rbp - 24]");                       // end
     emitter.instruction("call __rt_unser_at");                                  // decode the scalar into a fresh owned box
+    emitter.instruction("cmp QWORD PTR [rbp - 72], 114");                       // an r: to an enum case
+    emitter.instruction("je __rt_unser_at_ref_numbered");                       // keeps the number the nested decode took
     emitter.instruction("mov r11, QWORD PTR [rbp - 80]");                       // registry count before the nested decode
     crate::codegen_support::abi::emit_symbol_address(emitter, "r10", "_unser_count");
     emitter.instruction("mov QWORD PTR [r10], r11");                            // the R: does not take an index of its own
+    emitter.label("__rt_unser_at_ref_numbered");
     emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                       // newpos past the ';'
     emitter.instruction("jmp __rt_unser_at_ret");                               // return the copied scalar box
     emitter.label("__rt_unser_at_ref_fail");

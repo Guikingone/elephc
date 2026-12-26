@@ -10,6 +10,7 @@
 
 use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 
+use crate::codegen_support::enum_symbols::materializer_symbol_for;
 use crate::codegen_support::data_section::comm_directive;
 use crate::codegen_support::platform::Target;
 use crate::codegen_support::sentinels::{CANONICAL_SCALAR_PROPERTY_FLAG, JSON_DECLARED_PROPERTY_FLAG, JSON_REFERENCE_PROPERTY_FLAG, SERPROP_FALSE_ONLY_BIT, SERPROP_REFERENCE_PROPERTY_FLAG, SERPROP_MIXED_REFERENCE_PROPERTY_FLAG, NULL_ONLY_PROPERTY_TAG, TAGGED_SCALAR_PROPERTY_TAG};
@@ -1204,6 +1205,7 @@ pub(crate) fn emit_runtime_data_user(
     }
 
     emit_unserialize_refusal_table(&mut out, &sorted_classes, classes);
+    emit_unserialize_enum_table(&mut out, enums, classes);
 
     // Hydration hooks receive a parsed hash, while PHP array/Mixed parameters use boxed cells.
     out.push_str(".globl _class_unserialize_data_boxed\n_class_unserialize_data_boxed:\n");
@@ -4783,6 +4785,65 @@ fn class_serialization_denied(class_name: &str, classes: &crate::fast_hash::Fast
         current = parent.trim_start_matches('\\');
     }
     false
+}
+
+/// Emits `_unser_enum_count` and `_unser_enums`, the enums `unserialize()` can build a case of.
+///
+/// One 32-byte row per enum: name pointer, name length, constant rows, constant count. One 32-byte
+/// row per constant: name pointer, name length, singleton slot, materializer. A class constant that
+/// is not a case has a null slot, because php warns about it in other words than about a name the
+/// enum does not declare.
+fn emit_unserialize_enum_table(
+    out: &mut String,
+    enums: &crate::fast_hash::FastMap<String, EnumInfo>,
+    classes: &crate::fast_hash::FastMap<String, ClassInfo>,
+) {
+    let mut rows: Vec<(&String, &EnumInfo, &ClassInfo)> = enums
+        .iter()
+        .filter_map(|(name, info)| classes.get(name).map(|class| (name, info, class)))
+        .collect();
+    rows.sort_by_key(|(name, _, _)| name.as_str());
+    let mut table = String::new();
+    for (index, (name, info, class)) in rows.iter().enumerate() {
+        let mut constants: Vec<(&str, Option<&str>)> =
+            info.cases.iter().map(|case| (case.name.as_str(), Some(case.name.as_str()))).collect();
+        let mut others: Vec<(&str, Option<&str>)> = class
+            .constants
+            .keys()
+            .filter(|constant| !info.cases.iter().any(|case| case.name == **constant))
+            .map(|constant| (constant.as_str(), None))
+            .collect();
+        others.sort_unstable();
+        constants.extend(others);
+        let spelled = name.trim_start_matches('\\');
+        out.push_str(&format!("_unser_enum_name_{index}:\n    .ascii \"{}\"\n", escaped_ascii(spelled)));
+        for (position, (constant, _)) in constants.iter().enumerate() {
+            out.push_str(&format!(
+                "_unser_enum_constant_{index}_{position}:\n    .ascii \"{}\"\n",
+                escaped_ascii(constant)
+            ));
+        }
+        out.push_str(&format!(".p2align 3\n_unser_enum_constants_{index}:\n"));
+        for (position, (constant, case)) in constants.iter().enumerate() {
+            let (slot, init) = match case {
+                Some(case) => (enum_case_symbol(name, case), materializer_symbol_for(info, name, case)),
+                None => ("0".to_string(), "0".to_string()),
+            };
+            out.push_str(&format!(
+                "    .quad _unser_enum_constant_{index}_{position}\n    .quad {}\n    .quad {slot}\n    .quad {init}\n",
+                constant.len()
+            ));
+        }
+        table.push_str(&format!(
+            "    .quad _unser_enum_name_{index}\n    .quad {}\n    .quad _unser_enum_constants_{index}\n    .quad {}\n",
+            spelled.len(),
+            constants.len()
+        ));
+    }
+    out.push_str(".p2align 3\n.globl _unser_enum_count\n_unser_enum_count:\n");
+    out.push_str(&format!("    .quad {}\n", rows.len()));
+    out.push_str(".globl _unser_enums\n_unser_enums:\n");
+    out.push_str(&table);
 }
 
 /// Emits `_unser_refused_class_count` and `_unser_refused_classes`: the class names

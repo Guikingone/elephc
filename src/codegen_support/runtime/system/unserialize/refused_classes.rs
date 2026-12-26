@@ -17,6 +17,7 @@
 //!   whole payload decoded.
 //! - A class the `allowed_classes` policy blocks becomes `__PHP_Incomplete_Class` instead, as in
 //!   PHP, so the policy is asked first.
+//! - A name that is not refused may still be an enum's: php cannot create one from an `O:` record.
 //! - The wire spelling is matched case-insensitively, and the message names the class as it is
 //!   declared. A match never returns: it tail-calls `__rt_throw_unserialization_denied_name`,
 //!   whose Throwable unwinds to the public entry boundary that closes the unserialize context.
@@ -58,7 +59,7 @@ fn emit_refuse_class_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x11, [sp, #16]");                                  // reload the current row index
     abi::emit_load_symbol_to_reg(emitter, "x10", "_unser_refused_class_count", 0);
     emitter.instruction("cmp x11, x10");                                        // has every refused class been compared?
-    emitter.instruction("b.hs __rt_unser_refuse_none");                         // no refused class matches: let the decoder run
+    emitter.instruction("b.hs __rt_unser_refuse_unlisted");                 // no refused class matches
     abi::emit_symbol_address(emitter, "x10", "_unser_refused_classes");
     emitter.instruction("add x10, x10, x11, lsl #4");                           // select the 16-byte (pointer, length) row
     emitter.instruction("ldp x3, x4, [x10]");                                   // refused class-name pointer and byte length
@@ -84,6 +85,9 @@ fn emit_refuse_class_aarch64(emitter: &mut Emitter) {
     emitter.instruction("add sp, sp, #48");                                     // release the scan frame
     emitter.instruction("b __rt_throw_unserialization_denied_name");            // throw the catchable Exception; never returns
 
+    emitter.label("__rt_unser_refuse_unlisted");
+    emitter.instruction("ldp x0, x1, [sp]");                                    // the wire class name
+    emitter.instruction("bl __rt_unser_refuse_enum");                           // throws when it names an enum
     emitter.label("__rt_unser_refuse_none");
     emitter.instruction("ldp x29, x30, [sp, #32]");                             // restore the caller frame and return address
     emitter.instruction("add sp, sp, #48");                                     // release the scan frame
@@ -113,7 +117,7 @@ fn emit_refuse_class_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rcx, QWORD PTR [rbp - 24]");                       // reload the current row index
     abi::emit_load_symbol_to_reg(emitter, "r10", "_unser_refused_class_count", 0);
     emitter.instruction("cmp rcx, r10");                                        // has every refused class been compared?
-    emitter.instruction("jae __rt_unser_refuse_none_x");                        // no refused class matches: let the decoder run
+    emitter.instruction("jae __rt_unser_refuse_unlisted_x");                  // no refused class matches
     abi::emit_symbol_address(emitter, "r10", "_unser_refused_classes");
     emitter.instruction("shl rcx, 4");                                          // scale the row index to the 16-byte row
     emitter.instruction("mov rdx, QWORD PTR [r10 + rcx]");                      // refused class-name pointer (second string)
@@ -139,6 +143,10 @@ fn emit_refuse_class_x86_64(emitter: &mut Emitter) {
     emitter.instruction("leave");                                               // release the scan frame before the tail call
     emitter.instruction("jmp __rt_throw_unserialization_denied_name");          // throw the catchable Exception; never returns
 
+    emitter.label("__rt_unser_refuse_unlisted_x");
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // the wire class name
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");                       // and its length
+    emitter.instruction("call __rt_unser_refuse_enum");                         // throws when it names an enum
     emitter.label("__rt_unser_refuse_none_x");
     emitter.instruction("leave");                                               // release the scan frame
     emitter.instruction("ret");                                                 // the class is not refused

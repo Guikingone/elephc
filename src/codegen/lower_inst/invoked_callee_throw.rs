@@ -91,6 +91,8 @@ fn emit_raise_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldp x13, x11, [x12]");                                 // the call site's file descriptor and line
     emitter.instruction("stp x11, x13, [sp, #32]");                             // [32] caller line, [40] caller file
     emitter.instruction("str xzr, [sp, #48]");                                  // [48] no owner visitor
+    // Loading a symbol overwrites x9, so the descriptor is read again.
+    abi::load_at_offset(emitter, "x9", INVOKER_DESCRIPTOR_OFFSET);
     emitter.instruction(&format!("ldr x9, [x9, #{CALLABLE_DESC_INVOCATION_OFFSET}]")); // the callee's invocation record
     emitter.instruction("cbz x9, 4f");                                          // unknown callee: no frame
     emitter.instruction(&format!("ldr x9, [x9, #{CALLABLE_INVOCATION_FRAME_INFO_OFFSET}]")); // its frame description
@@ -166,13 +168,17 @@ fn emit_raise_x86_64(emitter: &mut Emitter) {
 }
 
 /// ARM64 frame reader: `x0` is the record; returns the owned boxed frame hash in `x0`. The
-/// arguments are the invoker's boxed array, retained for the frame.
+/// arguments are the list the invoker's boxed container holds, retained for the frame.
 fn emit_reader_aarch64(emitter: &mut Emitter, entry_file: &str) {
     emitter.instruction("stp x29, x30, [sp, #-32]!");                           // preserve frame linkage
     emitter.instruction("mov x29, sp");                                         // establish the reader frame
     emitter.instruction("str x0, [sp, #16]");                                   // keep the record
     emitter.instruction("ldr x9, [x0, #16]");                                   // the suspended invoker frame
     emitter.instruction(&format!("ldur x0, [x9, #-{INVOKER_ARG_ARRAY_OFFSET}]")); // its boxed argument array
+    emitter.instruction("ldr x10, [x0]");                                       // the container's runtime tag
+    emitter.instruction("ldr x0, [x0, #8]");                                    // the container itself
+    emitter.instruction("cmp x10, #4");                                         // is it a list of positional arguments?
+    emitter.instruction("csel x0, x0, xzr, eq");                                // named arguments: the frame has no `args`
     emitter.instruction("str x0, [sp, #24]");                                   // the frame's `args`
     emitter.instruction("bl __rt_incref");                                      // the frame owns a reference of its own
     emitter.instruction("ldr x10, [sp, #16]");                                  // reload the record
@@ -199,6 +205,10 @@ fn emit_reader_x86_64(emitter: &mut Emitter, entry_file: &str) {
     emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                        // keep the record
     emitter.instruction("mov r9, QWORD PTR [rdi + 16]");                        // the suspended invoker frame
     emitter.instruction(&format!("mov rax, QWORD PTR [r9 - {INVOKER_ARG_ARRAY_OFFSET}]")); // its boxed argument array
+    emitter.instruction("xor r10d, r10d");                                      // named arguments: the frame has no `args`
+    emitter.instruction("cmp QWORD PTR [rax], 4");                              // is it a list of positional arguments?
+    emitter.instruction("cmove r10, QWORD PTR [rax + 8]");                      // the container itself
+    emitter.instruction("mov rax, r10");                                        // pass it to the retain
     emitter.instruction("mov QWORD PTR [rbp - 16], rax");                       // the frame's `args`
     emitter.instruction("call __rt_incref");                                    // the frame owns a reference of its own
     emitter.instruction("mov r10, QWORD PTR [rbp - 8]");                        // reload the record

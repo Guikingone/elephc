@@ -98,6 +98,8 @@ pub(super) fn emit(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_unser_validate_object");                     // dispatch the recursive object walk
     emitter.instruction("cmp w9, #67");                                         // C uses the same class and counted envelope
     emitter.instruction("b.eq __rt_unser_validate_object");                     // bound its opaque body before any callback
+    emitter.instruction("cmp w9, #69");                                         // E
+    emitter.instruction("b.eq __rt_unser_validate_enum");                       // dispatch the enum-case check
     emitter.instruction("cmp w9, #114");                                        // r
     emitter.instruction("b.eq __rt_unser_validate_ref");                        // r reuses the reference-index check
     emitter.instruction("cmp w9, #82");                                         // R
@@ -402,6 +404,61 @@ pub(super) fn emit(emitter: &mut Emitter) {
     emitter.instruction("b.ne __rt_unser_validate_at_fail");                    // container must close with '}'
     emitter.instruction("add x1, x1, #1");                                      // return after the complete container
     emitter.instruction("b __rt_unser_validate_at_ok");                         // container is fully bounded
+
+    emitter.label("__rt_unser_validate_enum");
+    emitter.instruction("add x9, x1, #1");                                      // colon after E
+    emitter.instruction("cmp x9, x2");                                          // colon byte must be in bounds
+    emitter.instruction("b.hs __rt_unser_validate_at_fail");                    // truncated enum envelope
+    emitter.instruction("ldrb w10, [x0, x9]");                                  // bounded byte after E
+    emitter.instruction("cmp w10, #58");                                        // require E:
+    emitter.instruction("b.ne __rt_unser_validate_at_fail");                    // enum marker needs its colon
+    emitter.instruction("add x1, x9, #1");                                      // first length digit
+    emitter.instruction("mov w3, #58");                                         // length delimiter ':'
+    emitter.instruction("bl __rt_unser_validate_uint");                         // parse the declared name length
+    emitter.instruction("mov x11, x1");                                         // declared name length
+    emitter.instruction("ldr x1, [sp, #8]");                                    // an unreadable envelope fails at its start
+    emitter.instruction("cbz x0, __rt_unser_validate_at_fail");                 // propagate numeric failure
+    emitter.instruction("ldr x13, [sp, #16]");                                  // source end
+    emitter.instruction("ldr x12, [sp]");                                       // source base
+    emitter.instruction("add x9, x2, #1");                                      // opening quote position
+    emitter.instruction("cmp x9, x13");                                         // quote byte must be in bounds
+    emitter.instruction("b.hs __rt_unser_validate_at_fail");                    // truncated before the opening quote
+    emitter.instruction("ldrb w10, [x12, x9]");                                 // bounded opening-quote byte
+    emitter.instruction("cmp w10, #34");                                        // opening quote
+    emitter.instruction("b.ne __rt_unser_validate_at_fail");                    // the name must open with '\"'
+    emitter.instruction("add x9, x9, #1");                                      // first byte of the name
+    emitter.instruction("add x1, x1, #2");                                      // php reports a wrong length at the length itself
+    emitter.instruction("cbz x11, __rt_unser_validate_at_fail");                // an empty name is no enum case
+    emitter.instruction("sub x10, x13, x9");                                    // bytes left after the opening quote
+    emitter.instruction("cmp x11, x10");                                        // does the declared name fit?
+    emitter.instruction("b.hi __rt_unser_validate_at_fail");                    // declared length overruns the source
+    emitter.instruction("add x10, x12, x9");                                    // address of the name
+    emitter.instruction("add x9, x9, x11");                                     // closing quote position
+    emitter.instruction("mov x1, x9");                                          // report the closing-quote cursor on failure
+    emitter.instruction("cmp x9, x13");                                         // closing quote must be in bounds
+    emitter.instruction("b.hs __rt_unser_validate_at_fail");                    // the name ends the source
+    emitter.instruction("ldrb w14, [x12, x9]");                                 // bounded closing-quote byte
+    emitter.instruction("cmp w14, #34");                                        // closing quote
+    emitter.instruction("b.ne __rt_unser_validate_at_fail");                    // the name must close with '\"'
+    emitter.instruction("add x9, x9, #1");                                      // terminator position
+    emitter.instruction("mov x1, x9");                                          // report the missing-semicolon cursor
+    emitter.instruction("cmp x9, x13");                                         // terminator must be in bounds
+    emitter.instruction("b.hs __rt_unser_validate_at_fail");                    // the quote ends the source
+    emitter.instruction("ldrb w14, [x12, x9]");                                 // bounded terminator byte
+    emitter.instruction("cmp w14, #59");                                        // enum terminator
+    emitter.instruction("b.ne __rt_unser_validate_at_fail");                    // enum record must end with ';'
+    emitter.instruction("add x9, x9, #1");                                      // position after the record
+    emitter.instruction("str x9, [sp, #40]");                                   // keep it across the lookup
+    emitter.instruction("mov x0, x10");                                         // the name
+    emitter.instruction("mov x1, x11");                                         // and its length
+    emitter.instruction("mov x2, #0");                                          // check only: nothing is created before the whole source is valid
+    emitter.instruction("bl __rt_unser_enum_resolve");                          // does it name a case? warns like php when not
+    emitter.instruction("ldr x1, [sp, #40]");                                   // position after the record
+    emitter.instruction("cbz x0, __rt_unser_validate_at_ok");                   // a known case is fully bounded
+    emitter.instruction("cmp x0, #1");                                          // does php report this failure at the record's start?
+    emitter.instruction("b.ne __rt_unser_validate_at_fail");                    // an unknown constant is reported past the record
+    emitter.instruction("ldr x1, [sp, #8]");                                    // the record's start
+    emitter.instruction("b __rt_unser_validate_at_fail");                       // report the failure
 
     emitter.label("__rt_unser_validate_ref");
     emitter.instruction("add x9, x1, #1");                                      // colon after r/R

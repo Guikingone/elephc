@@ -677,6 +677,9 @@ pub(in crate::codegen) fn emit_function_frame_reader(
 /// Whether this body is an internal function, a method of an internal class, or a closure written
 /// in one: php runs those in C, so a trace names only the outermost of a nested run of them.
 fn body_is_compiler_supplied(ctx: &FunctionContext<'_>) -> bool {
+    if ctx.function.name == crate::lazy_object_prelude::FORCE {
+        return true;
+    }
     if ctx.function.flags.is_internal {
         return true;
     }
@@ -1457,9 +1460,36 @@ fn emit_frame_printer_call(ctx: &mut FunctionContext<'_>, callback_reg: &str) {
 
 /// Returns class, function, and call-type strings for the current frame.
 fn frame_function_parts(ctx: &FunctionContext<'_>) -> (Option<String>, String, &'static str) {
+    // The body of `ReflectionClass::initializeLazyObject()` lives in a prelude function, which is
+    // the only one of the two that is ever an activation.
+    if ctx.function.name == crate::lazy_object_prelude::FORCE {
+        return (Some("ReflectionClass".to_string()), "initializeLazyObject".to_string(), "->");
+    }
+    // A closure the compiler wrote inside an internal method is how that method is implemented:
+    // php has only the method, which it runs in C.
+    if ctx.function.lexical_class.is_some() && body_is_compiler_supplied(ctx) {
+        let label = ctx.function.display_name.clone().or_else(|| {
+            crate::codegen::lower_inst::core_closures_php_source(ctx, ctx.function).map(|source| source.name)
+        });
+        if let Some((class, method)) = label.as_deref().and_then(enclosing_method) {
+            return (Some(class.to_string()), method.to_string(), "->");
+        }
+    }
     // A closure carries the label PHP prints for it (`{closure:<context>:<line>}`), recorded when
     // it was lowered.
     if let Some(label) = &ctx.function.display_name {
+        // The generated function that raises a callee's binding error stands in for the callee:
+        // its label is the callee's PHP name, `C::m` for a method.
+        if ctx.function.name.starts_with(crate::ir_lower::BIND_ERROR_THUNK_PREFIX) {
+            let head = label.find('{').unwrap_or(label.len());
+            if let Some(at) = label[..head].rfind("::") {
+                let (class, method) = (label[..at].trim_start_matches('\\'), &label[at + 2..]);
+                let is_static = ctx.module.class_infos.get(class).is_some_and(|info| {
+                    info.static_methods.contains_key(&crate::names::php_symbol_key(method))
+                });
+                return (Some(class.to_string()), method.to_string(), if is_static { "::" } else { "->" });
+            }
+        }
         // A closure declared in a class keeps that class and the call type PHP prints for it:
         // `Class->{closure:...}()` when `$this` is bound, `Class::{closure:...}()` otherwise.
         let class = ctx
@@ -1501,6 +1531,13 @@ fn frame_function_parts(ctx: &FunctionContext<'_>) -> (Option<String>, String, &
         ),
         None => (None, public_function_name(ctx), ""),
     }
+}
+
+/// Splits the label of a closure declared in a method, `{closure:C::m():line}`, into `C` and `m`.
+fn enclosing_method(label: &str) -> Option<(&str, &str)> {
+    let (scope, _) = label.strip_prefix("{closure:")?.split_once("():")?;
+    let (class, method) = scope.rsplit_once("::")?;
+    Some((class.trim_start_matches('\\'), method))
 }
 
 /// Returns the PHP name a frame shows for this free function.

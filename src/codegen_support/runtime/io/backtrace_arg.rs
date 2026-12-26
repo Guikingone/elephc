@@ -563,10 +563,23 @@ pub(crate) fn emit_backtrace_print_frame(emitter: &mut Emitter) {
     write_static(emitter, "_bt_frame_hash", 1);
     write_int(emitter, 0);
     write_static(emitter, "_bt_frame_space", 1);
+    // A function an internal one called has no call site (line -1).
+    if aarch64 {
+        emitter.instruction(&format!("ldr x9, {}", slot(2)));                   // load the line
+        emitter.instruction("cmn x9, #1");                                      // is the call site known?
+        emitter.instruction("b.ne __rt_bt_frame_site");                         // print the file and the line
+    } else {
+        emitter.instruction(&format!("cmp {}, -1", slot(2)));                   // is the call site known?
+        emitter.instruction("jne __rt_bt_frame_site");                          // print the file and the line
+    }
+    write_static(emitter, "_bt_frame_internal", "[internal function]: ".len());
+    abi::emit_jump(emitter, "__rt_bt_frame_name");
+    emitter.label("__rt_bt_frame_site");
     write_record(emitter, 1);
     write_static(emitter, "_bt_frame_open", 1);
     write_int(emitter, 2);
     write_static(emitter, "_bt_frame_mid", 3);
+    emitter.label("__rt_bt_frame_name");
     write_record(emitter, 3);
     write_static(emitter, "_bt_frame_open", 1);
     // Arguments: stop at the end of the array; a zero array has none.

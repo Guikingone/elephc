@@ -861,11 +861,12 @@ fn emit_exception_activation_push(ctx: &mut FunctionContext<'_>, entry_label: &s
     // generated diagnostics still recover their source coordinates.
     // The invalid-callback helper (`__elephc_invalid_callback`) is compiler-internal, not a PHP function:
     // Its reader stays absent too, so php never sees it in a trace. The first-use class guard is
-    // compiler-internal in the same way.
+    // compiler-internal in the same way, and so is the initialization of a lazy object on access.
     if ctx.backtrace_activation
         && !ctx.is_main
         && ctx.function.name != crate::invalid_callback_prelude::INVALID_CALLBACK_HELPER_NAME
         && ctx.function.name != crate::backend_gap_prelude::CLASS_GUARD_NAME
+        && !crate::lazy_object_prelude::is_invisible(&ctx.function.name)
     {
         abi::emit_symbol_address(ctx.emitter, callback_reg, &frame_reader_label(entry_label));
         abi::store_at_offset(ctx.emitter, callback_reg, offset - 24);
@@ -905,6 +906,7 @@ pub(super) fn emit_exception_cleanup_callback(
 ) {
     if ctx.backtrace_activation
         && !ctx.is_main
+        && !crate::lazy_object_prelude::is_invisible(&ctx.function.name)
         && ctx.exception_activation_offset.is_some()
         && !OMIT_FRAME_READER.with(|flag| flag.get())
     {

@@ -1202,10 +1202,12 @@ pub(super) fn emit_throw_int_arg_type_error(
     emit_throw_type_error_from_string_result(ctx);
 }
 
-/// Allocates a `TypeError` from the current persisted string result and throws it.
+/// Allocates a `TypeError` from the current persisted string result and throws it, created at the
+/// current instruction's file and line with the frames live there.
 pub(super) fn emit_throw_type_error_from_string_result(ctx: &mut FunctionContext<'_>) {
     let (message_ptr_reg, message_len_reg) = abi::string_result_regs(ctx.emitter);
     abi::emit_push_reg_pair(ctx.emitter, message_ptr_reg, message_len_reg);
+    let line = ctx.current_source_location().map_or(0, |(_, line)| line);
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             crate::codegen_support::throwable_layout::emit_allocate(ctx.emitter, crate::codegen_support::throwable_layout::PAYLOAD_SIZE);
@@ -1218,11 +1220,8 @@ pub(super) fn emit_throw_type_error_from_string_result(ctx: &mut FunctionContext
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "x0", "x9");                        // store dynamic exception message pointer
             abi::emit_load_temporary_stack_slot(ctx.emitter, "x9", 8);
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "x0", "x9");                       // store dynamic exception message length
-            crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "x0");
+            super::objects::throwable_new::emit_throwable_creation_line_aarch64(ctx, "x0", "x9", line);
             ctx.emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
-            abi::emit_store_reg_to_symbol(ctx.emitter, "x0", "_exc_value", 0);
-            abi::emit_release_temporary_stack(ctx.emitter, 16);
-            abi::emit_jump(ctx.emitter, "__rt_throw_current");
         }
         Arch::X86_64 => {
             crate::codegen_support::throwable_layout::emit_allocate(ctx.emitter, crate::codegen_support::throwable_layout::PAYLOAD_SIZE);
@@ -1237,13 +1236,19 @@ pub(super) fn emit_throw_type_error_from_string_result(ctx: &mut FunctionContext
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "rax", "r10");            // store dynamic exception message pointer
             abi::emit_load_temporary_stack_slot(ctx.emitter, "r10", 8);
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "rax", "r10");           // store dynamic exception message length
-            crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "rax");
+            super::objects::throwable_new::emit_throwable_creation_line_x86_64(ctx, "rax", line);
             ctx.emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
-            abi::emit_store_reg_to_symbol(ctx.emitter, "rax", "_exc_value", 0);
-            abi::emit_release_temporary_stack(ctx.emitter, 16);
-            abi::emit_jump(ctx.emitter, "__rt_throw_current");
         }
     }
+    abi::emit_release_temporary_stack(ctx.emitter, 16);
+    let object = abi::int_result_reg(ctx.emitter);
+    if let Some(path) = ctx.span_source_file(ctx.current_instruction_span()).map(str::to_string) {
+        let (label, len) = ctx.data.add_string(path.as_bytes());
+        crate::codegen_support::throwable_layout::emit_store_static_file(ctx.emitter, object, &label, len);
+    }
+    super::objects::throwable_new::emit_throwable_trace_capture(ctx, object);
+    abi::emit_store_reg_to_symbol(ctx.emitter, object, "_exc_value", 0);
+    abi::emit_jump(ctx.emitter, "__rt_throw_current");
 }
 
 /// Emits the AArch64 `TypeError` allocation, static-message stamping, and unwinder handoff.

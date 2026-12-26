@@ -630,7 +630,8 @@ fn throwable_operand_is_boxed(ctx: &FunctionContext<'_>, previous: ValueId) -> R
     ))
 }
 
-/// Writes PHP's `$previous` object pointer into its declared Throwable property slot.
+/// Writes PHP's `$previous` object into its declared Throwable property slot, as the Mixed cell a
+/// `?Throwable` property holds: `(array)`, reflection and `var_dump()` read the slot by its type.
 pub(super) fn emit_throwable_previous_field(
     ctx: &mut FunctionContext<'_>,
     previous: Option<ValueId>,
@@ -664,12 +665,14 @@ pub(super) fn emit_throwable_previous_field_aarch64(
         ctx.emitter.instruction("cmp x0, x9");                                  // is previous the in-band null sentinel?
         ctx.emitter.instruction(&format!("b.eq {}", null_label));               // treat sentinel as null payload
         abi::emit_call_label(ctx.emitter, "__rt_incref"); // retain previous for the Throwable payload
-        ctx.emitter.instruction(&format!("b {}", store_label));                 // keep the retained previous pointer
+        ctx.emitter.instruction("mov x1, x0");                                  // hand the retained previous over
+        ctx.emitter.instruction("ldr x0, [sp]");                                // reload the saved Throwable object
+        abi::emit_call_label(ctx.emitter, "__rt_throwable_append_previous"); // the declared slot owns a Mixed cell, which every property reader expects
+        ctx.emitter.instruction(&format!("b {}", store_label));                 // the previous exception is in place
         ctx.emitter.label(&null_label);
-        ctx.emitter.instruction("mov x0, xzr");                                 // compact payload stores raw null, not the in-band sentinel
-        ctx.emitter.label(&store_label);
         ctx.emitter.instruction("ldr x9, [sp]");                                // reload the saved Throwable object for previous initialization
-        ctx.emitter.instruction(&format!("str x0, [x9, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // store Throwable previous pointer
+        ctx.emitter.instruction(&format!("str xzr, [x9, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // an empty slot reads as null
+        ctx.emitter.label(&store_label);
     } else {
         // -- initialize an omitted previous Throwable --
         ctx.emitter.instruction("ldr x9, [sp]");                                // reload the saved Throwable object for previous initialization
@@ -702,12 +705,14 @@ pub(super) fn emit_throwable_previous_field_x86_64(
         ctx.emitter.instruction("cmp rax, r10");                                // is previous the in-band null sentinel?
         ctx.emitter.instruction(&format!("je {}", null_label));                 // treat sentinel as null payload
         abi::emit_call_label(ctx.emitter, "__rt_incref"); // retain previous for the Throwable payload
-        ctx.emitter.instruction(&format!("jmp {}", store_label));               // keep the retained previous pointer
+        ctx.emitter.instruction("mov rsi, rax");                                // hand the retained previous over
+        ctx.emitter.instruction("mov rdi, QWORD PTR [rsp]");                    // reload the saved Throwable object
+        abi::emit_call_label(ctx.emitter, "__rt_throwable_append_previous"); // the declared slot owns a Mixed cell, which every property reader expects
+        ctx.emitter.instruction(&format!("jmp {}", store_label));               // the previous exception is in place
         ctx.emitter.label(&null_label);
-        ctx.emitter.instruction("xor rax, rax");                                // compact payload stores raw null, not the in-band sentinel
-        ctx.emitter.label(&store_label);
         ctx.emitter.instruction("mov r11, QWORD PTR [rsp]");                    // reload the saved Throwable object for previous initialization
-        ctx.emitter.instruction(&format!("mov QWORD PTR [r11 + {}], rax", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // store Throwable previous pointer
+        ctx.emitter.instruction(&format!("mov QWORD PTR [r11 + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // an empty slot reads as null
+        ctx.emitter.label(&store_label);
     } else {
         // -- initialize an omitted previous Throwable --
         ctx.emitter.instruction("mov r11, QWORD PTR [rsp]");                    // reload the saved Throwable object for previous initialization

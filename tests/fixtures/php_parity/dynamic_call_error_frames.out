@@ -1,0 +1,9 @@
+direct here:3 < Post->setP:21 < {closure}:12 < attempt:21
+dynamic name here:3 < Post->setP:22 < {closure}:12 < attempt:22
+call_user_func here:3 < Post->setP:23 < {closure}:12 < attempt:23
+call_user_func_array here:3 < Post->setP:24 < {closure}:12 < attempt:24
+reflection here:3 < Post->setP:- < ReflectionMethod->invoke:25 < {closure}:12 < attempt:25
+dynamic function here:10 < fn1:26 < {closure}:12 < attempt:26
+return here:7 < Post->rI:27 < {closure}:12 < attempt:27
+me < invoke
+me < invokeArgs

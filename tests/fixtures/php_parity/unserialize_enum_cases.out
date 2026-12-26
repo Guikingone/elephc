@@ -1,0 +1,62 @@
+E:4:"PT:Z";
+unserialize(): Undefined constant PT::Z
+unserialize(): Error at offset 11 of 11 bytes
+bool(false)
+E:4:"NO:Z";
+unserialize(): Class 'NO' not found
+unserialize(): Error at offset 0 of 11 bytes
+bool(false)
+E:4:"PT:Q";
+unserialize(): PT::Q is not an enum case
+unserialize(): Error at offset 11 of 11 bytes
+bool(false)
+E:3:"K:A";
+unserialize(): Class 'K' is not an enum
+unserialize(): Error at offset 0 of 10 bytes
+bool(false)
+E:2:"PT";
+unserialize(): Invalid enum name 'PT' (missing colon)
+unserialize(): Error at offset 0 of 9 bytes
+bool(false)
+E:4:"PT:A"
+unserialize(): Error at offset 10 of 10 bytes
+bool(false)
+E:5:"PT:A";
+unserialize(): Error at offset 10 of 11 bytes
+bool(false)
+E:0:"";
+unserialize(): Error at offset 2 of 7 bytes
+bool(false)
+E:9:"PT:A";
+unserialize(): Error at offset 2 of 11 bytes
+bool(false)
+a:1:{i:0;E:4:"PT:Z";}
+unserialize(): Undefined constant PT::Z
+unserialize(): Error at offset 20 of 21 bytes
+bool(false)
+E:4:"PT:B";
+enum(PT::B)
+E:4:"pt:A";
+enum(PT::A)
+E:4:"PT:a";
+unserialize(): Undefined constant PT::a
+unserialize(): Error at offset 11 of 11 bytes
+bool(false)
+E
+unserialize(): Error at offset 0 of 1 bytes
+bool(false)
+E:x
+unserialize(): Error at offset 0 of 3 bytes
+bool(false)
+E:4:PT:A;
+unserialize(): Error at offset 0 of 9 bytes
+bool(false)
+bool(true)
+bool(true)
+string(1) "k"
+string(1) "k"
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+Error: Cannot instantiate enum PT

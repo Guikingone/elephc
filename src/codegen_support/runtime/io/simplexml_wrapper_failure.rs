@@ -54,7 +54,10 @@ fn emit_aarch64(emitter: &mut Emitter) {
     // -- allocate the TypeError with the Error as previous --
     emit_error_aarch64(emitter, "_spl_type_error_class_id",
         "_simplexml_wrapper_context_message", SIMPLEXML_WRAPPER_CONTEXT_MESSAGE.len());
-    emitter.instruction(&format!("str x19, [x0, #{}]", throwable_layout::PREVIOUS_OFFSET)); // transfer the fresh Error reference into previous
+    emitter.instruction("mov x1, x19");                                         // transfer the fresh Error reference
+    emitter.instruction("mov x19, x0");                                         // keep the TypeError across the call
+    emitter.instruction("bl __rt_throwable_append_previous");                   // box the Error into the declared previous slot
+    emitter.instruction("mov x0, x19");                                         // reload the TypeError
     abi::emit_store_reg_to_symbol(emitter, "x0", "_exc_value", 0);              // publish the TypeError for the unwinder
 
     emitter.instruction("ldr x19, [sp, #16]");                                  // restore the callee-saved register
@@ -98,7 +101,11 @@ fn emit_x86_64(emitter: &mut Emitter) {
     // -- allocate the TypeError with the Error as previous --
     emit_error_x86_64(emitter, "_spl_type_error_class_id",
         "_simplexml_wrapper_context_message", SIMPLEXML_WRAPPER_CONTEXT_MESSAGE.len());
-    emitter.instruction(&format!("mov QWORD PTR [rax + {}], r12", throwable_layout::PREVIOUS_OFFSET)); // transfer the fresh Error reference into previous
+    emitter.instruction("mov rdi, rax");                                        // the TypeError receives the link
+    emitter.instruction("mov rsi, r12");                                        // transfer the fresh Error reference
+    emitter.instruction("mov r12, rax");                                        // keep the TypeError across the call
+    emitter.instruction("call __rt_throwable_append_previous");                 // box the Error into the declared previous slot
+    emitter.instruction("mov rax, r12");                                        // reload the TypeError
     abi::emit_store_reg_to_symbol(emitter, "rax", "_exc_value", 0);            // publish the TypeError for the unwinder
 
     emitter.instruction("mov r12, QWORD PTR [rbp - 8]");                        // restore the callee-saved register

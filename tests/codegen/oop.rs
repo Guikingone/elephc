@@ -107,6 +107,8 @@ mod reflection_materialized_slots;
 mod reflection_methods;
 #[path = "oop/constructorless_natives.rs"]
 mod constructorless_natives;
+#[path = "oop/php_parity.rs"]
+mod php_parity;
 #[path = "oop/reflection_construction.rs"]
 mod reflection_construction;
 #[path = "oop/reflection_regressions.rs"]

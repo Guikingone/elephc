@@ -333,20 +333,18 @@ pub(in crate::codegen) fn lower_argument_mixed_to_union(
         )));
     };
     let coerces = actions.iter().any(produces_value);
-    let (key, key_prefix) = if coerces {
+    // With the callee's thunk named, the shared helper only judges: a refusal comes back as
+    // verdict 2 (the descriptor's flagged message length asks for it) and the thunk raises the
+    // `TypeError` from the callee's own frame, as php does. Only the merged helper answers
+    // verdicts, so a declaration nothing converts into (`array`) uses it too.
+    let refusal_returns = super::super::super::enums::argument_binding_has_thunk(ctx, inst);
+    let (key, key_prefix) = if coerces || refusal_returns {
         (coerce_helper_key(&declared, true), COERCE_PREFIX)
     } else {
         (helper_key(&declared, false), HELPER_PREFIX)
     };
     let label = ctx.keyed_global_label(&key, key_prefix);
     ctx.shared.request_property_guard_helper(&key, &label, &declared, false);
-
-    // With the callee's thunk named, the shared helper only judges: a refusal comes back as
-    // verdict 2 (the descriptor's flagged message length asks for it) and the thunk raises the
-    // `TypeError` from the callee's own frame, as php does.
-    let refusal_returns = coerces
-        && super::super::super::enums::argument_binding_has_thunk(ctx, inst)
-        && inst.operands.len() >= 1;
     let (message_label, message_len) = ctx.data.add_string(format!(" given{tail}").as_bytes());
     let (prefix_label, prefix_len) = ctx.data.add_string(prefix.as_bytes());
     let descriptor = ctx.data.add_words(vec![
@@ -641,7 +639,7 @@ fn emit_helper_body(
     emit_refuse_source(ctx, &refuse_label, "object");
 
     // Every refusal arrives here with the source's description in the string-result registers.
-    emit_refusal_tail(ctx, &refuse_label, (any_value && merged).then_some(finish_label.as_str()));
+    emit_refusal_tail(ctx, &refuse_label, merged.then_some(finish_label.as_str()));
 
     ctx.emitter.label(&accept_label);
     let result_reg = abi::int_result_reg(ctx.emitter);
@@ -667,6 +665,8 @@ fn emit_helper_body(
         abi::emit_jump(ctx.emitter, &finish_label);
         ctx.emitter.label(&arms_done_label);
         abi::emit_load_int_immediate(ctx.emitter, verdict, 1);
+    } else if merged {
+        abi::emit_load_int_immediate(ctx.emitter, abi::symbol_scratch_reg(ctx.emitter), 0);
     } else if any_value {
         abi::emit_load_int_immediate(ctx.emitter, result_reg, VERDICT_ACCEPT);
         abi::emit_jump(ctx.emitter, &finish_label);

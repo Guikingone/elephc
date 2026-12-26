@@ -2000,7 +2000,7 @@ fn guard_object_class_union_param(
     }
     ctx.builder.position_at_end(rejected);
     ctx.restore_initialized_slots(initialized.clone());
-    if let (Some(decl), Some(callable)) = (argument_declaration_span(ctx, arg), ctx.call_description.clone()) {
+    if let (Some(decl), Some(callable)) = (argument_declaration_span_at(ctx, arg.span, index), ctx.call_description.clone()) {
         if !call_description_is_internal_method(ctx) {
             throw_runtime_class_binding_error(ctx, value, expected, &callable, sig, index, arg, decl);
             ctx.builder.position_at_end(accepted);
@@ -2296,7 +2296,7 @@ fn argument_binding_message(
     );
     // php binds the argument inside the callee, so a deprecation the binding prints names the
     // callee's declaration line: the op publishes that site around its arms.
-    let declaration = argument_declaration_span(ctx, arg);
+    let declaration = argument_declaration_span_at(ctx, arg.span, index);
     let mut message = message;
     if let Some(decl) = declaration {
         let file = definite_argument_errors::call_site_file(ctx, decl);
@@ -2360,7 +2360,7 @@ fn bind_boxed_value_to_weak_union_param(
         value
     };
     let mut message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
-    let trace_operands = attach_callee_frame_thunk(ctx, &mut message, arg);
+    let trace_operands = attach_callee_frame_thunk(ctx, &mut message, index, arg);
     let data = ctx.intern_string(&message);
     let mut op_operands = vec![boxed.value];
     op_operands.extend(trace_operands);
@@ -2399,10 +2399,11 @@ fn bind_boxed_value_to_weak_union_param(
 fn attach_callee_frame_thunk(
     ctx: &mut LoweringContext<'_, '_>,
     message: &mut String,
+    index: usize,
     arg: &Expr,
 ) -> Vec<crate::ir::ValueId> {
     let mut trace_operands: Vec<crate::ir::ValueId> = Vec::new();
-    let Some(decl) = argument_declaration_span(ctx, arg) else {
+    let Some(decl) = argument_declaration_span_at(ctx, arg.span, index) else {
         return trace_operands;
     };
     let mut parts = message.split('\u{1}');
@@ -2490,7 +2491,7 @@ fn bind_boxed_value_to_scalar_param(
         return converted;
     }
     let mut message = argument_binding_message(ctx, declared_param_ty, sig, index, arg);
-    let trace_operands = attach_callee_frame_thunk(ctx, &mut message, arg);
+    let trace_operands = attach_callee_frame_thunk(ctx, &mut message, index, arg);
     let data = ctx.intern_string(&message);
     let (op, result_type) = if *target == PhpType::Int {
         (Op::ArgumentMixedToInt, PhpType::Int)
@@ -2826,7 +2827,7 @@ fn guard_null_for_int_param(
     );
     // php binds inside the callee: a user function's refusal is raised from its own frame.
     if let (Some(decl), Some((callee_label, _))) =
-        (argument_declaration_span(ctx, arg), message.split_once("(): "))
+        (argument_declaration_span_at(ctx, arg.span, index), message.split_once("(): "))
     {
         let callee_label = callee_label.to_string();
         let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, span);
@@ -2963,7 +2964,7 @@ fn precheck_nominal_object_param(
     index: usize,
     arg: &Expr,
 ) {
-    let Some(decl) = argument_declaration_span(ctx, arg) else {
+    let Some(decl) = argument_declaration_span_at(ctx, arg.span, index) else {
         return;
     };
     // Only a single class (nullable or not): a union of classes answers through its own guard.
@@ -3273,7 +3274,7 @@ fn emit_object_param_guard(
     // callee-framed thunk (its frame lists the call's arguments), as the other binding
     // refusals are; an internal callee has no such frame.
     let callee_decl = (!call_description_is_internal_method(ctx))
-        .then(|| argument_declaration_span_at(ctx, span))
+        .then(|| argument_declaration_span_at(ctx, span, index))
         .flatten();
     let value = if let Some(decl) = callee_decl {
         let (text, text_suffix) = param_error_text(ctx, sig, index, param_ty, span);
@@ -4133,7 +4134,7 @@ fn emit_object_param_check(
     // the rejected value (rooted so the unwinder releases it).
     if let (false, Some(decl), Some((callee_label, _))) = (
         internal_callee,
-        argument_declaration_span(ctx, arg),
+        argument_declaration_span_at(ctx, arg.span, index),
         prefix.split_once("(): "),
     ) {
         let callee_label = callee_label.to_string();
@@ -4379,7 +4380,7 @@ fn guard_union_argument(
     // callee-framed thunk whose frame lists the call's arguments; an internal callee has no
     // such frame, so the caller throws.
     let callee_decl = (!call_description_is_internal_method(ctx))
-        .then(|| argument_declaration_span_at(ctx, arg.span))
+        .then(|| argument_declaration_span_at(ctx, arg.span, index))
         .flatten();
     if let Some(decl) = callee_decl {
         let callable = callable.to_string();
@@ -6619,13 +6620,22 @@ fn class_descends_from(ctx: &LoweringContext<'_, '_>, class_name: &str, ancestor
     false
 }
 
-/// The callee's declaration span the checker recorded for this argument's binding, if any.
-fn argument_declaration_span(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> Option<Span> {
-    argument_declaration_span_at(ctx, arg.span)
-}
-
-/// [`argument_declaration_span`] for a caller that holds the argument's span, not its node.
-pub(super) fn argument_declaration_span_at(ctx: &LoweringContext<'_, '_>, span: Span) -> Option<Span> {
+/// Where php raises the refusal of parameter `index` of the user function being called: the line
+/// that declares the parameter, or the callee's declaration the checker recorded for the argument
+/// at `span`. `None` for an internal callee, whose refusal belongs to the call site.
+pub(super) fn argument_declaration_span_at(
+    ctx: &LoweringContext<'_, '_>,
+    span: Span,
+    index: usize,
+) -> Option<Span> {
+    if let Some(site) = ctx
+        .call_description
+        .as_deref()
+        .and_then(|callee| super::scalar_param_guards::param_decl_site(callee, index))
+        .filter(|site| site.is_from_source())
+    {
+        return Some(site);
+    }
     match ctx
         .throw_access_sites
         .get(&(ctx.loop_storage_scope.clone(), span))
