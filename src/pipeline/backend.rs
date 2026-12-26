@@ -24,6 +24,15 @@ fn ensure_eval_bridge_library(required_libraries: &mut Vec<String>, eval_bridge:
     }
 }
 
+/// Whether this build runs its `eval()` fragments as compiled code only.
+///
+/// Such a build carries its own `__elephc_eval_scope_*` routines and calls nothing else of the
+/// interpreter. Linking the Magician archive beside them, as `--with-eval` asks, defines those
+/// symbols twice, so the archive stays out.
+fn evals_are_compiled_only(features: crate::codegen::RuntimeFeatures) -> bool {
+    features.eval_scope && !features.eval_bridge
+}
+
 /// Inputs consumed by the post-EIR backend and linker pipeline.
 pub(super) struct BackendInputs<'a> {
     pub(super) repl_build: bool,
@@ -166,6 +175,10 @@ pub(super) fn emit_and_link(inputs: BackendInputs<'_>) {
     // The eval catalog exposes the PHP 8.5 URI classes, so linking the interpreter makes its
     // compiled method bodies reference the URI bridge even when the AOT source never names it.
     let mut required_libraries = required_libraries.to_vec();
+    let compiled_evals_only = evals_are_compiled_only(ir_module.required_runtime_features);
+    if compiled_evals_only {
+        required_libraries.retain(|library| library != "elephc_magician");
+    }
     let eval_linked = required_libraries.iter().any(|library| library == "elephc_magician")
         || extra_link_libs.iter().any(|library| library == "elephc_magician")
         || ir_module.required_runtime_features.eval_bridge;
@@ -231,6 +244,9 @@ pub(super) fn emit_and_link(inputs: BackendInputs<'_>) {
     sorted_with_crates.sort();
     for flag in sorted_with_crates {
         if let Some(lib) = linker::bridge_lib_for_flag(flag) {
+            if compiled_evals_only && lib == "elephc_magician" {
+                continue;
+            }
             forced_bridge_libs.push(lib.to_string());
         }
     }
@@ -747,6 +763,19 @@ mod tests {
         assert_eq!(libraries, vec!["elephc_magician".to_string()]);
         ensure_eval_bridge_library(&mut libraries, true);
         assert_eq!(libraries, vec!["elephc_magician".to_string()]);
+    }
+
+    /// Only a build that has the native scope routines without the bridge refuses the archive.
+    #[test]
+    fn compiled_evals_keep_the_magician_archive_out() {
+        let features = |eval_scope, eval_bridge| crate::codegen::RuntimeFeatures {
+            eval_scope,
+            eval_bridge,
+            ..crate::codegen::RuntimeFeatures::none()
+        };
+        assert!(evals_are_compiled_only(features(true, false)));
+        assert!(!evals_are_compiled_only(features(true, true)));
+        assert!(!evals_are_compiled_only(features(false, false)));
     }
 
     /// A build without the eval bridge keeps its link plan untouched.
