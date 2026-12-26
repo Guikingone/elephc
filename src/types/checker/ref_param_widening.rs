@@ -28,6 +28,7 @@ use crate::span::Span;
 use crate::types::traits::FlattenedClass;
 use crate::types::PhpType;
 
+use super::ref_param_closures::declared_functions;
 use super::Checker;
 
 impl Checker {
@@ -65,10 +66,7 @@ impl Checker {
         classes: &[FlattenedClass],
     ) {
         let mut widened: Vec<(String, String)> = Vec::new();
-        for stmt in program {
-            let StmtKind::FunctionDecl { name, .. } = &stmt.kind else {
-                continue;
-            };
+        for (name, _) in declared_functions(program) {
             let key = self
                 .canonical_function_name_folded(name)
                 .unwrap_or_else(|| name.clone());
@@ -256,10 +254,7 @@ impl Checker {
                 }
             }
         }
-        for stmt in program {
-            let StmtKind::FunctionDecl { name, .. } = &stmt.kind else {
-                continue;
-            };
+        for (name, _) in declared_functions(program) {
             let key = self
                 .canonical_function_name_folded(name)
                 .unwrap_or_else(|| name.clone());
@@ -332,8 +327,14 @@ impl Checker {
         // boxed storage of an `array<int>` argument).
         let mut concrete_by_declaration: crate::fast_hash::FastSet<(String, String)> =
             crate::fast_hash::FastSet::default();
+        // Undeclared by-reference parameters. php lets such a callee store any type into the
+        // caller's variable, so a DECLARED parameter forwarding into one is widened: the
+        // declaration is only checked at entry.
+        let mut untyped_by_ref: crate::fast_hash::FastSet<(String, String)> =
+            crate::fast_hash::FastSet::default();
         let mut note_boxed = |scope: &str, param: &str, type_expr: Option<&TypeExpr>| {
             let Some(type_expr) = type_expr else {
+                untyped_by_ref.insert((scope.to_string(), param.to_string()));
                 return;
             };
             if let Ok(declared) = self.resolve_type_expr(type_expr, Span::dummy()) {
@@ -344,10 +345,7 @@ impl Checker {
                 }
             }
         };
-        for stmt in program {
-            let StmtKind::FunctionDecl { name, .. } = &stmt.kind else {
-                continue;
-            };
+        for (name, _) in declared_functions(program) {
             let key = self
                 .canonical_function_name_folded(name)
                 .unwrap_or_else(|| name.clone());
@@ -536,7 +534,8 @@ impl Checker {
         };
         // Grows `set` to a fixpoint: every by-reference parameter forwarded into a member joins.
         let grow = |set: &mut crate::fast_hash::FastSet<(String, String)>,
-                    extra_targets: &crate::fast_hash::FastSet<(String, String)>|
+                    extra_targets: &crate::fast_hash::FastSet<(String, String)>,
+                    declared_forwarder_targets: &crate::fast_hash::FastSet<(String, String)>|
          -> Vec<(String, String)> {
             let mut grown = Vec::new();
             loop {
@@ -550,8 +549,11 @@ impl Checker {
                         let is_param = |arg: &Expr| {
                             matches!(&arg.kind, ExprKind::Variable(name) if name == param)
                         };
+                        let declared = concrete_by_declaration.contains(&key);
                         if forwards_into(body, &is_param, &|target| {
-                            set.contains(target) || extra_targets.contains(target)
+                            set.contains(target)
+                                || extra_targets.contains(target)
+                                || (declared && declared_forwarder_targets.contains(target))
                         }) {
                             added.push(key);
                         }
@@ -623,11 +625,12 @@ impl Checker {
                 widened.push(entry.clone());
             }
         }
-        widened.extend(grow(&mut widened_set, &boxed_by_declaration));
+        widened.extend(grow(&mut widened_set, &boxed_by_declaration, &untyped_by_ref));
 
         let mut escaping = captured;
-        grow(&mut escaping, &crate::fast_hash::FastSet::default());
-        grow(&mut property_bound, &crate::fast_hash::FastSet::default());
+        let none = crate::fast_hash::FastSet::default();
+        grow(&mut escaping, &none, &none);
+        grow(&mut property_bound, &none, &none);
 
         // `new Keeper($this->p)` into a parameter that is both boxed and kept by the callee: the
         // callee binds the PROPERTY's cell, so the property needs boxed storage as well, and so
@@ -686,7 +689,7 @@ impl Checker {
                 }
                 boxed_properties.push((class, property));
             }
-            widened.extend(grow(&mut widened_set, &boxed_by_declaration));
+            widened.extend(grow(&mut widened_set, &boxed_by_declaration, &untyped_by_ref));
         }
         (escaping, property_bound, boxed_properties)
     }
@@ -838,6 +841,12 @@ impl Checker {
             let crate::parser::ast::visit::Node::Expr(expr) = node else {
                 return;
             };
+            // `[&$v]` hands the cell to whoever receives the array (`call_user_func_array`).
+            if let ExprKind::ArrayReference(place) = &expr.kind {
+                if let ExprKind::Variable(passed) = &place.kind {
+                    handed_to_unknown.push(passed.as_str());
+                }
+            }
             let (ExprKind::ClosureCall { args, .. } | ExprKind::ExprCall { args, .. }) = &expr.kind
             else {
                 return;

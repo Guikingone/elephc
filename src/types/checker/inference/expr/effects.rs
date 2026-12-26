@@ -1789,15 +1789,6 @@ impl Checker {
                             .unwrap_or(""),
                         declared_expected,
                     );
-                    if callee_scope.is_none()
-                        && widened != *declared_expected
-                        && std::env::var_os("ELEPHC_TRACE_REF_WIDEN").is_some()
-                    {
-                        eprintln!(
-                            "[ref-widen-unknown-callee] {} ${name} line {}",
-                            self.current_loop_storage_scope, argument.span.line
-                        );
-                    }
                     // …but ONLY for an argument the declaration would accept. Binding a rejected
                     // one to the widened `mixed` here hands `require_bound_param_arg_type` a
                     // gradual `actual` a moment later, and `mixed` satisfies every scalar — so

@@ -35,13 +35,11 @@ impl Checker {
     ) -> Vec<ClosureBody<'a>> {
         let mut out = Vec::new();
         collect(program, TOP_LEVEL_SCOPE, None, &mut out);
-        for stmt in program {
-            declared_functions(stmt, &mut |name, body| {
-                let key = self
-                    .canonical_function_name_folded(name)
-                    .unwrap_or_else(|| name.to_string());
-                collect(body, &key, None, &mut out);
-            });
+        for (name, body) in declared_functions(program) {
+            let key = self
+                .canonical_function_name_folded(name)
+                .unwrap_or_else(|| name.to_string());
+            collect(body, &key, None, &mut out);
         }
         for class in classes {
             for method in class.methods.iter().filter(|method| method.has_body) {
@@ -53,11 +51,16 @@ impl Checker {
     }
 }
 
-/// Visits `stmt` if it declares a function.
-fn declared_functions<'a>(stmt: &'a Stmt, visit: &mut dyn FnMut(&'a str, &'a [Stmt])) {
-    if let StmtKind::FunctionDecl { name, body, .. } = &stmt.kind {
-        visit(name, body);
-    }
+/// Every function declaration of the program at any depth: top-level, inside a block
+/// (`if (!function_exists(...))`), inside another function or a method.
+pub(super) fn declared_functions(program: &Program) -> Vec<(&str, &[Stmt])> {
+    let mut found: Vec<(&str, &[Stmt])> = Vec::new();
+    walk_nodes(program, &mut |node| {
+        if let Node::Stmt(Stmt { kind: StmtKind::FunctionDecl { name, body, .. }, .. }) = node {
+            found.push((name, body));
+        }
+    });
+    found
 }
 
 /// Records the by-reference closures written in `stmts`, the body known as `parent`, and recurses
