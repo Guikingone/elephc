@@ -19,6 +19,7 @@
 //!   receiver of such a static type takes no test.
 
 use super::*;
+use crate::codegen_support::runtime::LazyAccess;
 use crate::ir::Op as IrOp;
 
 /// The name an access is reported under.
@@ -34,9 +35,30 @@ pub(in crate::codegen::lower_inst) fn with_lazy_object_gate(
     lower: impl FnOnce(&mut FunctionContext<'_>) -> Result<()>,
 ) -> Result<()> {
     match access_name(ctx, inst)? {
-        Some(name) => with_gate(ctx, expect_operand(inst, 0)?, &name, lower),
+        Some(name) => {
+            let access = magic_access(ctx, inst.op);
+            with_gate(ctx, expect_operand(inst, 0)?, &name, access, lower)
+        }
         None => lower(ctx),
     }
+}
+
+/// The access php offers to a magic method before it initializes the object. Inside that very
+/// method its recursion guard refuses it, so the object is initialized.
+fn magic_access(ctx: &FunctionContext<'_>, op: IrOp) -> Option<LazyAccess> {
+    let (access, magic) = match op {
+        IrOp::PropGet | IrOp::NullsafePropGet | IrOp::DynamicPropGet => (LazyAccess::Read, "__get"),
+        IrOp::PropSet | IrOp::DynamicPropSet => (LazyAccess::Write, "__set"),
+        IrOp::PropIsset | IrOp::PropInitialized => (LazyAccess::Isset, "__isset"),
+        IrOp::PropUnset | IrOp::DynamicPropUnset => (LazyAccess::Unset, "__unset"),
+        _ => return None,
+    };
+    let guarded = ctx
+        .function
+        .name
+        .rsplit_once("::")
+        .is_some_and(|(_, method)| method.eq_ignore_ascii_case(magic));
+    (!guarded).then_some(access)
 }
 
 /// The name `inst` accesses, `None` when it needs no initialization test.
@@ -125,7 +147,7 @@ pub(in crate::codegen::lower_inst) fn with_lazy_clone(
     if !ctx.module.has_function_named(crate::lazy_object_prelude::TOUCH) {
         return lower(ctx);
     }
-    with_gate(ctx, object, &AccessName::Static(String::new()), lower)?;
+    with_gate(ctx, object, &AccessName::Static(String::new()), None, lower)?;
     match ctx.lazy_receiver_offset() {
         Some(cell) if can_be_lazy(ctx, object)?.is_some() => emit_wrap_clone(ctx, object, cell, shape),
         _ => Ok(()),
@@ -241,7 +263,7 @@ pub(in crate::codegen::lower_inst) fn with_resolved_proxy(
         return lower(ctx);
     }
     let name = AccessName::Static(crate::lazy_object_prelude::RESOLVE_ACCESS.to_string());
-    with_gate(ctx, object, &name, lower)
+    with_gate(ctx, object, &name, None, lower)
 }
 
 /// Whether the static type of `object` admits a lazy object: `Some(true)` for a boxed one.
@@ -259,13 +281,14 @@ fn with_gate(
     ctx: &mut FunctionContext<'_>,
     object: ValueId,
     name: &AccessName,
+    access: Option<LazyAccess>,
     lower: impl FnOnce(&mut FunctionContext<'_>) -> Result<()>,
 ) -> Result<()> {
     let Some(boxed) = can_be_lazy(ctx, object)? else {
         return lower(ctx);
     };
     let cell = ctx.lazy_receiver_offset();
-    emit_gate(ctx, object, name, boxed, cell)?;
+    emit_gate(ctx, object, name, access, boxed, cell)?;
     match cell {
         Some(cell) => ctx.with_value_in_cell(object, cell, lower),
         None => lower(ctx),
@@ -278,6 +301,7 @@ fn emit_gate(
     ctx: &mut FunctionContext<'_>,
     object: ValueId,
     name: &AccessName,
+    access: Option<LazyAccess>,
     boxed: bool,
     cell: Option<usize>,
 ) -> Result<()> {
@@ -300,6 +324,11 @@ fn emit_gate(
         let scratch = abi::secondary_scratch_reg(ctx.emitter);
         crate::codegen::sentinels::emit_branch_if_null_container(ctx.emitter, object_reg, scratch, &ready);
         crate::codegen_support::runtime::emit_branch_unless_lazy(ctx.emitter, object_reg, &ready);
+    }
+    if let Some(access) = access {
+        let scratch = abi::secondary_scratch_reg(ctx.emitter);
+        abi::emit_load_int_immediate(ctx.emitter, scratch, access as i64);
+        abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_elephc_lazy_access_kind", 0);
     }
     let name_ptr = abi::int_arg_reg_name(ctx.emitter.target, 1);
     let name_len = abi::int_arg_reg_name(ctx.emitter.target, 2);

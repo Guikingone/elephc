@@ -1,0 +1,33 @@
+a
+destruct 10
+b
+destruct 11
+c
+destruct 77
+destruct 12
+d
+13
+destruct 13
+e
+destruct 3
+f
+array(0) {
+}
+A Object
+(
+)
+g
+\A::__set_state(array(
+   'id' => 16,
+   'o' => NULL,
+   'l' => 
+  array (
+  ),
+   'n' => 'x',
+))destruct 16
+h
+destruct 17
+i
+Undefined property: A::$zz on line 14
+destruct 18
+end

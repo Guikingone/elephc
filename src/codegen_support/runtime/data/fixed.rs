@@ -636,6 +636,7 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(&comm_directive("__rt_eval_invoker_bounded", 8, target));
     out.push_str(&comm_directive("_fiber_current", 8, target));
     out.push_str(&comm_directive("_magic_set_guard_head", 8, target));
+    out.push_str(&comm_directive("_elephc_lazy_access_kind", 8, target));
     out.push_str(&comm_directive("_fiber_main_saved_sp", 8, target));
     out.push_str(&comm_directive("_fiber_main_saved_exc", 8, target));
     out.push_str(&comm_directive("_fiber_main_saved_call_frame", 8, target));

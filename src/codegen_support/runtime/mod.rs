@@ -111,7 +111,7 @@ pub(crate) use exceptions::RELEASE_SLOT_KINDS;
 /// Every object-allocation site in codegen calls `emit_acquire_object_handle`.
 /// php 8.4 lazy objects: the header test and the slot primitives of `lazy_object_prelude`.
 pub(crate) use objects::{emit_branch_unless_lazy, emit_lazy_touch, emit_lazy_touch_in_frame, emit_lazy_resolve, emit_lazy_resolve_in_frame,
-    emit_lazy_touch_result, lazy_real_box_reg, LazyOp, LAZY_PROXY_BIT};
+    emit_lazy_touch_result, lazy_real_box_reg, LazyAccess, LazyOp, LAZY_PROXY_BIT};
 pub(crate) use objects::{
     emit_acquire_object_handle, object_handle_free_slots, object_handle_index_slots,
 };

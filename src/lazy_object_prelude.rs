@@ -30,7 +30,7 @@
 
 use std::cell::Cell;
 
-use crate::codegen_support::runtime::LazyOp;
+use crate::codegen_support::runtime::{LazyAccess, LazyOp};
 use crate::parser::ast::{BinOp, Expr, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     class, e_array, e_array_assoc, e_binop, e_bool, e_call, e_cast, e_closure_call, e_concat, e_concat_all, e_index, e_int,
@@ -248,8 +248,37 @@ fn touch() -> Stmt {
         .param("name", TypeExpr::Str)
         .returns(t_mixed())
         .body(vec![
+            s_assign("access", object_op(LazyOp::AccessKind)),
             s_assign("id", e_call("spl_object_id", vec![e_var("object")])),
             return_if(e_not(e_call("isset", vec![e_index(state(), e_var("id"))])), e_null()),
+            // php offers a name the class does not declare to the magic method first.
+            s_if(
+                e_binop(
+                    e_binop(e_var("access"), BinOp::StrictNotEq, e_int(0)),
+                    BinOp::And,
+                    e_not(e_call("str_starts_with", vec![e_var("name"), e_str("\0")])),
+                ),
+                vec![
+                    s_assign(
+                        "magic",
+                        magic_method_name(),
+                    ),
+                    return_if(
+                        e_binop(
+                            e_call("method_exists", vec![e_var("object"), e_var("magic")]),
+                            BinOp::And,
+                            e_binop(
+                                e_call(SLOT_OF, vec![e_var("object"), e_str(""), e_var("name")]),
+                                BinOp::Lt,
+                                e_int(0),
+                            ),
+                        ),
+                        e_null(),
+                    ),
+                ],
+                vec![],
+                None,
+            ),
             s_assign("entry", e_index(state(), e_var("id"))),
             s_assign("real", e_index(e_var("entry"), e_int(4))),
             s_if(
@@ -303,6 +332,20 @@ fn touch() -> Stmt {
             s_return(e_call(INITIALIZE, vec![e_var("object"), e_var("id"), e_var("entry"), e_bool(true)])),
         ])
         .build()
+}
+
+/// The magic method that answers for the access kind in `$access` ([`LazyAccess`]).
+fn magic_method_name() -> Expr {
+    let is = |access: LazyAccess| e_binop(e_var("access"), BinOp::StrictEq, e_int(access as i64));
+    e_ternary(
+        is(LazyAccess::Read),
+        e_str("__get"),
+        e_ternary(
+            is(LazyAccess::Write),
+            e_str("__set"),
+            e_ternary(is(LazyAccess::Isset), e_str("__isset"), e_str("__unset")),
+        ),
+    )
 }
 
 /// Builds [`FORGET`].
@@ -456,14 +499,10 @@ fn wrap() -> Stmt {
         .param("clone", t_mixed())
         .returns(t_mixed())
         .body(vec![
-            s_assign(
-                "copy",
-                e_method_call(
-                    e_new_fq("ReflectionClass", vec![e_call("get_class", vec![e_var("proxy")])]),
-                    "newInstanceWithoutConstructor",
-                    vec![],
-                ),
-            ),
+            s_assign("class", e_new_fq("ReflectionClass", vec![e_call("get_class", vec![e_var("proxy")])])),
+            // php allocates no such object: the copy takes the handle.
+            s_expr(op(e_var("class"), e_null(), LazyOp::Hide, e_int(0))),
+            s_assign("copy", e_method_call(e_var("class"), "newInstanceWithoutConstructor", vec![])),
             s_expr(e_call(RECORD_REAL, vec![e_var("copy"), e_var("clone"), e_int(PROXY_OPTION)])),
             s_return(e_var("copy")),
         ])

@@ -1,0 +1,35 @@
+get k
+factory
+v
+get p
+factory
+NULL
+set m
+factory
+get m
+int(4)
+isset zz
+isset k
+isset k
+get k
+factory
+bool(false)
+bool(true)
+bool(false)
+get k
+factory
+v
+set k
+get k
+6
+1
+get k
+initializer
+v
+get p
+initializer
+NULL
+isset zz
+bool(false)
+initializer
+5

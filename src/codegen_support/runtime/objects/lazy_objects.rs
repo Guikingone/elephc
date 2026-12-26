@@ -88,6 +88,19 @@ pub(crate) enum LazyOp {
     Destruct = 11,
     /// Marks the object as a lazy proxy, destructor suppressed.
     MarkProxy = 12,
+    /// Answers and clears the kind of access that touches the object, a [`LazyAccess`].
+    AccessKind = 13,
+}
+
+/// What a property instruction does to the property it touches a lazy object for, when php would
+/// first offer an undeclared name to a magic method; zero for every other touch.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(i64)]
+pub(crate) enum LazyAccess {
+    Read = 1,
+    Write = 2,
+    Isset = 3,
+    Unset = 4,
 }
 
 /// Branches to `ready` unless the live object in `object` is an uninitialized lazy one.
@@ -213,7 +226,7 @@ fn emit_touch_whole(emitter: &mut Emitter) {
                 emitter.instruction("mov x2, #0");                              // the empty access always initializes
                 if let Some((symbol, access)) = name {
                     abi::emit_symbol_address(emitter, "x1", symbol);
-                    emitter.instruction(&format!("mov x2, #{}", access.len()));    // a reserved access, which no property has
+                    emitter.instruction(&format!("mov x2, #{}", access.len())); // a reserved access, which no property has
                 }
                 emitter.instruction("bl __rt_lazy_touch");                      // initialize the object
                 emitter.instruction("ldp x1, x2, [sp, #16]");                   // restore the walker's arguments
@@ -228,7 +241,7 @@ fn emit_touch_whole(emitter: &mut Emitter) {
                 emitter.instruction("xor edx, edx");                            // the empty access always initializes
                 if let Some((symbol, access)) = name {
                     abi::emit_symbol_address(emitter, "rsi", symbol);
-                    emitter.instruction(&format!("mov edx, {}", access.len()));    // a reserved access, which no property has
+                    emitter.instruction(&format!("mov edx, {}", access.len())); // a reserved access, which no property has
                 }
                 emitter.instruction("call __rt_lazy_touch");                    // initialize the object
                 emitter.instruction("pop rdx");                                 // restore the walker's third argument
@@ -423,20 +436,17 @@ fn emit_wrap_clone(emitter: &mut Emitter) {
     abi::emit_return(emitter);
 }
 
-/// Saves (or restores) the location diagnostics of the current statement name, which the user code
-/// of an initializer moves. `slot` is the frame offset of the first of three words.
-fn emit_diagnostic_location(emitter: &mut Emitter, slot: usize, save: bool) {
+/// Saves (or restores) the source site a diagnostic of the interrupted access names, which the user
+/// code of an initializer moves. `slot` is a frame offset.
+fn emit_diagnostic_site(emitter: &mut Emitter, slot: usize, save: bool) {
     let scratch = abi::secondary_scratch_reg(emitter);
-    for (index, symbol) in
-        ["_php_diagnostic_file", "_php_diagnostic_file_len", "_php_diagnostic_line"].iter().enumerate()
-    {
-        if save {
-            abi::emit_load_symbol_to_reg(emitter, scratch, symbol, 0);
-            abi::store_at_offset(emitter, scratch, slot + 8 * index);
-        } else {
-            abi::load_at_offset(emitter, scratch, slot + 8 * index);
-            abi::emit_store_reg_to_symbol(emitter, scratch, symbol, 0);
-        }
+    let site = abi::php_site_symbol(&emitter.target);
+    if save {
+        abi::emit_load_symbol_to_reg(emitter, scratch, &site, 0);
+        abi::store_at_offset(emitter, scratch, slot);
+    } else {
+        abi::load_at_offset(emitter, scratch, slot);
+        abi::emit_store_reg_to_symbol(emitter, scratch, &site, 0);
     }
 }
 
@@ -452,24 +462,24 @@ fn emit_touch_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x9, [x9]");                                        // load the compiled initializer entry
     emitter.instruction("cbz x9, __rt_lazy_touch_ret");                         // a program without lazy objects has none
     emitter.instruction("sub sp, sp, #144");                                    // reserve the register save area
-    emitter.instruction("stp x29, x30, [sp, #128]");                             // preserve the frame linkage
-    emitter.instruction("add x29, sp, #128");                                    // establish the helper frame
+    emitter.instruction("stp x29, x30, [sp, #128]");                            // preserve the frame linkage
+    emitter.instruction("add x29, sp, #128");                                   // establish the helper frame
     emitter.instruction("stp x0, x1, [sp]");                                    // preserve the object and the name pointer
     emitter.instruction("stp x2, x3, [sp, #16]");                               // preserve the name length and argument four
     emitter.instruction("stp x4, x5, [sp, #32]");                               // preserve arguments five and six
     emitter.instruction("stp x6, x7, [sp, #48]");                               // preserve arguments seven and eight
     emitter.instruction("str xzr, [sp, #80]");                                  // no real instance yet
-    emit_diagnostic_location(emitter, 24, true);
+    emit_diagnostic_site(emitter, 24, true);
     emitter.instruction("ldp x0, x1, [sp]");                                    // the object and the name pointer
     emitter.instruction("ldr x2, [sp, #16]");                                   // the name length
     emitter.instruction("bl __rt_lazy_ask");                                    // initialize; answers null, the Throwable raised or [real instance]
     emitter.instruction("str x0, [sp, #72]");                                   // keep the boxed answer
-    emit_diagnostic_location(emitter, 24, false);
+    emit_diagnostic_site(emitter, 24, false);
     emitter.instruction("ldr x0, [sp, #72]");                                   // reload the boxed answer
     emitter.instruction("bl __rt_mixed_unbox");                                 // expose its tag
     emitter.instruction("cmp x0, #4");                                          // a proxy, which answers its real instance?
     emitter.instruction("b.ne __rt_lazy_touch_plain");                          // the access stays on the object
-    emitter.instruction(&format!("ldr x0, [x1, #{FIRST_ELEMENT}]"));             // the box the prelude keeps for the proxy
+    emitter.instruction(&format!("ldr x0, [x1, #{FIRST_ELEMENT}]"));            // the box the prelude keeps for the proxy
     emitter.instruction("str x0, [sp, #80]");                                   // report it to the caller
     emitter.instruction("bl __rt_mixed_unbox");                                 // expose the real instance
     emitter.instruction("str x1, [sp]");                                        // it takes the place of the proxy
@@ -484,12 +494,12 @@ fn emit_touch_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldp x4, x5, [sp, #32]");                               // restore arguments five and six
     emitter.instruction("ldp x6, x7, [sp, #48]");                               // restore arguments seven and eight
     emitter.instruction("ldr x9, [sp, #80]");                                   // the box of the real instance, or zero
-    emitter.instruction("ldp x29, x30, [sp, #128]");                             // restore the frame linkage
+    emitter.instruction("ldp x29, x30, [sp, #128]");                            // restore the frame linkage
     emitter.instruction("add sp, sp, #144");                                    // release the register save area
     emitter.label("__rt_lazy_touch_ret");
     emitter.instruction("ret");                                                 // the object is usable
     emitter.label("__rt_lazy_touch_throw");
-    emitter.instruction("ldp x29, x30, [sp, #128]");                             // restore the frame linkage before unwinding
+    emitter.instruction("ldp x29, x30, [sp, #128]");                            // restore the frame linkage before unwinding
     emitter.instruction("add sp, sp, #144");                                    // release the register save area
     emitter.instruction("b __rt_throw_boxed_destructor_exception");             // transfer the owned box to native throw state
 }
@@ -530,6 +540,7 @@ fn emit_op_aarch64(emitter: &mut Emitter) {
         (LazyOp::RowSlot, "row_slot"),
         (LazyOp::Destruct, "destruct"),
         (LazyOp::MarkProxy, "mark_proxy"),
+        (LazyOp::AccessKind, "access_kind"),
     ] {
         emitter.instruction(&format!("cmp x2, #{}", op as i64));                // is it this primitive?
         emitter.instruction(&format!("b.eq __rt_lazy_op_{label}"));             // run it
@@ -643,6 +654,11 @@ fn emit_op_aarch64(emitter: &mut Emitter) {
     emitter.instruction("orr x9, x9, #0x6000");                                 // lazy, and never destructed while it is
     emitter.instruction("str x9, [x0, #-8]");                                   // publish the state
     emitter.instruction("b __rt_lazy_op_zero");                                 // done
+    emitter.label("__rt_lazy_op_access_kind");
+    abi::emit_symbol_address(emitter, "x9", "_elephc_lazy_access_kind");
+    emitter.instruction("ldr x0, [x9]");                                        // the kind the property instruction left
+    emitter.instruction("str xzr, [x9]");                                       // it describes this touch only
+    emitter.instruction("ret");                                                 // return to the prelude
     emitter.label("__rt_lazy_op_mark_proxy");
     emitter.instruction("ldr x9, [x0, #-8]");                                   // read the heap kind word
     emitter.instruction("orr x9, x9, #0x7000");                                 // lazy, a proxy, and never destructed itself
@@ -727,7 +743,7 @@ fn emit_touch_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jz __rt_lazy_touch_ret");                              // an ordinary object leaves at once
     emitter.instruction("push rbp");                                            // preserve the caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish the helper frame
-    emitter.instruction("sub rsp, 112");                                         // reserve the register save area
+    emitter.instruction("sub rsp, 112");                                        // reserve the register save area
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // preserve the internal argument register
     emitter.instruction("mov QWORD PTR [rbp - 16], rdi");                       // preserve the object
     emitter.instruction("mov QWORD PTR [rbp - 24], rsi");                       // preserve the name pointer
@@ -739,13 +755,13 @@ fn emit_touch_x86_64(emitter: &mut Emitter) {
     abi::emit_symbol_address(emitter, "r10", "_elephc_lazy_touch_fn");
     emitter.instruction("cmp QWORD PTR [r10], 0");                              // is a compiled initializer present?
     emitter.instruction("je __rt_lazy_touch_done");                             // a program without lazy objects has none
-    emit_diagnostic_location(emitter, 88, true);
+    emit_diagnostic_site(emitter, 88, true);
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // the object
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // the name pointer
     emitter.instruction("mov rdx, QWORD PTR [rbp - 32]");                       // the name length
     emitter.instruction("call __rt_lazy_ask");                                  // initialize; answers null, the Throwable raised or [real instance]
     emitter.instruction("mov QWORD PTR [rbp - 72], rax");                       // keep the boxed answer
-    emit_diagnostic_location(emitter, 88, false);
+    emit_diagnostic_site(emitter, 88, false);
     emitter.instruction("mov rax, QWORD PTR [rbp - 72]");                       // reload the boxed answer
     emitter.instruction("call __rt_mixed_unbox");                               // expose its tag
     emitter.instruction("cmp rax, 4");                                          // a proxy, which answers its real instance?
@@ -814,6 +830,7 @@ fn emit_op_x86_64(emitter: &mut Emitter) {
         (LazyOp::RowSlot, "row_slot"),
         (LazyOp::Destruct, "destruct"),
         (LazyOp::MarkProxy, "mark_proxy"),
+        (LazyOp::AccessKind, "access_kind"),
     ] {
         emitter.instruction(&format!("cmp rdx, {}", op as i64));                // is it this primitive?
         emitter.instruction(&format!("je __rt_lazy_op_{label}"));               // run it
@@ -932,6 +949,11 @@ fn emit_op_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_lazy_op_mark");
     emitter.instruction("or QWORD PTR [rdi - 8], 0x6000");                      // lazy, and never destructed while it is
     emitter.instruction("jmp __rt_lazy_op_zero");                               // done
+    emitter.label("__rt_lazy_op_access_kind");
+    abi::emit_symbol_address(emitter, "r10", "_elephc_lazy_access_kind");
+    emitter.instruction("xor eax, eax");                                        // the word describes this touch only
+    emitter.instruction("xchg rax, QWORD PTR [r10]");                           // the kind the property instruction left
+    emitter.instruction("ret");                                                 // return to the prelude
     emitter.label("__rt_lazy_op_mark_proxy");
     emitter.instruction("or QWORD PTR [rdi - 8], 0x7000");                      // lazy, a proxy, and never destructed itself
     emitter.instruction("jmp __rt_lazy_op_zero");                               // done

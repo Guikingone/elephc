@@ -1,0 +1,20 @@
+object(A)#1 (0) {
+  ["l"]=>
+  uninitialized(array)
+  ["m":"A":private]=>
+  uninitialized(array)
+  ["i"]=>
+  uninitialized(Traversable|array)
+  ["u"]=>
+  uninitialized(string|int)
+  ["w"]=>
+  uninitialized(int|float|null)
+  ["x"]=>
+  uninitialized(mixed)
+  ["s"]=>
+  uninitialized(A)
+}
+object(B)#2 (0) {
+  ["m":"B":private]=>
+  uninitialized(array)
+}

@@ -15,7 +15,7 @@ mod class_alias;
 mod lazy_objects;
 pub(crate) use lazy_objects::{emit_branch_unless_lazy, emit_lazy_objects, emit_lazy_touch, emit_lazy_touch_in_frame,
     emit_lazy_resolve, emit_lazy_resolve_in_frame,
-    emit_lazy_resolve_result, emit_lazy_touch_result, lazy_real_box_reg, LazyOp, LAZY_PROXY_BIT,
+    emit_lazy_resolve_result, emit_lazy_touch_result, lazy_real_box_reg, LazyAccess, LazyOp, LAZY_PROXY_BIT,
 };
 mod dump_dynamic_props;
 mod enum_debug;

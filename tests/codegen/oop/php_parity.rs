@@ -219,3 +219,58 @@ fn test_php_parity_dynamic_call_error_frames() {
         include_str!("../../fixtures/php_parity/dynamic_call_error_frames.out"),
     );
 }
+
+/// A proxy runs its factory once, at the first access, and shares state with the real instance.
+#[test]
+fn test_php_parity_lazy_proxy_lifecycle() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/lazy_proxy_lifecycle.php"),
+        include_str!("../../fixtures/php_parity/lazy_proxy_lifecycle.out"),
+    );
+}
+
+/// Clones, dumps, references, magic methods and resets of a proxy reach its real instance.
+#[test]
+fn test_php_parity_lazy_proxy_redirected_access() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/lazy_proxy_redirected_access.php"),
+        include_str!("../../fixtures/php_parity/lazy_proxy_redirected_access.out"),
+    );
+}
+
+/// Only the real instance is destructed, once, whatever the program did through the proxy; a
+/// warning after the factory still names the line of the access.
+#[test]
+fn test_php_parity_lazy_proxy_destructors() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/lazy_proxy_destructors.php"),
+        include_str!("../../fixtures/php_parity/lazy_proxy_destructors.out"),
+    );
+}
+
+/// A name the class does not declare goes to the magic method before any initialization.
+#[test]
+fn test_php_parity_lazy_magic_method_before_initializer() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/lazy_magic_method_before_initializer.php"),
+        include_str!("../../fixtures/php_parity/lazy_magic_method_before_initializer.out"),
+    );
+}
+
+/// Writes, `unset`, by-reference walks and calls work on a receiver typed only `object`.
+#[test]
+fn test_php_parity_object_receiver_property_updates() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/object_receiver_property_updates.php"),
+        include_str!("../../fixtures/php_parity/object_receiver_property_updates.out"),
+    );
+}
+
+/// `var_dump` spells the declared type of an uninitialized property as php does.
+#[test]
+fn test_php_parity_uninitialized_property_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/uninitialized_property_types.php"),
+        include_str!("../../fixtures/php_parity/uninitialized_property_types.out"),
+    );
+}
