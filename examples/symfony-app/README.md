@@ -163,9 +163,9 @@ After a change of code or configuration the new container holds other code, whic
 refuses by file name: clear the cache with php, then rebuild.
 
 A file the binary holds no code for is a failed open to `include`: a warning and `false`. Symfony's
-file-backed cache pools take that as a miss, so an entry that holds objects and was written after
-the build is computed again by each process: correct, but slower, unless the pools already exist at
-build time under `[build] include`.
+file-backed cache pools take that as a miss: a value holding objects and written after the build is
+a miss, also right after `save()`. It is computed again: correct, but slower, unless the pools
+already exist at build time under `[build] include`.
 
 For a console that answers both `dev` and `prod`, give the build both preloads on the command
 line, the `dev` one first and the `prod` one last. They replace the `opcache.preload` of
