@@ -53,12 +53,12 @@ pub unsafe extern "C" fn elephc_xml_sx_load(data: *const c_char, length: i64, op
 }
 /// Parses DOM loadXML bytes while retaining its single structured warning or notice.
 #[no_mangle]
-pub unsafe extern "C" fn elephc_xml_sx_load_dom(data: *const c_char, length: i64, options: i64) -> i64 {
+pub unsafe extern "C" fn elephc_xml_sx_load_dom(data: *const c_char, length: i64, options: i64, url: *const c_char) -> i64 {
     guard(|| {
         diagnostics::reset();
         if data.is_null() || length < 0 || length > i32::MAX as i64 { return 0; }
         parse_with_diagnostics(std::slice::from_raw_parts(data.cast(), length as usize), options,
-            "", false, "", 2).map(insert).unwrap_or(0)
+            "", false, &bytes(url), 2).map(insert).unwrap_or(0)
     })
 }
 /// Creates an internal document lease before any HTML element has been appended.
@@ -135,8 +135,8 @@ pub unsafe extern "C" fn elephc_xml_sx_load_stream(filename: *const c_char, data
         crate::ffi::init_library();
         if filename.is_null() || data.is_null() || length < -1 || length > i32::MAX as i64 { return 0; }
         let Ok(options) = i32::try_from(options) else { return 0; };
-        let mut messages = std::ptr::null_mut();
-        let raw = ffi::parse_stream(filename, data, length as i32, options, &mut messages);
+        let mut messages: diagnostics::Buffers = [std::ptr::null_mut(); 2];
+        let raw = ffi::parse_stream(filename, data, length as i32, options, messages.as_mut_ptr());
         diagnostics::capture(messages);
         from_document(raw, &bytes(ns), prefix != 0).map(insert).unwrap_or(0)
     })
@@ -150,6 +150,9 @@ pub extern "C" fn elephc_xml_sx_file_error() -> *const c_char {
 /// Consumes formatted diagnostics before user warning handlers can run nested native operations.
 #[no_mangle]
 pub extern "C" fn elephc_xml_sx_diagnostics() -> *const c_char { guard(|| output(diagnostics::take())) }
+/// Consumes the last operation's structured errors for PHP's `LibXMLError` list.
+#[no_mangle]
+pub extern "C" fn elephc_xml_sx_error_records() -> *const c_char { guard(|| output(diagnostics::take_records())) }
 /// Releases one wrapper; the document dies only after its final selection is released.
 #[no_mangle]
 pub extern "C" fn elephc_xml_sx_free(handle: i64) {

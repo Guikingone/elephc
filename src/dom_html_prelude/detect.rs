@@ -159,7 +159,9 @@ fn scan_calls(program: &[Stmt]) -> (bool, bool) {
     (libxml, html)
 }
 
+/// Whether the name is a `libxml_*` function or the `__elephc_libxml_*` helper SimpleXML calls.
 fn is_libxml_function(name: &str) -> bool {
+    let name = name.strip_prefix("__elephc_").unwrap_or(name);
     name.len() > 7 && name.is_char_boundary(7) && name[..7].eq_ignore_ascii_case("libxml_")
 }
 

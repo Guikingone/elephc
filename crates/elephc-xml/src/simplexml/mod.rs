@@ -337,8 +337,8 @@ fn parse_with_diagnostics(data: &[u8], options: i64, namespace: impl AsRef<[u8]>
     crate::ffi::init_library();
     let length = i32::try_from(data.len()).ok()?;
     let url = cstring(url);
-    let mut messages = std::ptr::null_mut();
-    let raw = unsafe { ffi::parse(data.as_ptr().cast(), length, i32::try_from(options).ok()?, url.as_ptr(), style, &mut messages) };
+    let mut messages: diagnostics::Buffers = [std::ptr::null_mut(); 2];
+    let raw = unsafe { ffi::parse(data.as_ptr().cast(), length, i32::try_from(options).ok()?, url.as_ptr(), style, messages.as_mut_ptr()) };
     unsafe { diagnostics::capture(messages); }
     from_document(raw, namespace, prefix)
 }
@@ -348,8 +348,8 @@ unsafe fn parse_file(filename: *const c_char, options: i64, namespace: impl AsRe
     diagnostics::reset();
     crate::ffi::init_library();
     if filename.is_null() { return None; }
-    let mut messages = std::ptr::null_mut();
-    let raw = ffi::parse_file(filename, i32::try_from(options).ok()?, &mut messages);
+    let mut messages: diagnostics::Buffers = [std::ptr::null_mut(); 2];
+    let raw = ffi::parse_file(filename, i32::try_from(options).ok()?, messages.as_mut_ptr());
     diagnostics::capture(messages);
     from_document(raw, namespace, prefix)
 }

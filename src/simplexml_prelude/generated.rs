@@ -32,6 +32,7 @@ fn decl_extern_elephc_xml_sx_load_dom() -> Stmt {
         .param("data", CType::Str)
         .param("length", CType::Int)
         .param("options", CType::Int)
+        .param("url", CType::Str)
         .returns(CType::Int)
         .build()
 }
@@ -89,6 +90,13 @@ fn decl_extern_elephc_xml_sx_load_stream() -> Stmt {
 /// `elephc_xml_sx_diagnostics` — transcribed from the PHP form.
 fn decl_extern_elephc_xml_sx_diagnostics() -> Stmt {
     extern_fn("elephc_xml_sx_diagnostics", "elephc_xml")
+        .returns(CType::Str)
+        .build()
+}
+
+/// `elephc_xml_sx_error_records`: the last operation's structured errors, consumed by the call.
+fn decl_extern_elephc_xml_sx_error_records() -> Stmt {
+    extern_fn("elephc_xml_sx_error_records", "elephc_xml")
         .returns(CType::Str)
         .build()
 }
@@ -529,6 +537,19 @@ fn decl_fn_elephc_simplexml_write_warning() -> Stmt {
         .build()
 }
 
+/// `__elephc_simplexml_record_errors`: stores the operation's errors for `libxml_get_errors()`
+/// and answers whether they replace the warnings. The callee is named as a string because the
+/// libxml state belongs to the DOM prelude, which that name makes the compiler inject.
+fn decl_fn_elephc_simplexml_record_errors() -> Stmt {
+    function("__elephc_simplexml_record_errors")
+        .returns(TypeExpr::Bool)
+        .body(vec![
+            s_assign("records", e_call("elephc_xml_sx_error_records", vec![])),
+            s_return(e_cast(CastType::Bool, e_expr_call(e_str("__elephc_libxml_record_all"), vec![e_var("records")]))),
+        ])
+        .build()
+}
+
 /// `__elephc_simplexml_report_diagnostics` — transcribed from the PHP form.
 fn decl_fn_elephc_simplexml_report_diagnostics() -> Stmt {
     function("__elephc_simplexml_report_diagnostics")
@@ -537,6 +558,7 @@ fn decl_fn_elephc_simplexml_report_diagnostics() -> Stmt {
         .returns(TypeExpr::Void)
         .body(vec![
             s_assign("text", e_call("elephc_xml_sx_diagnostics", vec![])),
+            s_if(e_call("__elephc_simplexml_record_errors", vec![]), vec![s_return_void()], vec![], None),
             s_expr(e_call("__elephc_simplexml_report_text", vec![e_var("text"), e_var("caller"), e_var("dom")])),
         ])
         .build()
@@ -3088,10 +3110,13 @@ fn decl_fn_elephc_simplexml_load_dom() -> Stmt {
         .param("document", t_class("DOMDocument"))
         .param("data", TypeExpr::Str)
         .param("options", TypeExpr::Int)
+        .param("url", TypeExpr::Str)
+        .param("caller", TypeExpr::Str)
         .returns(TypeExpr::Bool)
         .body(vec![
-            s_assign("handle", e_call("elephc_xml_sx_load_dom", vec![e_var("data"), e_call("strlen", vec![e_var("data")]), e_var("options")])),
+            s_assign("handle", e_call("elephc_xml_sx_load_dom", vec![e_var("data"), e_call("strlen", vec![e_var("data")]), e_var("options"), e_var("url")])),
             s_assign("diagnostics", e_call("elephc_xml_sx_diagnostics", vec![])),
+            s_if(e_call("__elephc_simplexml_record_errors", vec![]), vec![s_assign("diagnostics", e_str(""))], vec![], None),
             s_if(
                 e_binop(e_var("handle"), BinOp::StrictNotEq, e_int(0)),
                 vec![
@@ -3102,7 +3127,7 @@ fn decl_fn_elephc_simplexml_load_dom() -> Stmt {
                 vec![],
                 None,
             ),
-            s_expr(e_call("__elephc_simplexml_report_text", vec![e_var("diagnostics"), e_str("DOMDocument::loadXML()"), e_bool(true)])),
+            s_expr(e_call("__elephc_simplexml_report_text", vec![e_var("diagnostics"), e_var("caller"), e_bool(true)])),
             s_return(e_binop(e_var("handle"), BinOp::StrictNotEq, e_int(0))),
         ])
         .build()
@@ -4003,6 +4028,7 @@ pub(crate) fn declarations() -> Program {
             decl_extern_elephc_xml_sx_load_file(),
             decl_extern_elephc_xml_sx_load_stream(),
             decl_extern_elephc_xml_sx_diagnostics(),
+            decl_extern_elephc_xml_sx_error_records(),
             decl_extern_elephc_xml_sx_file_error(),
             decl_extern_elephc_xml_sx_free(),
             decl_extern_elephc_xml_sx_clone(),
@@ -4028,6 +4054,7 @@ pub(crate) fn declarations() -> Program {
             decl_fn_elephc_simplexml_numeric_value(),
             decl_fn_elephc_simplexml_parse_number(),
             decl_fn_elephc_simplexml_write_warning(),
+            decl_fn_elephc_simplexml_record_errors(),
             decl_fn_elephc_simplexml_report_diagnostics(),
             decl_fn_elephc_simplexml_report_text(),
             decl_class_elephcsimplexmllease(),

@@ -75,6 +75,8 @@ mod abstract_properties;
 mod property_hooks;
 #[path = "oop/datetime.rs"]
 mod datetime;
+#[path = "oop/libxml_errors.rs"]
+mod libxml_errors;
 #[path = "oop/dom.rs"]
 mod dom;
 #[path = "oop/dom_p3.rs"]

@@ -977,17 +977,27 @@ fn decl_class_domdocument() -> Stmt {
                     s_if(
                         e_binop(e_var("source"), BinOp::StrictEq, e_bool(false)),
                         vec![
+                            // libxml's own XML_IO_LOAD_ERROR, which php lists or prints.
+                            s_assign("message", e_binop(e_binop(e_str("failed to load external entity \""), BinOp::Concat, e_var("filename")), BinOp::Concat, e_str("\"\n"))),
+                            s_assign("record", e_binop(e_binop(e_binop(e_str("1 1549 0 0 "), BinOp::Concat, e_call("strlen", vec![e_var("message")])), BinOp::Concat, e_str(" 0\n")), BinOp::Concat, e_var("message"))),
+                            s_if(
+                                e_not(e_expr_call(e_str("__elephc_libxml_record_all"), vec![e_var("record")])),
+                                vec![s_expr(e_expr_call(e_str("__elephc_simplexml_warn"), vec![e_binop(e_str("Warning: DOMDocument::load(): I/O warning : "), BinOp::Concat, e_var("message"))]))],
+                                vec![],
+                                None,
+                            ),
                             s_return(e_bool(false)),
                         ],
                         vec![],
                         None,
                     ),
-                    s_assign("loaded", e_method_call(e_this(), "loadXML", vec![e_var("source"), e_var("options")])),
+                    s_assign("real", e_call("realpath", vec![e_var("filename")])),
+                    s_assign("uri", e_ternary(e_binop(e_var("real"), BinOp::StrictEq, e_bool(false)), e_var("filename"), e_var("real"))),
+                    s_assign("loaded", e_method_call(e_this(), "__elephc_dom_load_source", vec![e_var("source"), e_var("options"), e_var("uri"), e_str("DOMDocument::load()")])),
                     s_if(
                         e_var("loaded"),
                         vec![
-                            s_assign("real", e_call("realpath", vec![e_var("filename")])),
-                            s_prop_assign(e_this(), "__elephc_dom_uri", e_ternary(e_binop(e_var("real"), BinOp::StrictEq, e_bool(false)), e_var("filename"), e_var("real"))),
+                            s_prop_assign(e_this(), "__elephc_dom_uri", e_var("uri")),
                         ],
                         vec![],
                         None,
@@ -1009,6 +1019,18 @@ fn decl_class_domdocument() -> Stmt {
                         vec![],
                         None,
                     ),
+                    s_return(e_method_call(e_this(), "__elephc_dom_load_source", vec![e_var("source"), e_var("options"), e_str(""), e_str("DOMDocument::loadXML()")])),
+                ]),
+        )
+        .method(
+            // What `load()` and `loadXML()` share; `uri` and `caller` name the document in errors.
+            method("__elephc_dom_load_source")
+                .param("source", TypeExpr::Str)
+                .param("options", TypeExpr::Int)
+                .param("uri", TypeExpr::Str)
+                .param("caller", TypeExpr::Str)
+                .returns(TypeExpr::Bool)
+                .body(vec![
                     s_prop_assign(e_this(), "__elephc_dom_html", e_bool(false)),
                     s_prop_assign(e_this(), "__elephc_dom_decl", e_null()),
                     s_prop_assign(e_this(), "__elephc_dom_uri", e_null()),
@@ -1016,7 +1038,7 @@ fn decl_class_domdocument() -> Stmt {
                     s_if(e_not(e_this_prop("preserveWhiteSpace")), vec![s_assign("options", e_binop(e_var("options"), BinOp::BitOr, e_int(256)))], vec![], None),
                     s_if(e_this_prop("recover"), vec![s_assign("options", e_binop(e_var("options"), BinOp::BitOr, e_int(1)))], vec![], None),
                     s_if(e_this_prop("substituteEntities"), vec![s_assign("options", e_binop(e_var("options"), BinOp::BitOr, e_int(2)))], vec![], None),
-                    s_return(e_expr_call(e_str("__elephc_simplexml_load_dom"), vec![e_this(), e_var("source"), e_var("options")])),
+                    s_return(e_expr_call(e_str("__elephc_simplexml_load_dom"), vec![e_this(), e_var("source"), e_var("options"), e_var("uri"), e_var("caller")])),
                 ]),
         )
         .build()

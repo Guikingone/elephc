@@ -30,16 +30,17 @@ function run(array $names): void {
 run($argc > 0 ? ['ArrayObject', 'ArrayIterator', 'SplObjectStorage', 'SplDoublyLinkedList', 'SplMinHeap', 'SplPriorityQueue'] : []);
 run($argc > 0 ? ['SAO', 'SAI', 'SOS', 'SDL', 'SMH', 'SPQ'] : []);
 $f = mk($argc > 0 ? 'SplFixedArray' : ''); echo $f->getSize(), count($f), "\n";
-foreach (['SplQueue', 'SplStack', 'SplMaxHeap', 'RecursiveArrayIterator', 'MultipleIterator'] as $c) {
+foreach (['SplQueue', 'SplStack', 'SplMaxHeap', 'RecursiveArrayIterator'] as $c) {
     echo get_class($o = mk($c)), count($o), ' ';
 }
+echo mk('MultipleIterator')->countIterators();
 "#;
     let out = compile_and_run_with_heap_debug(source);
     assert!(out.success, "{}", out.stderr);
     let line = "2{\"0\":5,\"k\":\"v\"} 0a=1 014 234 01 0b\n";
     assert_eq!(
         out.stdout,
-        format!("{line}{line}00\nSplQueue0 SplStack0 SplMaxHeap0 RecursiveArrayIterator0 MultipleIterator0 ")
+        format!("{line}{line}00\nSplQueue0 SplStack0 SplMaxHeap0 RecursiveArrayIterator0 0")
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }

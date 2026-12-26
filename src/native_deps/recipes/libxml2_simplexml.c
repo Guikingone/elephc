@@ -28,8 +28,22 @@ void *elephc_libxml2_v1_sx_append_sibling(void *raw) {
     return added;
 }
 
-/* Capture libxml diagnostics per operation, without replacing any global handler. */
-struct sx_diagnostics { xmlBufferPtr text; int options; int formatted; xmlParserCtxtPtr parser; };
+/* Capture libxml diagnostics per operation, without replacing any global handler. The text holds
+ * warning lines; the records hold every error for PHP's LibXMLError list. */
+struct sx_diagnostics { xmlBufferPtr text; int options; int formatted; xmlParserCtxtPtr parser; xmlBufferPtr records; };
+/* Append "level code column line message-length file-length", a newline, the message and the file.
+ * PHP lists an error even when the parser options silence its warning. */
+static void sx_diagnostic_record(struct sx_diagnostics *capture, const xmlError *error) {
+    if (!capture->records) return;
+    const char *message = error->message ? error->message : "";
+    const char *file = error->file ? error->file : "";
+    char header[128];
+    int length = snprintf(header, sizeof(header), "%d %d %d %d %zu %zu\n", (int)error->level,
+        error->code, error->int2, error->line, strlen(message), strlen(file));
+    xmlBufferAdd(capture->records, (const xmlChar *)header, length);
+    xmlBufferCat(capture->records, (const xmlChar *)message);
+    xmlBufferCat(capture->records, (const xmlChar *)file);
+}
 /* Concatenate printf fragments before PHP splits complete warning lines. */
 static void sx_diagnostic_fragment(void *raw, const char *format, ...) {
     struct sx_diagnostics *capture = raw;
@@ -52,7 +66,9 @@ static void sx_diagnostic_fragment(void *raw, const char *format, ...) {
 /* Parser options filter diagnostics; XPath uses the message without parser context lines. */
 static void sx_diagnostic_error(void *raw, const xmlError *error) {
     struct sx_diagnostics *capture = raw;
-    if (!capture->text || !error) return;
+    if (!error) return;
+    sx_diagnostic_record(capture, error);
+    if (!capture->text) return;
     if ((error->level == XML_ERR_WARNING && (capture->options & XML_PARSE_NOWARNING)) ||
         (error->level >= XML_ERR_ERROR && (capture->options & XML_PARSE_NOERROR))) return;
     if (capture->formatted == 2 && error->message) {
@@ -68,18 +84,20 @@ static void sx_diagnostic_error(void *raw, const xmlError *error) {
     else if (capture->formatted == 1) xmlFormatError(error, sx_diagnostic_fragment, capture);
     else if (error->message) xmlBufferCat(capture->text, (const xmlChar *)error->message);
 }
-/* Transfer an owned buffer to Rust, including an empty buffer when no warning occurred. */
+/* Transfer both owned buffers to Rust: the text in slot 0, the records in slot 1. */
 static void sx_diagnostic_finish(struct sx_diagnostics *capture, char **diagnostics) {
-    *diagnostics = capture->text ? (char *)xmlStrdup(xmlBufferContent(capture->text)) : NULL;
+    diagnostics[0] = capture->text ? (char *)xmlStrdup(xmlBufferContent(capture->text)) : NULL;
+    diagnostics[1] = capture->records ? (char *)xmlStrdup(xmlBufferContent(capture->records)) : NULL;
     if (capture->text) xmlBufferFree(capture->text);
+    if (capture->records) xmlBufferFree(capture->records);
 }
 /* Parse bytes while preserving the formatter's description, source and caret lines. */
 void *elephc_libxml2_v1_sx_parse(const char *data, int len, int options, const char *url,
         int diagnostic_style, char **diagnostics) {
-    *diagnostics = NULL;
+    diagnostics[0] = diagnostics[1] = NULL;
     xmlParserCtxtPtr context = xmlNewParserCtxt();
     if (!context) return NULL;
-    struct sx_diagnostics capture = { xmlBufferCreate(), options, diagnostic_style, context };
+    struct sx_diagnostics capture = { xmlBufferCreate(), options, diagnostic_style, context, xmlBufferCreate() };
     xmlCtxtSetErrorHandler(context, sx_diagnostic_error, &capture);
     xmlDocPtr doc = xmlCtxtReadMemory(context, data, len, url && *url ? url : NULL, NULL, options);
     sx_diagnostic_finish(&capture, diagnostics);
@@ -88,10 +106,10 @@ void *elephc_libxml2_v1_sx_parse(const char *data, int len, int options, const c
 }
 /* Let libxml report file-open failures under the PHP caller's own diagnostic prefix. */
 void *elephc_libxml2_v1_sx_parse_file(const char *filename, int options, char **diagnostics) {
-    *diagnostics = NULL;
+    diagnostics[0] = diagnostics[1] = NULL;
     xmlParserCtxtPtr context = xmlNewParserCtxt();
     if (!context) return NULL;
-    struct sx_diagnostics capture = { xmlBufferCreate(), options, 1, context };
+    struct sx_diagnostics capture = { xmlBufferCreate(), options, 1, context, xmlBufferCreate() };
     xmlCtxtSetErrorHandler(context, sx_diagnostic_error, &capture);
     xmlDocPtr doc = xmlCtxtReadFile(context, filename, NULL, options);
     sx_diagnostic_finish(&capture, diagnostics);
@@ -116,10 +134,10 @@ static xmlParserErrors sx_stream_resource(void *raw, const char *url, const char
 /* Keep xmlCtxtReadFile responsible for source URLs and native I/O warning formatting. */
 void *elephc_libxml2_v1_sx_parse_stream(const char *filename, const char *data, int length,
         int options, char **diagnostics) {
-    *diagnostics = NULL;
+    diagnostics[0] = diagnostics[1] = NULL;
     xmlParserCtxtPtr context = xmlNewParserCtxt();
     if (!context) return NULL;
-    struct sx_diagnostics capture = { xmlBufferCreate(), options, 1, context };
+    struct sx_diagnostics capture = { xmlBufferCreate(), options, 1, context, xmlBufferCreate() };
     struct sx_stream_input input = { data, length, 0 };
     xmlCtxtSetErrorHandler(context, sx_diagnostic_error, &capture);
     xmlCtxtSetResourceLoader(context, sx_stream_resource, &input);
@@ -308,7 +326,7 @@ int elephc_libxml2_v1_sx_xpath_register(void *ctx, const char *prefix, const cha
     return xmlXPathRegisterNs(ctx, (const xmlChar *)prefix, (const xmlChar *)uri);
 }
 void *elephc_libxml2_v1_sx_xpath_eval(void *ctx, const char *expression, char **diagnostics) {
-    struct sx_diagnostics capture = { xmlBufferCreate(), 0, 0, NULL };
+    struct sx_diagnostics capture = { xmlBufferCreate(), 0, 0, NULL, xmlBufferCreate() };
     xmlXPathSetErrorHandler(ctx, sx_diagnostic_error, &capture);
     xmlXPathObjectPtr result = xmlXPathEvalExpression((const xmlChar *)expression, ctx);
     xmlXPathSetErrorHandler(ctx, NULL, NULL);

@@ -28,8 +28,8 @@ impl View {
                     ffi::xpath_register(context, prefix.as_ptr(), cstring(uri).as_ptr());
                 }
             }
-            let mut messages = std::ptr::null_mut();
-            let result = ffi::xpath_eval(context, cstring(expression).as_ptr(), &mut messages);
+            let mut messages: diagnostics::Buffers = [std::ptr::null_mut(); 2];
+            let result = ffi::xpath_eval(context, cstring(expression).as_ptr(), messages.as_mut_ptr());
             diagnostics::capture(messages);
             let count = ffi::xpath_count(result);
             let kind = ffi::xpath_type(result);

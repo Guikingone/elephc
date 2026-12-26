@@ -10,8 +10,9 @@
 //!   error apart from the list, so `libxml_use_internal_errors(false)` (which empties the list)
 //!   and `libxml_clear_errors()` (which empties both) differ exactly as in php 8.5.
 //! - `__elephc_libxml_record` is the single entry point a parser reports a structured error
-//!   through; nothing in the native bridge reports one yet, so the list stays empty until it
-//!   does.
+//!   through. The XML bridge hands its errors over as one text, which
+//!   `__elephc_libxml_record_all` splits; the SimpleXML prelude calls it by name, and that
+//!   name alone makes the detector inject this part.
 //! - This file registers classes and functions only through the `Contributions` API documented
 //!   at the top of `extend.rs`.
 
@@ -141,13 +142,45 @@ fn record() -> Stmt {
         .build()
 }
 
+/// Records every error of one bridge operation and answers whether internal errors are on, in
+/// which case the caller emits no warning. Each record is `level code column line message-length
+/// file-length`, a newline, the message and the file.
+fn record_all() -> Stmt {
+    let field = |index: i64| e_cast(CastType::Int, e_index(e_var("fields"), e_int(index)));
+    function("__elephc_libxml_record_all")
+        .param("records", TypeExpr::Str)
+        .returns(TypeExpr::Bool)
+        .body(vec![
+            s_assign("at", e_int(0)),
+            s_assign("length", e_call("strlen", vec![e_var("records")])),
+            s_while(e_binop(e_var("at"), BinOp::Lt, e_var("length")), vec![
+                s_assign("eol", e_cast(CastType::Int, e_call("strpos", vec![e_var("records"), e_str("\n"), e_var("at")]))),
+                s_assign("fields", e_call("explode", vec![
+                    e_str(" "),
+                    e_call("substr", vec![e_var("records"), e_var("at"), e_binop(e_var("eol"), BinOp::Sub, e_var("at"))]),
+                ])),
+                s_assign("message", e_binop(e_var("eol"), BinOp::Add, e_int(1))),
+                s_assign("file", e_binop(e_var("message"), BinOp::Add, field(4))),
+                s_expr(e_call("__elephc_libxml_record", vec![
+                    field(0), field(1), field(2),
+                    e_call("substr", vec![e_var("records"), e_var("message"), field(4)]),
+                    e_call("substr", vec![e_var("records"), e_var("file"), field(5)]),
+                    field(3),
+                ])),
+                s_assign("at", e_binop(e_var("file"), BinOp::Add, field(5))),
+            ]),
+            s_return(e_static_prop("__ElephcDomState", "internalErrors")),
+        ])
+        .build()
+}
+
 /// Registers the libxml state, `LibXMLError` and the five `libxml_*` functions.
 pub(super) fn contribute(c: &mut Contributions) {
     c.add_class(Part::Libxml, state_class());
     c.add_class(Part::Libxml, error_class());
     for function in [
         use_internal_errors(), clear_errors(), get_errors(), get_last_error(),
-        disable_entity_loader(), record(),
+        disable_entity_loader(), record(), record_all(),
     ] {
         c.add_function(Part::Libxml, function);
     }
