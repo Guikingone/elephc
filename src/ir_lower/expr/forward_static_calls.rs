@@ -69,11 +69,7 @@ pub(super) fn lower_forward_static_call(
     // a strict file's call is lowered coercively; `lower_expr` evaluates the callback and the
     // arguments themselves in the file's own mode.
     let outer = ctx.caller_argument_strict_types.replace(true);
-    let profile = crate::source::SourceProfile {
-        mode: crate::source::current_parse_mode(),
-        strict_types: false,
-    };
-    let value = crate::source::with_parse_mode(profile, || {
+    let value = super::static_array_callbacks::with_internal_caller_strictness(ctx, |ctx| {
         match lower_forwarding_call(ctx, array_form, equivalent, args, expr) {
             ForwardStaticCall::Lowered(value) => value,
             ForwardStaticCall::AsCallUserFunc(equivalent, positional) => {

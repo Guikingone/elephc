@@ -542,11 +542,21 @@ fn iterator_apply_callback(
                 callback_name
             )));
         }
-        let param_types = callback_function
+        let param_types: Vec<PhpType> = callback_function
             .params
             .iter()
             .map(|param| param.php_type.codegen_repr())
             .collect();
+        // The direct call loads each item in the parameter's own representation, so an item of
+        // another type needs the descriptor path, which coerces it as php's engine does.
+        for (arg, param_ty) in args.iter().zip(&param_types) {
+            if ctx.value_php_type(*arg)?.codegen_repr() != *param_ty {
+                return Ok(IteratorApplyCallback::DescriptorString {
+                    callable: callback,
+                    arg_container,
+                });
+            }
+        }
         return Ok(IteratorApplyCallback::StaticUserFunction {
             label: function_symbol(&callback_function.name),
             return_ty: callback_function.return_php_type.codegen_repr(),

@@ -1363,6 +1363,36 @@ fn check_callback_builtin_call_in_engine_frame(
                     return Err(CompileError::new(span, message));
                 }
                 if let Some(sig) = crate::types::first_class_callable_builtin_sig(&key) {
+                    // The engine calls an internal function from a frame that is never strict,
+                    // so a scalar element binds its `string` parameter by coercion. A literal
+                    // argument is checked as the string it is coerced to.
+                    let coerced_args: Vec<Expr> = callback_args
+                        .iter()
+                        .enumerate()
+                        .map(|(index, arg)| match (&arg.kind, sig.params.get(index)) {
+                            (
+                                ExprKind::IntLiteral(_)
+                                | ExprKind::FloatLiteral(_)
+                                | ExprKind::BoolLiteral(_),
+                                Some((_, PhpType::Str)),
+                            ) => Expr::new(ExprKind::StringLiteral(String::new()), arg.span),
+                            _ => arg.clone(),
+                        })
+                        .collect();
+                    let callback_args = coerced_args.as_slice();
+                    for (arg, (_, param_ty)) in callback_args.iter().zip(&sig.params) {
+                        if let ExprKind::Variable(name) = &arg.kind {
+                            if name.starts_with(CALLBACK_ARG_PLACEHOLDER_PREFIX)
+                                && *param_ty == PhpType::Str
+                                && matches!(
+                                    builtin_env.get(name),
+                                    Some(PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::False)
+                                )
+                            {
+                                builtin_env.insert(name.clone(), PhpType::Str);
+                            }
+                        }
+                    }
                     // A builtin whose enforced minimum is BELOW the number of parameters the
                     // signature leaves undefaulted takes its own check instead: `array_keys`
                     // declares `$filter_value` without a default (the search form needs it) yet
@@ -1378,7 +1408,7 @@ fn check_callback_builtin_call_in_engine_frame(
                         .map(|(min, _)| min);
                     if enforced_min.is_none_or(|min| min >= undefaulted) {
                         checker.require_first_class_callable_builtin_libraries(&key);
-                        return checker.check_known_callable_call(&sig, callback_args, span, env, label);
+                        return checker.check_known_callable_call(&sig, callback_args, span, &builtin_env, label);
                     }
                 }
             }
