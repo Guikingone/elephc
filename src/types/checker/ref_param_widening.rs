@@ -28,6 +28,7 @@ use crate::span::Span;
 use crate::types::traits::FlattenedClass;
 use crate::types::PhpType;
 
+use super::ref_param_closures::declared_functions;
 use super::Checker;
 
 impl Checker {
@@ -57,21 +58,15 @@ impl Checker {
     /// The caller side is not recorded here: `prepare_by_ref_variable_storage` derives it per call
     /// site from the callee's effective storage, which is what makes an argument's own slot box.
     ///
-    /// CLOSURES are deliberately out of scope. A closure's key is its SPAN inside an enclosing
-    /// body (`nested_loop_storage_scope`), which nothing here can reconstruct without walking
-    /// expressions in the same order the checker later does; a `function (&$x) { … }` that widens
-    /// its parameter therefore keeps today's hard error rather than getting a decision the two
-    /// sides might disagree about.
+    /// Closures and arrow functions are scanned too, under the span-derived scope key both sides
+    /// give their body (`ref_param_closures`).
     pub(crate) fn scan_widened_ref_params(
         &mut self,
         program: &Program,
         classes: &[FlattenedClass],
     ) {
         let mut widened: Vec<(String, String)> = Vec::new();
-        for stmt in program {
-            let StmtKind::FunctionDecl { name, .. } = &stmt.kind else {
-                continue;
-            };
+        for (name, _) in declared_functions(program) {
             let key = self
                 .canonical_function_name_folded(name)
                 .unwrap_or_else(|| name.clone());
@@ -104,12 +99,16 @@ impl Checker {
                 self.collect_widened_ref_params(&key, &params, &method.body, &mut widened);
             }
         }
+        let closures = self.by_ref_closure_bodies(program, classes);
+        for closure in &closures {
+            self.collect_widened_ref_params(&closure.scope, &closure.params, closure.body, &mut widened);
+        }
         self.widen_dynamic_target_scalar_ref_params(program, classes, &mut widened);
         let after_stores = widened.len();
         self.widen_overflowing_int_ref_params(program, classes, &mut widened);
         let after_overflow = widened.len();
         let (escaping, property_bound, boxed_properties) =
-            self.propagate_widened_ref_params(program, classes, &mut widened);
+            self.propagate_widened_ref_params(program, classes, &closures, &mut widened);
         for (class, property) in boxed_properties {
             self.box_reference_shared_property(&class, &property);
         }
@@ -255,10 +254,7 @@ impl Checker {
                 }
             }
         }
-        for stmt in program {
-            let StmtKind::FunctionDecl { name, .. } = &stmt.kind else {
-                continue;
-            };
+        for (name, _) in declared_functions(program) {
             let key = self
                 .canonical_function_name_folded(name)
                 .unwrap_or_else(|| name.clone());
@@ -308,6 +304,7 @@ impl Checker {
         &self,
         program: &Program,
         classes: &[FlattenedClass],
+        closures: &[super::ref_param_closures::ClosureBody<'_>],
         widened: &mut Vec<(String, String)>,
     ) -> (
         crate::fast_hash::FastSet<(String, String)>,
@@ -330,8 +327,14 @@ impl Checker {
         // boxed storage of an `array<int>` argument).
         let mut concrete_by_declaration: crate::fast_hash::FastSet<(String, String)> =
             crate::fast_hash::FastSet::default();
+        // Undeclared by-reference parameters. php lets such a callee store any type into the
+        // caller's variable, so a DECLARED parameter forwarding into one is widened: the
+        // declaration is only checked at entry.
+        let mut untyped_by_ref: crate::fast_hash::FastSet<(String, String)> =
+            crate::fast_hash::FastSet::default();
         let mut note_boxed = |scope: &str, param: &str, type_expr: Option<&TypeExpr>| {
             let Some(type_expr) = type_expr else {
+                untyped_by_ref.insert((scope.to_string(), param.to_string()));
                 return;
             };
             if let Ok(declared) = self.resolve_type_expr(type_expr, Span::dummy()) {
@@ -342,10 +345,7 @@ impl Checker {
                 }
             }
         };
-        for stmt in program {
-            let StmtKind::FunctionDecl { name, .. } = &stmt.kind else {
-                continue;
-            };
+        for (name, _) in declared_functions(program) {
             let key = self
                 .canonical_function_name_folded(name)
                 .unwrap_or_else(|| name.clone());
@@ -397,6 +397,19 @@ impl Checker {
                 });
             }
         }
+        for closure in closures {
+            for (param, type_expr, by_ref) in &closure.params {
+                if *by_ref {
+                    note_boxed(&closure.scope, param, type_expr.as_ref());
+                }
+            }
+            bodies.push(RefBody {
+                scope: closure.scope.clone(),
+                class: closure.class.clone(),
+                params: closure.params.iter().map(|(name, _, by_ref)| (name.clone(), *by_ref)).collect(),
+                body: std::borrow::Cow::Borrowed(closure.body),
+            });
+        }
         let parents: HashMap<String, String> = classes
             .iter()
             .filter_map(|class| {
@@ -427,6 +440,9 @@ impl Checker {
         let mut functions_by_scope: HashMap<&str, Vec<&RefBody<'_>>> = HashMap::default();
         let mut methods_by_name: HashMap<String, Vec<&RefBody<'_>>> = HashMap::default();
         for body in &bodies {
+            if crate::types::is_closure_storage_scope(&body.scope) {
+                continue;
+            }
             match body.class.as_deref() {
                 None => functions_by_scope.entry(body.scope.as_str()).or_default().push(body),
                 Some(_) => {
@@ -518,7 +534,8 @@ impl Checker {
         };
         // Grows `set` to a fixpoint: every by-reference parameter forwarded into a member joins.
         let grow = |set: &mut crate::fast_hash::FastSet<(String, String)>,
-                    extra_targets: &crate::fast_hash::FastSet<(String, String)>|
+                    extra_targets: &crate::fast_hash::FastSet<(String, String)>,
+                    declared_forwarder_targets: &crate::fast_hash::FastSet<(String, String)>|
          -> Vec<(String, String)> {
             let mut grown = Vec::new();
             loop {
@@ -532,8 +549,11 @@ impl Checker {
                         let is_param = |arg: &Expr| {
                             matches!(&arg.kind, ExprKind::Variable(name) if name == param)
                         };
+                        let declared = concrete_by_declaration.contains(&key);
                         if forwards_into(body, &is_param, &|target| {
-                            set.contains(target) || extra_targets.contains(target)
+                            set.contains(target)
+                                || extra_targets.contains(target)
+                                || (declared && declared_forwarder_targets.contains(target))
                         }) {
                             added.push(key);
                         }
@@ -605,11 +625,12 @@ impl Checker {
                 widened.push(entry.clone());
             }
         }
-        widened.extend(grow(&mut widened_set, &boxed_by_declaration));
+        widened.extend(grow(&mut widened_set, &boxed_by_declaration, &untyped_by_ref));
 
         let mut escaping = captured;
-        grow(&mut escaping, &crate::fast_hash::FastSet::default());
-        grow(&mut property_bound, &crate::fast_hash::FastSet::default());
+        let none = crate::fast_hash::FastSet::default();
+        grow(&mut escaping, &none, &none);
+        grow(&mut property_bound, &none, &none);
 
         // `new Keeper($this->p)` into a parameter that is both boxed and kept by the callee: the
         // callee binds the PROPERTY's cell, so the property needs boxed storage as well, and so
@@ -668,7 +689,7 @@ impl Checker {
                 }
                 boxed_properties.push((class, property));
             }
-            widened.extend(grow(&mut widened_set, &boxed_by_declaration));
+            widened.extend(grow(&mut widened_set, &boxed_by_declaration, &untyped_by_ref));
         }
         (escaping, property_bound, boxed_properties)
     }
@@ -820,6 +841,12 @@ impl Checker {
             let crate::parser::ast::visit::Node::Expr(expr) = node else {
                 return;
             };
+            // `[&$v]` hands the cell to whoever receives the array (`call_user_func_array`).
+            if let ExprKind::ArrayReference(place) = &expr.kind {
+                if let ExprKind::Variable(passed) = &place.kind {
+                    handed_to_unknown.push(passed.as_str());
+                }
+            }
             let (ExprKind::ClosureCall { args, .. } | ExprKind::ExprCall { args, .. }) = &expr.kind
             else {
                 return;
@@ -1521,6 +1548,14 @@ impl Checker {
     ) -> PhpType {
         match callee_scope {
             Some(scope) => self.widened_ref_param_env_type(scope, param, declared),
+            // An unnamed callee (a callable value) may be any body whose parameter of this name
+            // was widened: the signature inferred for the value still says the declared type.
+            // A boxed argument is accepted by a raw parameter too, so boxing errs safely.
+            None if declared_is_raw_scalar(declared)
+                && self.widened_ref_params.iter().any(|(_, widened)| widened == param) =>
+            {
+                PhpType::Mixed
+            }
             None => declared.clone(),
         }
     }

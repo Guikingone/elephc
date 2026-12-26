@@ -382,3 +382,95 @@ unset($value, $holder, $positional, $named);
     assert_eq!(out.stdout, format!("{}copy:1|{message}null|7|null", message.repeat(3)));
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A raw scalar by-reference parameter forwarded to a callable chosen at run time is boxed on both
+/// sides, in closures and arrow functions as in functions and methods, however its caller got the
+/// callee (bead elephc-sfat: `LockRegistry::compute`'s `bool &$save`).
+#[test]
+fn test_forwarded_scalar_reference_parameters_are_boxed_for_closures_and_callable_values() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function refForwardUntyped(&$s) { $s = false; }
+function refForwardPick() { return [function (&$y) { $y = false; }][0]; }
+class RefForwardStatic { static function m(bool &$s) { $x = refForwardPick(); $x($s); } }
+function refForwardFn(bool &$s) { $x = refForwardPick(); $x($s); }
+function refForwardGen(bool &$s) { $x = refForwardPick(); $x($s); yield 1; }
+class RefForwardObject {
+    public $g;
+    public function m(bool &$s) { $x = refForwardPick(); $x($s); }
+    public function make() { return function (bool &$s) { $x = refForwardPick(); $x($s); }; }
+}
+trait RefForwardTrait { public function make() { return function (bool &$s) { $x = refForwardPick(); $x($s); }; } }
+class RefForwardFirst { use RefForwardTrait; }
+class RefForwardSecond { use RefForwardTrait; }
+function refForwardRun(callable $c) { $v = true; $c($v); var_dump($v); }
+function refForwardNamed(callable $c) { $v = true; $c(s: $v); var_dump($v); }
+function refForwardSpread(callable $c) { $v = true; $a = []; $c($v, ...$a); var_dump($v); }
+function refForwardByRefCaller(callable $c, bool &$v) { $c($v); }
+function refForwardRecurse(callable $c, int $d, bool &$s) { if ($d > 0) { refForwardRecurse($c, $d - 1, $s); } else { $c($s); } }
+
+refForwardRun(RefForwardStatic::m(...));
+refForwardRun([RefForwardStatic::class, 'm']);
+refForwardRun('RefForwardStatic::m');
+refForwardRun(refForwardFn(...));
+$o = new RefForwardObject;
+refForwardRun([$o, 'm']);
+refForwardRun($o->m(...));
+refForwardRun($o->make());
+refForwardRun((new RefForwardFirst)->make());
+refForwardRun((new RefForwardSecond)->make());
+$closure = function (bool &$s) { $x = refForwardPick(); $x($s); };
+refForwardRun($closure);
+refForwardRun(static function (bool &$s) { $x = refForwardPick(); $x($s); });
+$arrow = fn(bool &$s) => refForwardPick()($s);
+refForwardRun($arrow);
+refForwardNamed($closure);
+refForwardSpread($closure);
+$o->g = $closure;
+$held = true; ($o->g)($held); var_dump($held);
+$list = [$closure];
+$elem = [true]; $list[0]($elem[0]); var_dump($elem[0]);
+$direct = true; $closure($direct); var_dump($direct);
+$n = null; $n?->m($direct); var_dump($direct);
+$caller = true; refForwardByRefCaller($closure, $caller); var_dump($caller);
+$deep = true; refForwardRecurse($closure, 3, $deep); var_dump($deep);
+$gen = true; refForwardRun(function (bool &$s) { foreach (refForwardGen($s) as $_) {} });
+refForwardRun(function (bool &$s) { $inner = function (bool &$t) { $x = refForwardPick(); $x($t); }; $inner($s); });
+$variadic = function (bool &...$all) { $x = refForwardPick(); $x($all[0]); };
+$va = true; $variadic($va); var_dump($va);
+$two = function (int &$a, int &$b) { $w = [function (&$p, &$q) { $p = 2; var_dump($q); }][0]; $w($a, $b); };
+$same = 1; $two($same, $same); var_dump($same);
+$types = function (int &$i, float &$f, string &$s, array &$a) {
+    $w = [function (&$x) { $x = null; }, function (&$x) { $x = $x === null ? 7 : $x . '!'; }][1];
+    $w($i); $w($f); $w($s); var_dump($i, $f, $s, $a);
+};
+$i = 1; $f = 1.5; $s = 'a'; $a = [1];
+try { $types($i, $f, $s, $a); } catch (TypeError $e) { echo 'T', PHP_EOL; }
+var_dump($i, $f, $s);
+$thrower = function (bool &$s) { $w = [function (&$x) { $x = false; throw new Exception('boom'); }][0]; try { $w($s); } finally { var_dump($s); } };
+$t = true; try { $thrower($t); } catch (Exception $e) { echo $e->getMessage(), PHP_EOL; } var_dump($t);
+function refForwardByValue(callable $c) { $v = true; $c($v); var_dump($v); }
+refForwardByValue(function ($s) { $s = false; });
+"#);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "bool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nbool(false)\nint(2)\nint(2)\nstring(2) \"1!\"\nstring(4) \"1.5!\"\nstring(2) \"a!\"\narray(1) {\n  [0]=>\n  int(1)\n}\nstring(2) \"1!\"\nstring(4) \"1.5!\"\nstring(2) \"a!\"\nbool(false)\nboom\nbool(false)\nbool(true)\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// Two by-reference parameters of the same name keep their own layout: widening `one()`'s
+/// `$save` leaves `two()`'s raw, both called directly and through a callable value.
+#[test]
+fn test_reference_widening_is_not_shared_by_parameter_name() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+function one(bool &$save) { $w = [function (&$x) { $x = 'one'; }][0]; $w($save); }
+function two(bool &$save) { $save = false; }
+$a = true; one($a); var_dump($a);
+$b = true; two($b); var_dump($b);
+function run(callable $c) { $save = true; $c($save); var_dump($save); }
+run(one(...)); run(two(...)); run('one'); run('two');
+function direct() { $save = true; two($save); var_dump($save); $save = false; var_dump($save); one($save); var_dump($save); }
+direct();
+"#);
+    assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
+    assert_eq!(out.stdout, "string(3) \"one\"\nbool(false)\nstring(3) \"one\"\nbool(false)\nstring(3) \"one\"\nbool(false)\nbool(false)\nbool(false)\nstring(3) \"one\"\n");
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

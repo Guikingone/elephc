@@ -89,6 +89,7 @@ thread_local! {
         const { std::cell::Cell::new(0) };
 }
 
+mod ref_param_closures;
 mod ref_param_locals;
 mod ref_param_overflow;
 mod ref_param_widening;

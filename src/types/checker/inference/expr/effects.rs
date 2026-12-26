@@ -1781,7 +1781,7 @@ impl Checker {
                     // own body stores something that type cannot hold. The callee's cell IS this
                     // slot, so a widening there has to reach the caller before the slot is typed.
                     let widened = self.effective_ref_param_type(
-                        callee_scope,
+                        callee_scope.or(internal_callable.then_some("")),
                         signature
                             .params
                             .get(binding_index)

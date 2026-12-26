@@ -215,6 +215,11 @@ pub(crate) fn nested_loop_storage_scope(parent: &str, span: crate::span::Span) -
 /// Reserved boundary between a body scope and one of its lexical closure scopes.
 const CLOSURE_SCOPE_SEPARATOR: &str = "::closure@";
 
+/// Whether `scope` is the storage scope key of a closure body.
+pub(crate) fn is_closure_storage_scope(scope: &str) -> bool {
+    scope.contains(CLOSURE_SCOPE_SEPARATOR)
+}
+
 /// Matches one body or its lexical closures without matching a similarly named body.
 pub(crate) fn loop_storage_scope_is_within(scope: &str, parent: &str) -> bool {
     scope.strip_prefix(parent)
