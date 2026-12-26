@@ -201,9 +201,18 @@ fn declares_only(statement: &crate::parser::ast::Stmt) -> bool {
             | StmtKind::TraitDecl { .. }
             | StmtKind::EnumDecl { .. }
             | StmtKind::FunctionDecl { .. }
+            | StmtKind::PackedClassDecl { .. }
+            | StmtKind::ExternFunctionDecl { .. }
+            | StmtKind::ExternClassDecl { .. }
+            | StmtKind::ExternGlobalDecl { .. }
+            // The resolver names each function an included file declares through a variant group,
+            // even when a single file declares it.
+            | StmtKind::FunctionVariantGroup { .. }
             | StmtKind::NamespaceDecl { .. }
             | StmtKind::UseDecl { .. } => true,
-            StmtKind::NamespaceBlock { body, .. } => body.iter().all(declaration),
+            StmtKind::NamespaceBlock { body, .. } | StmtKind::Synthetic(body) => {
+                body.iter().all(declaration)
+            }
             _ => false,
         }
     }
@@ -264,6 +273,41 @@ mod tests {
         program.splice(0..0, prelude);
         let (_, injected) = inject(program);
         assert!(injected);
+    }
+
+    /// The resolver publishes a function an included file declares through a variant group, and
+    /// groups declarations in synthetic statements; neither runs on the entry's second pass.
+    /// Without this, one unguarded function in an autoloaded file (Symfony Demo's dev
+    /// dependencies) left the entry without a unit and every web request ended the worker.
+    #[test]
+    fn injects_after_a_prelude_with_function_variants() {
+        let mut program = parse(
+            "<?php\nrequire_once __DIR__.'/vendor/runtime.php';\nreturn static function (array $context) { return $context; };",
+        );
+        let mut prelude = parse("<?php\nnamespace { function variant_fn() {} }");
+        let StmtKind::NamespaceBlock { body, .. } = &mut prelude[0].kind else {
+            panic!("a braced namespace parses to a block")
+        };
+        let mut grouped = body[0].clone();
+        let mut published = body[0].clone();
+        published.kind = StmtKind::FunctionVariantGroup {
+            name: "variant_fn".to_string(),
+            variants: vec!["__elephc_include_variant_0_variant_fn".to_string()],
+        };
+        grouped.kind = StmtKind::Synthetic(std::mem::take(body));
+        body.extend([grouped, published]);
+        program.splice(0..0, prelude);
+        let (_, injected) = inject(program);
+        assert!(injected);
+    }
+
+    /// Code that runs inside the resolver's block still disqualifies the entry.
+    #[test]
+    fn skips_a_prelude_block_with_run_time_code() {
+        let program = parse(
+            "<?php\nnamespace { function f() {} echo 'x'; }\nnamespace { return static function () { return 1; }; }",
+        );
+        assert!(!declares_only(&program[0]));
     }
 
     /// A declaration written in the entry itself would be redeclared by php's second pass.

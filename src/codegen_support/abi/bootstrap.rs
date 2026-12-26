@@ -264,6 +264,7 @@ pub fn emit_fatal_unwind_hook(emitter: &mut Emitter) {
             super::emit_load_symbol_to_reg(emitter, "x12", "_web_fatal_unwind_slot", 0); // the armed fatal hook, if any
             emitter.instruction("cbz x12, 1f");                                 // no request in flight: exit the process
             super::emit_store_zero_to_symbol(emitter, "_web_fatal_unwind_slot", 0); // disarm: a fatal inside the hook must exit
+            super::emit_store_zero_to_symbol(emitter, "_rt_fatal_route", 0);    // the report is complete: later writes are ordinary output
             emitter.instruction("blr x12");                                     // unwind to the request boundary
             emitter.label("1");
         }
@@ -273,6 +274,7 @@ pub fn emit_fatal_unwind_hook(emitter: &mut Emitter) {
             emitter.instruction("test rcx, rcx");                               // is a request in flight?
             emitter.instruction("jz 1f");                                       // no request in flight: exit the process
             super::emit_store_zero_to_symbol(emitter, "_web_fatal_unwind_slot", 0); // disarm: a fatal inside the hook must exit
+            super::emit_store_zero_to_symbol(emitter, "_rt_fatal_route", 0);    // the report is complete: later writes are ordinary output
             emitter.instruction("call rcx");                                    // unwind to the request boundary
             emitter.label("1");
         }

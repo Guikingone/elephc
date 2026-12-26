@@ -581,6 +581,8 @@ fn inject_if_web_on_compiler_stack(
     let mut combined = combined;
     // The catch-all below calls it; the application lifecycle declares its own copy.
     combined.push(application::report_uncaught_function());
+    // The handler prologue arms the runtime's fatal-error hook with it.
+    combined.extend(application::fatal_declarations());
     inventory.record_program("web", &combined);
     crate::error_handling_prelude::record_internal_callable_drain(inventory, "web");
     combined.extend(program);

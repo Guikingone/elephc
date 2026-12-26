@@ -58,6 +58,9 @@ pub(super) fn emit(emitter: &mut Emitter, module: &Module, data: &DataSection) {
     let fatal_entry = crate::names::function_symbol(crate::web_prelude::application::FATAL);
     abi::emit_symbol_address(emitter, abi::int_result_reg(emitter), &fatal_entry);
     abi::emit_store_reg_to_symbol(emitter, abi::int_result_reg(emitter), "_web_fatal_unwind_slot", 0);
+    // -- put back the call-stack floor a stack-overflow fatal lowered to unwind --
+    abi::emit_load_symbol_to_reg(emitter, abi::int_result_reg(emitter), "_stack_limit_main", 0);
+    abi::emit_store_reg_to_symbol(emitter, abi::int_result_reg(emitter), "_stack_limit", 0);
     // -- every request starts at the startup include_path, max_execution_time and assertion
     // directives, as the mbstring settings below do; an application lifecycle never arms the
     // time limit's timer --

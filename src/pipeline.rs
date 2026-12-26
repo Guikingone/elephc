@@ -2657,13 +2657,16 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     if preload_startup_path.is_some() {
         exported_function_names.insert(crate::web_prelude::PRELOAD_STARTUP_FN.to_string());
     }
+    if web {
+        // The runtime's fatal-error hook reaches it by address, from the request prologue.
+        exported_function_names.insert(web_prelude::application::FATAL.to_string());
+    }
     if web_application {
         exported_function_names.extend([
             web_prelude::application::READY,
             web_prelude::application::REQUEST,
             web_prelude::application::SHUTDOWN,
             web_prelude::application::CONTEXT_OPTION,
-            web_prelude::application::FATAL,
         ].map(str::to_string));
     }
     // A generic instantiation is reachable by construction — it exists only because a call

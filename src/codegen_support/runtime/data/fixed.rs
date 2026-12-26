@@ -871,8 +871,12 @@ pub(crate) fn emit_runtime_data_fixed(
     out.push_str(".globl _rt_html_errors\n_rt_html_errors:\n    .quad 0\n");
     // _rt_fatal_route: how __rt_stdout_write treats a runtime fatal report's bytes, derived
     // from _rt_display_errors by __rt_fatal_route_enable once the report starts: 0 ordinary
-    // output layer, 1 discard (display_errors=0), 2 raw stderr (display_errors=stderr).
+    // output layer, 1 discard (display_errors=0), 2 raw stderr (display_errors=stderr, or a logged
+    // report nothing displays), 3 raw stderr and the ordinary output layer (logged and displayed).
     out.push_str(".globl _rt_fatal_route\n_rt_fatal_route:\n    .quad 0\n");
+    // Non-zero in a `--web` handler unless `log_errors=0` was configured: fatal errors then also
+    // go to the server's log (stderr), whatever `display_errors` shows in the response.
+    out.push_str(&comm_directive("_rt_fatal_log", 8, target));
     // Non-zero when `fatal_error_backtraces=0` was configured: the memory-limit fatal then ends
     // at its line number instead of printing php 8.5's `Stack trace:` block.
     out.push_str(&comm_directive("_rt_fatal_backtraces_off", 8, target));

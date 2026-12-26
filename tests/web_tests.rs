@@ -32,6 +32,9 @@ mod application;
 #[path = "web/exit.rs"]
 mod exit;
 
+#[path = "web/fatal_errors.rs"]
+mod fatal_errors;
+
 #[path = "web/header_callback.rs"]
 mod header_callback;
 
@@ -6817,8 +6820,10 @@ else { try { echo $pick(); } catch (\Throwable $e) { http_response_code(500); ec
         let caught = http_get(&addr, "/?k=z");
         assert!(caught.starts_with("HTTP/1.1 500"), "{caught}");
         assert_eq!(raw_response_body(&caught), "UnhandledMatchError: Unhandled match case 'z'", "{caught}");
+        // php keeps 200 while display_errors shows the report.
         let uncaught = http_get(&addr, "/?k=z&bare=1");
-        assert!(uncaught.starts_with("HTTP/1.1 500"), "{uncaught}");
+        assert!(uncaught.starts_with("HTTP/1.1 200"), "{uncaught}");
+        assert!(uncaught.contains("Fatal error: Uncaught UnhandledMatchError: "), "{uncaught}");
         let next = http_get(&addr, "/?k=b");
         assert!(next.starts_with("HTTP/1.1 200"), "{next}");
         assert_eq!(raw_response_body(&next), "B", "{next}");
@@ -6826,7 +6831,7 @@ else { try { echo $pick(); } catch (\Throwable $e) { http_response_code(500); ec
 }
 
 /// A call a request leaves short of arguments throws `ArgumentCountError`: caught or not, the
-/// worker answers 500 and serves the next request.
+/// worker answers as php does and serves the next request.
 #[test]
 fn test_web_too_few_arguments_throw_and_the_worker_keeps_serving() {
     let dir = make_test_dir("web_argument_count");
@@ -6852,7 +6857,9 @@ else { try { echo $run(); } catch (\ArgumentCountError $e) { http_response_code(
         assert!(caught.starts_with("HTTP/1.1 500"), "{kind}: {caught}");
         assert_eq!(raw_response_body(&caught), "ArgumentCountError", "{kind}: {caught}");
         let uncaught = http_get(&addr, &format!("/?k={kind}&bare=1"));
-        assert!(uncaught.starts_with("HTTP/1.1 500"), "{kind}: {uncaught}");
+        // php keeps 200 while display_errors shows the report.
+        assert!(uncaught.starts_with("HTTP/1.1 200"), "{kind}: {uncaught}");
+        assert!(uncaught.contains("Fatal error: Uncaught ArgumentCountError: "), "{kind}: {uncaught}");
         let next = http_get(&addr, "/?k=ok");
         assert!(next.starts_with("HTTP/1.1 200"), "{kind}: {next}");
         assert_eq!(raw_response_body(&next), "12", "{kind}: {next}");

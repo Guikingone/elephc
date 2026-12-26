@@ -206,9 +206,10 @@ uncaught-exception report and the `Allowed memory size ... exhausted` report go 
 stdout (or the `--web` response body) for `display_errors=1`, to stderr for
 `display_errors=stderr`, and are not printed for `display_errors=0`; the exit status
 is 255 in every case, and a runtime `ini_set('display_errors', ...)` made before the
-fatal is honoured. `log_errors` and `error_log` are not implemented (for warnings
-either), so with `display_errors=0` php would still log the fatal to stderr with a
-`PHP ` prefix when `log_errors=1`, while elephc stays silent. elephc-specific
+fatal is honoured. A `--web` server also writes its fatals to stderr, its log, unless it
+is built with `--ini log_errors=0`. A command-line program has no such log: with
+`display_errors=0` php would still log the fatal to stderr with a `PHP ` prefix when
+`log_errors=1`, while elephc stays silent. Warnings and `trigger_error()` are never logged. elephc-specific
 internal fatals (heap debug, buffer bounds, null pointer, unhandled `match`, ...) are
 not php messages and always write to stderr.
 

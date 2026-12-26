@@ -1552,6 +1552,24 @@ pub(super) fn emit_web_handler_prologue(ctx: &mut FunctionContext<'_>) {
     super::source_units::emit_state_install(ctx);
     emit_exception_activation_push(ctx, WEB_HANDLER_SYMBOL);
     emit_web_exit_handler_push(ctx);
+    emit_web_fatal_arm(ctx);
+}
+
+/// Prepares a classic `--web` request for a fatal error: the call-stack floor an earlier overflow
+/// lowered (`__rt_stack_overflow`) is put back, and the runtime's fatal hook is armed, so a fatal
+/// ends the request (answered, then the worker recycles) instead of dropping the connection. An
+/// application worker arms it per request instead (`codegen::web::application`).
+fn emit_web_fatal_arm(ctx: &mut FunctionContext<'_>) {
+    let scratch = abi::int_result_reg(ctx.emitter);
+    abi::emit_load_symbol_to_reg(ctx.emitter, scratch, "_stack_limit_main", 0);
+    abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_stack_limit", 0);
+    let hook = crate::web_prelude::application::FATAL;
+    if ctx.module.web_application || !ctx.module.functions.iter().any(|function| function.name == hook) {
+        return;
+    }
+    ctx.emitter.comment("arm the fatal-error hook for this request");
+    abi::emit_symbol_address(ctx.emitter, scratch, &crate::names::function_symbol(hook));
+    abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_web_fatal_unwind_slot", 0);
 }
 
 /// Label the request-wide exit handler resumes at, in the `--web` handler's epilogue.
@@ -1748,6 +1766,12 @@ fn emit_display_errors_configuration(ctx: &mut FunctionContext<'_>) {
     let html = crate::codegen_support::html_errors_enabled();
     abi::emit_load_int_immediate(ctx.emitter, scratch, i64::from(html));
     abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_rt_html_errors", 0);
+    if ctx.module.web {
+        // A server's fatal errors also go to its log (stderr), as php's `log_errors` default says.
+        let log = crate::codegen_support::log_errors_enabled();
+        abi::emit_load_int_immediate(ctx.emitter, scratch, i64::from(log));
+        abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_rt_fatal_log", 0);
+    }
 }
 
 /// Selects the CPU timer behind `max_execution_time` and arms the startup value.

@@ -24,6 +24,9 @@ use crate::codegen_support::abi;
 
 /// Emits `__rt_fatal_route_enable` and `__rt_fatal_raw_write` for the target architecture.
 ///
+/// A `--web` handler's report also goes to the server's log (`_rt_fatal_log`): enabling its route
+/// opens the log line with php's `PHP ` prefix.
+///
 /// `__rt_fatal_route_enable` translates `_rt_display_errors` into `_rt_fatal_route`
 /// (0 -> discard, 2 -> stderr, anything else -> the normal output layer).
 /// `__rt_fatal_raw_write` writes `x1`/`rsi` (pointer) and `x2`/`rdx` (length) to the stream
@@ -46,7 +49,19 @@ pub fn emit_fatal_route(emitter: &mut Emitter) {
     emitter.instruction("cbnz x10, 2f");                                        // display_errors=1 keeps the ordinary route
     emitter.instruction("mov x9, #1");                                          // route 1 = discard: display_errors=0 prints nothing
     emitter.label("2");
-    abi::emit_store_reg_to_symbol(emitter, "x9", "_rt_fatal_route", 0);         // publish the route __rt_stdout_write consults
+    emitter.instruction("mov x11, x9");                                         // the symbol load below borrows x9
+    abi::emit_load_symbol_to_reg(emitter, "x10", "_rt_fatal_log", 0);
+    emitter.instruction("cbz x10, 5f");                                         // no server log: the display route stands
+    emitter.instruction("cmp x11, #2");                                         // already written to stderr?
+    emitter.instruction("b.eq 5f");                                             // one copy is enough
+    emitter.instruction("mov x10, #3");                                         // displayed (0) becomes 3, both; hidden (1) becomes 2, the log alone
+    emitter.instruction("sub x11, x10, x11");                                   // the route of a logged report
+    emitter.instruction("mov x0, #2");                                          // fd = stderr
+    abi::emit_symbol_address(emitter, "x1", "_fatal_log_prefix");
+    emitter.instruction("mov x2, #4");                                          // length of the `PHP ` prefix
+    emitter.syscall(4);
+    emitter.label("5");
+    abi::emit_store_reg_to_symbol(emitter, "x11", "_rt_fatal_route", 0);        // publish the route __rt_stdout_write consults
     emitter.instruction("ret");                                                 // return to the report entry
 
     emitter.label_global("__rt_fatal_raw_write");
@@ -78,6 +93,21 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jnz 2f");                                              // display_errors=1 keeps the ordinary route
     emitter.instruction("mov r11d, 1");                                         // route 1 = discard
     emitter.label("2");
+    abi::emit_load_symbol_to_reg(emitter, "r10", "_rt_fatal_log", 0);
+    emitter.instruction("test r10, r10");                                       // does the server log its fatals?
+    emitter.instruction("jz 5f");                                               // no server log: the display route stands
+    emitter.instruction("cmp r11, 2");                                          // already written to stderr?
+    emitter.instruction("je 5f");                                               // one copy is enough
+    emitter.instruction("neg r11");                                             // displayed (0) becomes 3, both; hidden (1) becomes 2, the log alone
+    emitter.instruction("add r11, 3");                                          // the route of a logged report
+    abi::emit_store_reg_to_symbol(emitter, "r11", "_rt_fatal_route", 0);
+    emitter.instruction("mov edi, 2");                                          // fd = stderr
+    abi::emit_symbol_address(emitter, "rsi", "_fatal_log_prefix");
+    emitter.instruction("mov edx, 4");                                          // length of the `PHP ` prefix
+    emitter.instruction("mov eax, 1");                                          // Linux x86_64 syscall 1 = write
+    emitter.instruction("syscall");                                             // open the log line; it clobbers r11, already published
+    emitter.instruction("ret");                                                 // return to the report entry
+    emitter.label("5");
     abi::emit_store_reg_to_symbol(emitter, "r11", "_rt_fatal_route", 0);        // publish the route __rt_stdout_write consults
     emitter.instruction("ret");                                                 // return to the report entry
 

@@ -406,7 +406,12 @@ fn emit_expired(emitter: &mut Emitter) {
     a.bri(Cond::Eq, t0, 0, "exit");
     a.note("-- display_errors: 0 hides the error, 2 sends it to stderr, otherwise stdout --");
     abi::emit_load_symbol_to_reg(a.e, t0, "_rt_display_errors", 0);
+    a.bri(Cond::Ne, t0, 0, "displayed");
+    a.note("-- hidden: a --web server still logs it to stderr --");
+    abi::emit_load_symbol_to_reg(a.e, t0, "_rt_fatal_log", 0);
     a.bri(Cond::Eq, t0, 0, "exit");
+    a.li(t0, 2);
+    a.label("displayed");
     a.li(t1, 1);
     a.bri(Cond::Ne, t0, 2, "descriptor");
     a.li(t1, 2);

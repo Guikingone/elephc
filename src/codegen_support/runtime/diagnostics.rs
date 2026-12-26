@@ -162,6 +162,10 @@ fn emit_set_display_errors(emitter: &mut Emitter) {
 ///   drops its leading one), written to descriptor 2.
 /// - off (mode 0): nothing. Unlike a warning, `@` never silences a fatal.
 ///
+/// A `--web` handler (`_rt_fatal_log`) also writes the text to the server's log, stderr, in php's
+/// `PHP Fatal error: ...` form, unless mode 2 already sends it there: the process may end before
+/// the response body that holds the displayed text is sent.
+///
 /// Pointer, length and kind arrive in the `__rt_stdout_write` registers plus the third argument
 /// register (`x0`/`x1`/`x2`, `rdi`/`rsi`/`rdx`). The routine returns, so a caller keeps its own
 /// exit path (`abi::emit_exit`, which also drains the output buffers the stdout form may still
@@ -176,6 +180,31 @@ fn emit_fatal_write(emitter: &mut Emitter) {
             emitter.instruction("mov x29, sp");                                 // establish the frame pointer
             emitter.instruction("stp x0, x1, [sp, #16]");                       // keep the text pointer and length
             emitter.instruction("str x2, [sp, #32]");                           // keep the piece kind
+            abi::emit_load_symbol_to_reg(emitter, "x9", "_rt_fatal_log", 0);    // does the server log its fatals?
+            emitter.instruction("cbz x9, __rt_fatal_write_display");            // no log: display alone
+            abi::emit_load_symbol_to_reg(emitter, "x9", "_rt_display_errors", 0); // the display mode
+            emitter.instruction("cmp x9, #2");                                  // displayed on stderr already?
+            emitter.instruction("b.eq __rt_fatal_write_display");               // one copy is enough
+            emitter.instruction("cmp x2, #2");                                  // a later piece continues the logged line
+            emitter.instruction("b.eq __rt_fatal_write_log_text");              // no prefix
+            emitter.instruction("mov x0, #2");                                  // fd = stderr
+            abi::emit_symbol_address(emitter, "x1", "_fatal_log_prefix");
+            emitter.instruction("mov x2, #4");                                  // length of the `PHP ` prefix
+            emitter.syscall(4);
+            emitter.instruction("ldp x0, x1, [sp, #16]");                       // reload the message
+            emitter.instruction("ldrb w9, [x0]");                               // first byte of the message or first piece
+            emitter.instruction("cmp w9, #10");                                 // the stdout framing newline?
+            emitter.instruction("b.ne __rt_fatal_write_log_text");              // an ordinary byte: write as is
+            emitter.instruction("add x0, x0, #1");                              // a log line has no framing newline
+            emitter.instruction("sub x1, x1, #1");                              // one byte fewer
+            emitter.label("__rt_fatal_write_log_text");
+            emitter.instruction("mov x2, x1");                                  // write length
+            emitter.instruction("mov x1, x0");                                  // write buffer
+            emitter.instruction("mov x0, #2");                                  // fd = stderr
+            emitter.syscall(4);
+            emitter.instruction("ldp x0, x1, [sp, #16]");                       // reload the message
+            emitter.instruction("ldr x2, [sp, #32]");                           // reload the piece kind
+            emitter.label("__rt_fatal_write_display");
             abi::emit_load_symbol_to_reg(emitter, "x9", "_rt_display_errors", 0); // php's display_errors mode, encoded
             emitter.instruction("cmp x9, #0");                                  // 0 = display_errors off
             emitter.instruction("b.eq __rt_fatal_write_done");                  // display nothing
@@ -218,6 +247,35 @@ fn emit_fatal_write(emitter: &mut Emitter) {
             emitter.instruction("mov QWORD PTR [rsp], rdi");                    // keep the text pointer
             emitter.instruction("mov QWORD PTR [rsp + 8], rsi");                // keep the text length
             emitter.instruction("mov QWORD PTR [rsp + 16], rdx");               // keep the piece kind
+            abi::emit_load_symbol_to_reg(emitter, "r10", "_rt_fatal_log", 0);   // does the server log its fatals?
+            emitter.instruction("test r10, r10");                               // is the log on?
+            emitter.instruction("jz __rt_fatal_write_display");                 // no log: display alone
+            abi::emit_load_symbol_to_reg(emitter, "r10", "_rt_display_errors", 0); // the display mode
+            emitter.instruction("cmp r10, 2");                                  // displayed on stderr already?
+            emitter.instruction("je __rt_fatal_write_display");                 // one copy is enough
+            emitter.instruction("cmp rdx, 2");                                  // a later piece continues the logged line
+            emitter.instruction("je __rt_fatal_write_log_text");                // no prefix
+            emitter.instruction("mov edi, 2");                                  // fd = stderr
+            abi::emit_symbol_address(emitter, "rsi", "_fatal_log_prefix");
+            emitter.instruction("mov edx, 4");                                  // length of the `PHP ` prefix
+            emitter.instruction("mov eax, 1");                                  // Linux x86_64 syscall 1 = write
+            emitter.instruction("syscall");                                     // open the log line
+            emitter.instruction("mov rdi, QWORD PTR [rsp]");                    // reload the message pointer
+            emitter.instruction("mov rsi, QWORD PTR [rsp + 8]");                // reload the message length
+            emitter.instruction("cmp BYTE PTR [rdi], 10");                      // the stdout framing newline?
+            emitter.instruction("jne __rt_fatal_write_log_text");               // an ordinary byte: write as is
+            emitter.instruction("inc rdi");                                     // a log line has no framing newline
+            emitter.instruction("dec rsi");                                     // one byte fewer
+            emitter.label("__rt_fatal_write_log_text");
+            emitter.instruction("mov rdx, rsi");                                // write length
+            emitter.instruction("mov rsi, rdi");                                // write buffer
+            emitter.instruction("mov edi, 2");                                  // fd = stderr
+            emitter.instruction("mov eax, 1");                                  // Linux x86_64 syscall 1 = write
+            emitter.instruction("syscall");                                     // the fatal text in the log
+            emitter.instruction("mov rdi, QWORD PTR [rsp]");                    // reload the message pointer
+            emitter.instruction("mov rsi, QWORD PTR [rsp + 8]");                // reload the message length
+            emitter.instruction("mov rdx, QWORD PTR [rsp + 16]");               // reload the piece kind
+            emitter.label("__rt_fatal_write_display");
             abi::emit_load_symbol_to_reg(emitter, "r10", "_rt_display_errors", 0); // php's display_errors mode, encoded
             emitter.instruction("cmp r10, 0");                                  // 0 = display_errors off
             emitter.instruction("je __rt_fatal_write_done");                    // display nothing
@@ -386,6 +444,7 @@ pub(crate) const FATAL_TEXTS: &[(&str, &str)] = &[
     ("_fatal_colon", ":"),
     ("_fatal_stack_thrown", "\nStack trace:\n#0 {main}\n  thrown in "),
     ("_fatal_nl", "\n"),
+    ("_fatal_log_prefix", "PHP "),
 ];
 
 /// The bytes php subtracts from the stack budget before it reports the overflow

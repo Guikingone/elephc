@@ -67,16 +67,16 @@ pub fn emit_memory_fatal_report(emitter: &mut Emitter) {
     abi::emit_store_reg_to_symbol(emitter, "x10", "_print_r_mode", 0);          // abandon a print_r(..., true) capture
     abi::emit_store_reg_to_symbol(emitter, "x10", "_ob_in_handler", 0);         // output produced inside an ob handler is no longer discarded
     abi::emit_store_reg_to_symbol(emitter, "x10", "_ob_level", 0);              // php drops the open output buffers before the report
-    emitter.instruction("bl __rt_fatal_route_enable");                          // the report text follows display_errors (stdout, stderr or nothing)
     emitter.instruction("sub sp, sp, #32");                                     // reserve the frame count slot and linkage
     emitter.instruction("stp x29, x30, [sp, #16]");                             // save frame pointer and return address
     emitter.instruction("add x29, sp, #16");                                    // establish the frame pointer
     // php starts a displayed report with a newline; its stderr form has none
-    abi::emit_load_symbol_to_reg(emitter, "x10", "_rt_fatal_route", 0);
-    emitter.instruction("cmp x10, #2");                                         // is the report routed to stderr?
-    emitter.instruction("b.eq __rt_memory_fatal_head");                         // yes: no framing newline
+    abi::emit_load_symbol_to_reg(emitter, "x10", "_rt_display_errors", 0);
+    emitter.instruction("cmp x10, #1");                                         // is the report displayed in the output?
+    emitter.instruction("b.ne __rt_memory_fatal_head");                         // no: no framing newline
     write_symbol_aarch64(emitter, "_uncaught_exc_nl", 1);
     emitter.label("__rt_memory_fatal_head");
+    emitter.instruction("bl __rt_fatal_route_enable");                          // the report text follows display_errors (stdout, stderr or nothing)
     write_symbol_aarch64(emitter, "_heap_fatal_prefix", HEAP_FATAL_PREFIX.len());
     write_number_aarch64(emitter, "_heap_fail_limit");
     write_symbol_aarch64(emitter, "_heap_fatal_middle", HEAP_FATAL_MIDDLE.len());
@@ -163,16 +163,16 @@ fn emit_x86_64(emitter: &mut Emitter) {
     abi::emit_store_reg_to_symbol(emitter, "r10", "_print_r_mode", 0);          // abandon a print_r(..., true) capture
     abi::emit_store_reg_to_symbol(emitter, "r10", "_ob_in_handler", 0);         // output produced inside an ob handler is no longer discarded
     abi::emit_store_reg_to_symbol(emitter, "r10", "_ob_level", 0);              // php drops the open output buffers before the report
-    emitter.instruction("call __rt_fatal_route_enable");                        // the report text follows display_errors (stdout, stderr or nothing)
     emitter.instruction("push rbp");                                            // save the frame pointer; also restores 16-byte alignment for calls
     emitter.instruction("mov rbp, rsp");                                        // establish the frame pointer
     emitter.instruction("sub rsp, 8");                                          // reserve the frame count slot; rsp lands on a 16-byte boundary for the calls below
     // php starts a displayed report with a newline; its stderr form has none
-    abi::emit_load_symbol_to_reg(emitter, "r10", "_rt_fatal_route", 0);
-    emitter.instruction("cmp r10, 2");                                          // is the report routed to stderr?
-    emitter.instruction("je __rt_memory_fatal_head");                           // yes: no framing newline
+    abi::emit_load_symbol_to_reg(emitter, "r10", "_rt_display_errors", 0);
+    emitter.instruction("cmp r10, 1");                                          // is the report displayed in the output?
+    emitter.instruction("jne __rt_memory_fatal_head");                          // no: no framing newline
     write_symbol_x86_64(emitter, "_uncaught_exc_nl", 1);
     emitter.label("__rt_memory_fatal_head");
+    emitter.instruction("call __rt_fatal_route_enable");                        // the report text follows display_errors (stdout, stderr or nothing)
     write_symbol_x86_64(emitter, "_heap_fatal_prefix", HEAP_FATAL_PREFIX.len());
     write_number_x86_64(emitter, "_heap_fail_limit");
     write_symbol_x86_64(emitter, "_heap_fatal_middle", HEAP_FATAL_MIDDLE.len());

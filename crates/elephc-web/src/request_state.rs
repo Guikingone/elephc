@@ -305,11 +305,15 @@ static mut REQUEST_FATAL: bool = false;
 /// in-flight connection, then recycles (the heap a fatal abandoned is not reusable).
 static mut FATAL_RECYCLE: bool = false;
 
-/// Marks the request about to unwind as ended by a PHP fatal error.
+/// Marks the request about to unwind as ended by a PHP fatal error. The worker recycles after it
+/// wherever the unwind lands: the heap the fatal abandoned is not reusable.
 #[no_mangle]
 pub extern "C" fn elephc_web_fatal_begin() {
     // SAFETY: single-threaded per worker; reached only through raw pointers.
-    unsafe { core::ptr::write(core::ptr::addr_of_mut!(REQUEST_FATAL), true) };
+    unsafe {
+        core::ptr::write(core::ptr::addr_of_mut!(REQUEST_FATAL), true);
+        core::ptr::write(core::ptr::addr_of_mut!(FATAL_RECYCLE), true);
+    }
 }
 
 /// Returns and clears whether a fatal error ended the request that just returned.
@@ -379,7 +383,6 @@ pub unsafe extern "C" fn elephc_web_handle_uncaught_exception() {
             // A PHP fatal error unwound the request (`elephc_web_fatal_begin`): it is answered
             // like any failure, and the worker is replaced afterwards.
             core::ptr::write(core::ptr::addr_of_mut!(REQUEST_FATAL), false);
-            core::ptr::write(core::ptr::addr_of_mut!(FATAL_RECYCLE), true);
             if *core::ptr::addr_of!(RESPONSE_COMMITTED) {
                 core::ptr::write(core::ptr::addr_of_mut!(RESPONSE_HANDLER_FAILED), true);
             } else {

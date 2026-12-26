@@ -37,6 +37,10 @@ pub(crate) const STACK_LIMIT_MAIN_SYMBOL: &str = "_stack_limit_main";
 /// place where an over-generous reserve would visibly cut the usable recursion depth.
 pub(crate) const STACK_GUARD_RESERVE_BYTES: i64 = 32 * 1024;
 
+/// How far below the guard's floor the unwind of a `--web` request may go after an overflow: a
+/// multiple of 4096 (an AArch64 immediate) smaller than the reserve.
+const STACK_UNWIND_BYTES: i64 = 24 * 1024;
+
 /// `RLIMIT_STACK` resource number. Identical (3) on Linux and macOS.
 const RLIMIT_STACK: i64 = 3;
 
@@ -202,6 +206,11 @@ pub fn emit_stack_overflow(emitter: &mut Emitter) {
         Arch::AArch64 => {
             emitter.instruction("bl __rt_fatal_stack_overflow_text");     // php 8.5's uncaught-Error report, shown where display_errors says
             abi::emit_cdylib_exit_escape(emitter);
+            // The hook runs compiled PHP: give its prologues most of the reserve the guard kept.
+            abi::emit_load_symbol_to_reg(emitter, "x9", STACK_LIMIT_SYMBOL, 0);
+            emitter.instruction(&format!("sub x9, x9, #{}", STACK_UNWIND_BYTES)); // the floor for the request-ending unwind
+            abi::emit_store_reg_to_symbol(emitter, "x9", STACK_LIMIT_SYMBOL, 0);
+            abi::emit_fatal_unwind_hook(emitter);                               // a web request is answered instead of dying
             emitter.instruction("mov x0, #255");                                // exit status 255, matching PHP's uncaught fatal error
             emitter.syscall(1);
         }
@@ -209,6 +218,11 @@ pub fn emit_stack_overflow(emitter: &mut Emitter) {
             emitter.instruction("and rsp, -16");                                // the fatal is entered by a jump: align the stack for the display call
             emitter.instruction("call __rt_fatal_stack_overflow_text");     // php 8.5's uncaught-Error report, shown where display_errors says
             abi::emit_cdylib_exit_escape(emitter);
+            // The hook runs compiled PHP: give its prologues most of the reserve the guard kept.
+            abi::emit_load_symbol_to_reg(emitter, "rcx", STACK_LIMIT_SYMBOL, 0);
+            emitter.instruction(&format!("sub rcx, {}", STACK_UNWIND_BYTES));   // the floor for the request-ending unwind
+            abi::emit_store_reg_to_symbol(emitter, "rcx", STACK_LIMIT_SYMBOL, 0);
+            abi::emit_fatal_unwind_hook(emitter);                               // a web request is answered instead of dying
             emitter.instruction("mov edi, 255");                                // exit status 255, matching PHP's uncaught fatal error
             emitter.instruction("mov eax, 60");                                 // Linux x86_64 syscall number 60 = exit
             emitter.instruction("syscall");                                     // terminate the process after reporting the overflow

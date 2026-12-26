@@ -279,6 +279,12 @@ the status is `500` unless the script chose another one. `log_errors` sends the 
 the server's standard error (or the `error_log` file). A response already streamed to the
 client is cut off instead of being ended normally.
 
+A fatal error (`memory_limit` exhausted, call stack overflow, a file the build cannot
+include) is answered the same way, after which the worker closes its connections and is
+replaced. Its message always goes to the server's standard error too, unless the program
+is built with `--ini log_errors=0`: a process that ends before its response is sent still
+says why.
+
 The default therefore shows file paths and stack traces to whoever caused the error.
 Build a public server with `display_errors` off and `log_errors` on, either with
 `--ini display_errors=0 --ini log_errors=1` or in `elephc.toml`:

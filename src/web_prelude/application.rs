@@ -207,8 +207,19 @@ fn inject_on_compiler_stack(
         declarations_only.push(extern_fn(name, "elephc_web").returns(CType::Void).build());
     }
     declarations_only.push(extern_fn("elephc_web_application_phase", "elephc_web").returns(CType::Int).build());
-    declarations_only.push(extern_fn("elephc_web_fatal_begin", "elephc_web").returns(CType::Void).build());
-    declarations_only.push(
+    declarations_only.extend(fatal_declarations());
+    declarations_only.push(report_uncaught_function());
+    declarations_only.push(extern_fn("elephc_web_application_commit_bootstrap", "elephc_web").returns(CType::Void).build());
+    declarations_only.extend(program);
+    declarations_only
+}
+
+/// Declares the entry the runtime's fatal-error hook calls (`_web_fatal_unwind_slot`) and the
+/// bridge function it needs: the request is marked as ended by a fatal error, then unwound like an
+/// `exit()`, so it is answered and the worker recycles. Classic and application handlers share it.
+pub(super) fn fatal_declarations() -> Vec<Stmt> {
+    vec![
+        extern_fn("elephc_web_fatal_begin", "elephc_web").returns(CType::Void).build(),
         function(FATAL)
             .returns(crate::parser::ast::TypeExpr::Void)
             .body(vec![
@@ -216,11 +227,7 @@ fn inject_on_compiler_stack(
                 s_expr(e_call("exit", vec![e_int(255)])),
             ])
             .build(),
-    );
-    declarations_only.push(report_uncaught_function());
-    declarations_only.push(extern_fn("elephc_web_application_commit_bootstrap", "elephc_web").returns(CType::Void).build());
-    declarations_only.extend(program);
-    declarations_only
+    ]
 }
 
 /// Builds `__elephc_web_application_bootstrap_script()`, which gives the bootstrap the script
