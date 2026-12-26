@@ -192,7 +192,7 @@ pub fn emit_array_set_refcounted(emitter: &mut Emitter) {
     emitter.instruction("mov x12, #6");                                         // value_type 6 for objects
     emitter.instruction("csel x9, x12, x9, eq");                                // keep the object tag when the kind matches
     emitter.instruction("cmp x11, #6");                                         // throwables carry their own object kind
-    emitter.instruction("csel x9, x12, x9, eq");                               // they are objects too
+    emitter.instruction("csel x9, x12, x9, eq");                                // they are objects too
     emitter.instruction("cmp x11, #5");                                         // is the incoming payload a boxed Mixed cell?
     emitter.instruction("mov x12, #7");                                         // value_type 7 for boxed Mixed values
     emitter.instruction("csel x9, x12, x9, eq");                                // keep the Mixed tag when the kind matches
@@ -379,7 +379,7 @@ fn emit_array_set_refcounted_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp r9, 4");                                          // is the incoming payload an object instance?
     emitter.instruction("cmove r10, r11");                                     // keep the object tag when the kind matches
     emitter.instruction("cmp r9, 6");                                           // throwables carry their own object kind
-    emitter.instruction("cmove r10, r11");                                     // they are objects too
+    emitter.instruction("cmove r10, r11");                                      // they are objects too
     emitter.instruction("mov r11d, 7");                                        // value_type 7 for boxed Mixed values
     emitter.instruction("cmp r9, 5");                                          // is the incoming payload a boxed Mixed cell?
     emitter.instruction("cmove r10, r11");                                     // keep the Mixed tag when the kind matches
