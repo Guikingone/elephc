@@ -22,7 +22,7 @@ try {
 }
 "#,
     );
-    assert_eq!(out, "bool(true)\nAssertionError:assertion failed");
+    assert_eq!(out, "bool(true)\nAssertionError:assert(false)");
 }
 
 /// Compiles a program whose source begins with a UTF-8 BOM (U+FEFF) before `<?php` and
