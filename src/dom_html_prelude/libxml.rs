@@ -174,13 +174,44 @@ fn record_all() -> Stmt {
         .build()
 }
 
+/// The full path php names in a load error: a local name is made absolute and its `.` and `..`
+/// segments are removed, without requiring the file to exist. A URL is returned as is.
+fn expand_path() -> Stmt {
+    let segment = |text: &str| e_binop(e_var("part"), BinOp::StrictEq, e_str(text));
+    function("__elephc_libxml_expand_path")
+        .param("path", TypeExpr::Str)
+        .returns(TypeExpr::Str)
+        .body(vec![
+            s_if(e_call("str_contains", vec![e_var("path"), e_str("://")]), vec![s_return(e_var("path"))], vec![], None),
+            s_if(
+                e_not(e_call("str_starts_with", vec![e_var("path"), e_str("/")])),
+                vec![s_assign("path", e_binop(e_binop(e_cast(CastType::String, e_call("getcwd", vec![])), BinOp::Concat, e_str("/")), BinOp::Concat, e_var("path")))],
+                vec![],
+                None,
+            ),
+            s_assign("full", e_str("")),
+            s_foreach(e_call("explode", vec![e_str("/"), e_var("path")]), None, "part", vec![
+                s_if(
+                    segment(".."),
+                    vec![s_assign("full", e_call("substr", vec![e_var("full"), e_int(0), e_cast(CastType::Int, e_call("strrpos", vec![e_var("full"), e_str("/")]))]))],
+                    vec![(e_not(e_binop(segment(""), BinOp::Or, segment("."))), vec![
+                        s_assign("full", e_binop(e_binop(e_var("full"), BinOp::Concat, e_str("/")), BinOp::Concat, e_var("part"))),
+                    ])],
+                    None,
+                ),
+            ]),
+            s_return(e_ternary(e_binop(e_var("full"), BinOp::StrictEq, e_str("")), e_str("/"), e_var("full"))),
+        ])
+        .build()
+}
+
 /// Registers the libxml state, `LibXMLError` and the five `libxml_*` functions.
 pub(super) fn contribute(c: &mut Contributions) {
     c.add_class(Part::Libxml, state_class());
     c.add_class(Part::Libxml, error_class());
     for function in [
         use_internal_errors(), clear_errors(), get_errors(), get_last_error(),
-        disable_entity_loader(), record(), record_all(),
+        disable_entity_loader(), record(), record_all(), expand_path(),
     ] {
         c.add_function(Part::Libxml, function);
     }

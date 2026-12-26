@@ -978,7 +978,7 @@ fn decl_class_domdocument() -> Stmt {
                         e_binop(e_var("source"), BinOp::StrictEq, e_bool(false)),
                         vec![
                             // libxml's own XML_IO_LOAD_ERROR, which php lists or prints.
-                            s_assign("message", e_binop(e_binop(e_str("failed to load external entity \""), BinOp::Concat, e_var("filename")), BinOp::Concat, e_str("\"\n"))),
+                            s_assign("message", e_binop(e_binop(e_str("failed to load external entity \""), BinOp::Concat, e_expr_call(e_str("__elephc_libxml_expand_path"), vec![e_var("filename")])), BinOp::Concat, e_str("\"\n"))),
                             s_assign("record", e_binop(e_binop(e_binop(e_str("1 1549 0 0 "), BinOp::Concat, e_call("strlen", vec![e_var("message")])), BinOp::Concat, e_str(" 0\n")), BinOp::Concat, e_var("message"))),
                             s_if(
                                 e_not(e_expr_call(e_str("__elephc_libxml_record_all"), vec![e_var("record")])),

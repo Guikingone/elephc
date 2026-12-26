@@ -90,6 +90,8 @@ mod fatal_display_errors;
 mod memory_fatal_report;
 #[path = "runtime_gc/mixed_string_cast_return.rs"]
 mod mixed_string_cast_return;
+#[path = "runtime_gc/throwable_array_elements.rs"]
+mod throwable_array_elements;
 #[path = "runtime_gc/stream_registry.rs"]
 mod stream_registry;
 #[path = "runtime_gc/pointer_read_owners.rs"]

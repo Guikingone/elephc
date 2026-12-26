@@ -86,6 +86,8 @@ pub fn emit_array_push_refcounted(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_array_push_refcounted_kind_hash");           // encode value_type 5 for nested hashes
     emitter.instruction("cmp x10, #4");                                         // is the child an object instance?
     emitter.instruction("b.eq __rt_array_push_refcounted_kind_object");         // encode value_type 6 for nested objects
+    emitter.instruction("cmp x10, #6");                                         // throwables carry their own object kind
+    emitter.instruction("b.eq __rt_array_push_refcounted_kind_object");         // encode value_type 6 for nested objects
     emitter.instruction("cmp x10, #5");                                         // is the child a boxed mixed cell?
     emitter.instruction("b.ne __rt_array_push_refcounted_push");                // unexpected/non-refcounted children leave the existing tag unchanged
     emitter.instruction("mov x10, #7");                                         // encode value_type 7 for boxed mixed values
@@ -133,6 +135,8 @@ pub fn emit_array_push_refcounted(emitter: &mut Emitter) {
     emitter.instruction("cmp x10, #3");                                         // is the child an associative array / hash?
     emitter.instruction("b.eq __rt_array_push_refcounted_ah_kind_hash");        // encode value_type 5 for nested hashes
     emitter.instruction("cmp x10, #4");                                         // is the child an object instance?
+    emitter.instruction("b.eq __rt_array_push_refcounted_ah_kind_object");      // encode value_type 6 for nested objects
+    emitter.instruction("cmp x10, #6");                                         // throwables carry their own object kind
     emitter.instruction("b.eq __rt_array_push_refcounted_ah_kind_object");      // encode value_type 6 for nested objects
     emitter.instruction("cmp x10, #5");                                         // is the child a boxed mixed cell?
     emitter.instruction("b.ne __rt_array_push_refcounted_ah_tag_ready");        // unexpected/non-refcounted children fall back below
@@ -222,6 +226,8 @@ fn emit_array_push_refcounted_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("je __rt_array_push_refcounted_kind_hash");             // encode runtime value_type 5 for nested hashes
     emitter.instruction("cmp r9, 4");                                           // is the retained child an object instance?
     emitter.instruction("je __rt_array_push_refcounted_kind_object");           // encode runtime value_type 6 for nested objects
+    emitter.instruction("cmp r9, 6");                                           // throwables carry their own object kind
+    emitter.instruction("je __rt_array_push_refcounted_kind_object");           // encode runtime value_type 6 for nested objects
     emitter.instruction("cmp r9, 5");                                           // is the retained child a boxed mixed cell?
     emitter.instruction("jne __rt_array_push_refcounted_push");                 // unexpected children keep the existing indexed-array value_type metadata unchanged
     emitter.instruction("mov r9, 7");                                           // encode runtime value_type 7 for boxed mixed payloads
@@ -269,6 +275,8 @@ fn emit_array_push_refcounted_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp r9, 3");                                           // is the child an associative array / hash?
     emitter.instruction("je __rt_array_push_refcounted_ah_kind_hash");          // encode value_type 5 for nested hashes
     emitter.instruction("cmp r9, 4");                                           // is the child an object instance?
+    emitter.instruction("je __rt_array_push_refcounted_ah_kind_object");        // encode value_type 6 for nested objects
+    emitter.instruction("cmp r9, 6");                                           // throwables carry their own object kind
     emitter.instruction("je __rt_array_push_refcounted_ah_kind_object");        // encode value_type 6 for nested objects
     emitter.instruction("cmp r9, 5");                                           // is the child a boxed mixed cell?
     emitter.instruction("jne __rt_array_push_refcounted_ah_tag_ready");         // unexpected/non-refcounted children fall back below

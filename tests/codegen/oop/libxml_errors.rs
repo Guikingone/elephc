@@ -34,7 +34,8 @@ try { new SimpleXMLElement($bad); } catch (Exception $e) { echo $e->getMessage()
 show('constructor');
 file_put_contents('bad.xml', $bad);
 var_dump($d->load('bad.xml')); show('file');
-var_dump($d->load('missing.xml')); show('missing');
+var_dump($d->load('./no/../missing.xml'));
+echo str_replace(getcwd(), '', libxml_get_last_error()->message), json_encode([libxml_get_last_error()->level, libxml_get_last_error()->column, libxml_get_last_error()->line]), "\n";
 unlink('bad.xml');
 "#,
     );
@@ -46,7 +47,7 @@ unlink('bad.xml');
     assert_eq!(
         out.stdout,
         format!(
-            "bool(false)\nbool(false)\ndom\n{bad}bool(false)\nsilent\n{bad}bool(true)\nnotice\n[1,97,20,\"Unsupported version '1.1'\\n\",\"\",1]\n97\nbool(true)\nvalid\nnone\nbool(false)\nstring\n{bad}String could not be parsed as XML\nconstructor\n{bad}bool(false)\nfile\n{}bool(false)\nmissing\n[1,1549,0,\"failed to load external entity \\\"missing.xml\\\"\\n\",\"\",0]\n1549\n",
+            "bool(false)\nbool(false)\ndom\n{bad}bool(false)\nsilent\n{bad}bool(true)\nnotice\n[1,97,20,\"Unsupported version '1.1'\\n\",\"\",1]\n97\nbool(true)\nvalid\nnone\nbool(false)\nstring\n{bad}String could not be parsed as XML\nconstructor\n{bad}bool(false)\nfile\n{}bool(false)\nfailed to load external entity \"/missing.xml\"\n\n[1,0,0]\n",
             errors("bad.xml")
         )
     );
@@ -74,7 +75,8 @@ unlink('cut.xml');
         "cut.xml, line: 2",
         "Warning: DOMDocument::load(): Document is empty in ",
         "cut.xml, line: 1",
-        "Warning: DOMDocument::load(): I/O warning : failed to load external entity \"missing.xml\"",
+        "Warning: DOMDocument::load(): I/O warning : failed to load external entity \"/",
+        "/missing.xml\"",
     ] {
         assert!(out.stderr.contains(text), "missing {text:?} in {}", out.stderr);
     }

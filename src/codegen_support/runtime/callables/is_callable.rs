@@ -670,6 +670,8 @@ fn emit_heap_aarch64(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_is_callable_heap_assoc");                    // associative arrays may be method callables
     emitter.instruction("cmp x0, #4");                                          // heap kind 4 = object
     emitter.instruction("b.eq __rt_is_callable_heap_object");                   // objects may be invokable
+    emitter.instruction("cmp x0, #6");                                          // throwables carry their own object kind
+    emitter.instruction("b.eq __rt_is_callable_heap_object");                   // objects may be invokable
     emitter.instruction("cmp x0, #5");                                          // heap kind 5 = boxed Mixed cell
     emitter.instruction("b.eq __rt_is_callable_heap_mixed");                    // Mixed cells dispatch by runtime value tag
     emitter.instruction("mov x0, #0");                                          // other heap payloads are not callable
@@ -1349,6 +1351,8 @@ fn emit_heap_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp rax, 3");                                          // heap kind 3 = associative array
     emitter.instruction("je __rt_is_callable_heap_assoc_x86_64");               // associative arrays may be method callables
     emitter.instruction("cmp rax, 4");                                          // heap kind 4 = object
+    emitter.instruction("je __rt_is_callable_heap_object_x86_64");              // objects may be invokable
+    emitter.instruction("cmp rax, 6");                                          // throwables carry their own object kind
     emitter.instruction("je __rt_is_callable_heap_object_x86_64");              // objects may be invokable
     emitter.instruction("cmp rax, 5");                                          // heap kind 5 = boxed Mixed cell
     emitter.instruction("je __rt_is_callable_heap_mixed_x86_64");               // Mixed cells dispatch by runtime value tag
