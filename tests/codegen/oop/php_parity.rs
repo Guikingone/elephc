@@ -829,3 +829,46 @@ fn test_php_parity_trace_arguments_of_rebound_parameters() {
         include_str!("../../fixtures/php_parity/trace_arguments_of_rebound_parameters.out"),
     );
 }
+
+/// `ReflectionFunction::isStatic()` tells a static closure and a static method's callable apart.
+#[test]
+fn test_php_parity_closure_is_static() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/closure_is_static.php"),
+        include_str!("../../fixtures/php_parity/closure_is_static.out"),
+    );
+}
+
+/// Every value a typed variadic collects belongs to its declared type, or the call raises the
+/// `TypeError` numbered by position. A class element used to store any boxed value and crash.
+#[test]
+fn test_php_parity_typed_variadic_collects_checked_values() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/typed_variadic_collects_checked_values.php"),
+        include_str!("../../fixtures/php_parity/typed_variadic_collects_checked_values.out"),
+    );
+}
+
+/// A closure lists the variables it captured: values copied, a reference another variable still
+/// shares kept as one, `$this` left out; and two closures of one line keep their own reflection.
+#[test]
+fn test_php_parity_closure_used_variables() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/closure_used_variables.php"),
+        include_str!("../../fixtures/php_parity/closure_used_variables.out"),
+    );
+}
+
+/// An enum that counts its arguments answers calls made through a variadic contract,
+/// whether or not the program unpacks run-time arrays (which boxes every method collector).
+#[test]
+fn test_php_parity_variadic_contract_counts_arguments() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/variadic_contract_counts_arguments.php"),
+        include_str!("../../fixtures/php_parity/variadic_contract_counts_arguments.out"),
+    );
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/variadic_contract_counts_arguments_no_unpack.php"),
+        include_str!("../../fixtures/php_parity/variadic_contract_counts_arguments_no_unpack.out"),
+    );
+}

@@ -960,22 +960,7 @@ pub(in crate::codegen::lower_inst) fn lower_refl_callable_name(
     let done = ctx.next_label("refl_callable_done");
     let result = abi::int_result_reg(ctx.emitter);
     let (empty_label, _) = ctx.data.add_string(b"");
-    if !matches!(operand_type.codegen_repr(), PhpType::Callable) {
-        // A boxed value: only tag 10 is a callable; the payload comes back in the second register.
-        abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
-        match ctx.emitter.target.arch {
-            Arch::AArch64 => {
-                ctx.emitter.instruction("cmp x0, #10");                         // a callable descriptor?
-                ctx.emitter.instruction(&format!("b.ne {none}"));               // non-callable boxed values have no descriptor name
-                ctx.emitter.instruction("mov x0, x1");                          // the descriptor
-            }
-            Arch::X86_64 => {
-                ctx.emitter.instruction("cmp rax, 10");                         // a callable descriptor?
-                ctx.emitter.instruction(&format!("jne {none}"));                // non-callable boxed values have no descriptor name
-                ctx.emitter.instruction("mov rax, rdi");                        // the descriptor
-            }
-        }
-    }
+    unbox_callable_descriptor(ctx, &operand_type, &none);
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction(&format!("cbz {result}, {none}"));          // no descriptor
@@ -1005,6 +990,109 @@ pub(in crate::codegen::lower_inst) fn lower_refl_callable_name(
     let destination = inst
         .result
         .ok_or_else(|| CodegenIrError::invalid_module("refl_callable_name missing result"))?;
+    ctx.store_result_value(destination)
+}
+
+/// Turns the callable in the result register into its descriptor: a boxed value is unboxed, and
+/// one that holds no callable branches to `none`. A `callable` storage already is the descriptor.
+fn unbox_callable_descriptor(ctx: &mut FunctionContext<'_>, operand_type: &PhpType, none: &str) {
+    if matches!(operand_type.codegen_repr(), PhpType::Callable) {
+        return;
+    }
+    // Only tag 10 is a callable; the payload comes back in the second register.
+    abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("cmp x0, #10");                             // a callable descriptor?
+            ctx.emitter.instruction(&format!("b.ne {none}"));                   // any other boxed value has no descriptor
+            ctx.emitter.instruction("mov x0, x1");                              // the descriptor
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("cmp rax, 10");                             // a callable descriptor?
+            ctx.emitter.instruction(&format!("jne {none}"));                    // any other boxed value has no descriptor
+            ctx.emitter.instruction("mov rax, rdi");                            // the descriptor
+        }
+    }
+}
+
+/// Lowers `ReflClosureKey`: the compiled symbol of the closure literal the descriptor in operand 0
+/// was made from, which keys its row in the reflection function table. "" for anything else.
+pub(in crate::codegen::lower_inst) fn lower_refl_closure_key(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    use crate::codegen_support::callable_descriptor::{
+        CALLABLE_DESC_INVOCATION_OFFSET, CALLABLE_INVOCATION_AUX_LEN_OFFSET,
+        CALLABLE_INVOCATION_AUX_OFFSET,
+    };
+    let operand = *inst
+        .operands
+        .first()
+        .ok_or_else(|| CodegenIrError::invalid_module("refl_closure_key missing operand"))?;
+    let operand_type = ctx.value_php_type(operand)?;
+    ctx.load_value_to_result(operand)?;
+    let none = ctx.next_label("refl_closure_key_none");
+    let done = ctx.next_label("refl_closure_key_done");
+    let (empty_label, _) = ctx.data.add_string(b"");
+    unbox_callable_descriptor(ctx, &operand_type, &none);
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction(&format!("cbz x0, {none}"));                // no descriptor
+            ctx.emitter.instruction(&format!("ldr x9, [x0, #{CALLABLE_DESC_INVOCATION_OFFSET}]")); // the invocation record
+            ctx.emitter.instruction(&format!("cbz x9, {none}"));                // a descriptor without one is no closure literal
+            ctx.emitter.instruction(&format!("ldr x1, [x9, #{CALLABLE_INVOCATION_AUX_OFFSET}]")); // the literal's symbol
+            ctx.emitter.instruction(&format!("ldr x2, [x9, #{CALLABLE_INVOCATION_AUX_LEN_OFFSET}]")); // and its length
+            ctx.emitter.instruction(&format!("cbnz x1, {done}"));               // a closure literal has one
+            ctx.emitter.label(&none);
+            abi::emit_symbol_address(ctx.emitter, "x1", &empty_label);
+            ctx.emitter.instruction("mov x2, xzr");                             // empty string
+            ctx.emitter.label(&done);
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("test rax, rax");                           // is there a descriptor?
+            ctx.emitter.instruction(&format!("jz {none}"));                     // no descriptor
+            ctx.emitter.instruction(&format!("mov r9, QWORD PTR [rax + {CALLABLE_DESC_INVOCATION_OFFSET}]")); // the invocation record
+            ctx.emitter.instruction("test r9, r9");                             // is there a record?
+            ctx.emitter.instruction(&format!("jz {none}"));                     // a descriptor without one is no closure literal
+            ctx.emitter.instruction(&format!("mov rax, QWORD PTR [r9 + {CALLABLE_INVOCATION_AUX_OFFSET}]")); // the literal's symbol
+            ctx.emitter.instruction(&format!("mov rdx, QWORD PTR [r9 + {CALLABLE_INVOCATION_AUX_LEN_OFFSET}]")); // and its length
+            ctx.emitter.instruction("test rax, rax");                           // does the record name a literal?
+            ctx.emitter.instruction(&format!("jnz {done}"));                    // a closure literal has one
+            ctx.emitter.label(&none);
+            abi::emit_symbol_address(ctx.emitter, "rax", &empty_label);
+            ctx.emitter.instruction("xor edx, edx");                            // empty string
+            ctx.emitter.label(&done);
+        }
+    }
+    let destination = inst
+        .result
+        .ok_or_else(|| CodegenIrError::invalid_module("refl_closure_key missing result"))?;
+    ctx.store_result_value(destination)
+}
+
+/// Lowers `ReflClosureUses`: the variables the closure descriptor in operand 0 captured, as an
+/// owned `array<string, mixed>`. A value that is no closure answers the empty array.
+pub(in crate::codegen::lower_inst) fn lower_refl_closure_uses(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    let operand = *inst
+        .operands
+        .first()
+        .ok_or_else(|| CodegenIrError::invalid_module("refl_closure_uses missing operand"))?;
+    let operand_type = ctx.value_php_type(operand)?;
+    ctx.load_value_to_result(operand)?;
+    let none = ctx.next_label("refl_closure_uses_none");
+    let list = ctx.next_label("refl_closure_uses_list");
+    unbox_callable_descriptor(ctx, &operand_type, &none);
+    abi::emit_jump(ctx.emitter, &list);
+    ctx.emitter.label(&none);
+    abi::emit_load_int_immediate(ctx.emitter, abi::int_result_reg(ctx.emitter), 0);
+    ctx.emitter.label(&list);
+    abi::emit_call_label(ctx.emitter, "__rt_closure_used_variables");
+    let destination = inst
+        .result
+        .ok_or_else(|| CodegenIrError::invalid_module("refl_closure_uses missing result"))?;
     ctx.store_result_value(destination)
 }
 
@@ -1040,21 +1128,7 @@ pub(in crate::codegen::lower_inst) fn lower_refl_closure_this(
     let found = ctx.next_label("refl_this_found");
     let done = ctx.next_label("refl_this_done");
     let null_tag = crate::codegen::runtime_value_tag(&PhpType::Void) as i64;
-    if !matches!(operand_type.codegen_repr(), PhpType::Callable) {
-        abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
-        match ctx.emitter.target.arch {
-            Arch::AArch64 => {
-                ctx.emitter.instruction("cmp x0, #10");                         // a callable descriptor?
-                ctx.emitter.instruction(&format!("b.ne {none}"));               // non-callable boxed values carry no receiver
-                ctx.emitter.instruction("mov x0, x1");                          // the descriptor
-            }
-            Arch::X86_64 => {
-                ctx.emitter.instruction("cmp rax, 10");                         // a callable descriptor?
-                ctx.emitter.instruction(&format!("jne {none}"));                // non-callable boxed values carry no receiver
-                ctx.emitter.instruction("mov rax, rdi");                        // the descriptor
-            }
-        }
-    }
+    unbox_callable_descriptor(ctx, &operand_type, &none);
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction(&format!("cbz x0, {none}"));                // no descriptor

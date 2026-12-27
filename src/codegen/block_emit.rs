@@ -2335,12 +2335,13 @@ fn emit_main_function(
     }
     if web {
         frame::emit_web_exit_landing(&mut ctx);
-    } else {
-        frame::emit_main_shutdown_order(&mut ctx);
     }
     emit_endfn_marker(ctx.emitter, function.display_name());
+    // Routines with a section of their own stay outside the script's debug range.
     if web {
         frame::emit_web_entry_stub(&mut ctx, web_isolation)?;
+    } else {
+        frame::emit_main_shutdown_order(&mut ctx);
     }
     Ok(())
 }

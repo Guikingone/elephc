@@ -2083,6 +2083,7 @@ they are internal assembly interfaces.
 | `__rt_array_map_sum_add_body` | `arrays/keyed_kernels.rs` | Shared mapped-integer sum body with the original checked-add fallback. |
 | `__rt_mixed_from_owned_string` | `arrays/mixed_from_value.rs` | Box a transferred string owner without borrowing its bytes. |
 | `__rt_mixed_deref_reference` | `arrays/mixed_reference.rs` | Read the boxed value held by an existing reference cell. |
+| `__rt_closure_used_variables` | `callables/closure_used_variables.rs` | List the variables a closure captured, by name, for `ReflectionFunction::getClosureUsedVariables()` and `getStaticVariables()`. A reference another variable still shares stays a reference. |
 | `__rt_callable_closure_copy`, `__rt_callable_closure_from_owned` | `callables/closure_copy.rs` | Convert a callable descriptor to a PHP Closure, retaining an existing Closure or giving the wrapped callable a Closure identity. |
 | `__rt_callable_descriptor_release_owned` | `callables/descriptor_release.rs` | Retire a transferred callable descriptor and its owned captures. |
 | `__rt_callable_owned_args_enter` | `callables/invoke_owned_args.rs` | Enter the protected invocation that owns temporary boxed arguments. |

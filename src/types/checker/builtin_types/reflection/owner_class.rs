@@ -433,11 +433,8 @@ pub(super) fn builtin_reflection_owner_class(
         methods.push(builtin_reflection_constant_empty_array_method(
             "getClosureUsedVariables",
         ));
-        // Same closure-introspection simplification as `getClosureUsedVariables` above: elephc
-        // resolves a closure's bindings at compile time into a descriptor, so there is no runtime
-        // name-to-value table to hand back. Declaring it keeps programs that merely MENTION the
-        // method compilable — Symfony's `LazyString::resolve()` calls it only while building the
-        // message for a `TypeError` it has already caught.
+        // Both are placeholders the row-filled `ReflectionFunction` replaces with a read of the
+        // closure's descriptor (`member_table_ctor`).
         methods.push(builtin_reflection_constant_empty_array_method(
             "getStaticVariables",
         ));

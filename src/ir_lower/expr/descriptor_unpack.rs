@@ -452,6 +452,29 @@ fn bind_unpacked_entry(
         });
         return;
     }
+    let position = Expr::new(ExprKind::BinaryOp {
+        left: Box::new(Expr::new(ExprKind::Variable(state.next_index.clone()), span)),
+        op: BinOp::Add,
+        right: Box::new(Expr::new(ExprKind::IntLiteral(collector.first_position as i64), span)),
+    }, span);
+    check_collected_entry(ctx, declared, value_slot, position, span, |ctx| {
+        if let Some(slot) = iterator_owner {
+            ctx.retire_iter_start_owner(slot, span);
+        }
+    });
+}
+
+/// Raises php's `TypeError` unless the boxed value in `value_slot` belongs to `declared`, a
+/// collected element type that is not a plain scalar. `position` numbers the argument, and
+/// `before_throw` releases what the unwinder does not reach.
+pub(super) fn check_collected_entry(
+    ctx: &mut LoweringContext<'_, '_>,
+    declared: &PhpType,
+    value_slot: &str,
+    position: Expr,
+    span: Span,
+    before_throw: impl FnOnce(&mut LoweringContext<'_, '_>),
+) {
     // The checks read the entry as an ordinary variable, several times: a hidden temporary hands
     // its owner to each reader, so they get a local that holds a reference of its own.
     let alias = ctx.declare_synthetic_php_local(PhpType::Mixed);
@@ -473,16 +496,9 @@ fn bind_unpacked_entry(
         else_args: Vec::new(),
     });
     ctx.builder.position_at_end(refused);
-    if let Some(slot) = iterator_owner {
-        ctx.retire_iter_start_owner(slot, span);
-    }
+    before_throw(ctx);
     let literal = |text: String| Expr::new(ExprKind::StringLiteral(text), span);
     let concat = super::enum_argument_guards::concat;
-    let position = Expr::new(ExprKind::BinaryOp {
-        left: Box::new(Expr::new(ExprKind::Variable(state.next_index.clone()), span)),
-        op: BinOp::Add,
-        right: Box::new(Expr::new(ExprKind::IntLiteral(collector.first_position as i64), span)),
-    }, span);
     let (callee, called_in) = super::variadic_args::collected_refusal_texts(ctx, span);
     let message = concat(
         literal(format!("{callee}(): Argument #")),

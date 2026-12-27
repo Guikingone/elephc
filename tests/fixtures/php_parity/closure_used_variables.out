@@ -1,0 +1,68 @@
+array(2) {
+  ["a"]=>
+  string(1) "x"
+  ["b"]=>
+  array(2) {
+    [0]=>
+    int(1)
+    ["k"]=>
+    int(2)
+  }
+}
+array(2) {
+  ["a"]=>
+  string(1) "x"
+  ["b"]=>
+  array(2) {
+    [0]=>
+    int(1)
+    ["k"]=>
+    int(2)
+  }
+}
+array(1) {
+  ["a"]=>
+  string(1) "q"
+}
+array(1) {
+  ["a"]=>
+  string(1) "q"
+}
+int(8)
+i=integer 1
+d=double 2.5
+n=NULL 
+t=boolean true
+s=string "str"
+it=array [1,2]
+p=object 
+c=string "strlen"
+array(3) {
+  ["x"]=>
+  &int(6)
+  ["s"]=>
+  &string(3) "aab"
+  ["list"]=>
+  &array(2) {
+    [0]=>
+    int(1)
+    [1]=>
+    int(2)
+  }
+}
+10
+11
+12aabb3
+array(1) {
+  ["q"]=>
+  int(8)
+}
+9
+array(0) {
+}
+array(0) {
+}
+1x
+2s
+1xint
+2sstring

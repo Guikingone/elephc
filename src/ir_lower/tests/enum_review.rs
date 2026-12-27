@@ -228,10 +228,10 @@ debug_print_backtrace();
         "{target}: a trait requirement must not replace the synthesized factory");
     assert_eq!(crate::types::signatures::variadic_source_element_type_expr(variadic),
         Some(&crate::parser::ast::TypeExpr::Int));
-    // The variadic ABI keeps its declared element type (`int ...$rest` is `array<int>`); named
-    // extras still reach the callee as string keys (checked against `php -n` end to end).
+    // The program unpacks a run-time array into a method, whose string keys may be names, so
+    // method variadics take boxed storage; the declared element type above still binds each value.
     assert_eq!(variadic.params.last().unwrap().1,
-        crate::types::PhpType::Array(Box::new(crate::types::PhpType::Int)));
+        crate::types::PhpType::Array(Box::new(crate::types::PhpType::Mixed)));
     let transported = &module.class_infos["EnumReview\\TransportValue"];
     let transport_signature = &transported.methods["f"];
     assert_eq!(crate::types::signatures::variadic_source_element_type_expr(transport_signature),
@@ -239,10 +239,15 @@ debug_print_backtrace();
     assert_eq!(transport_signature.params.last().unwrap().1,
         crate::types::PhpType::Array(Box::new(crate::types::PhpType::Mixed)));
     assert!(crate::func_args::sig_has_hidden_argc_param(transport_signature));
+    // The contract's own variadic is boxed for the same reason. The implementation counts its
+    // arguments and the contract's callers pass no count, so an adapter still forwards the call.
+    let contract_signature = &module.interface_infos["EnumReview\\TransportContract"].methods["f"];
+    assert_eq!(contract_signature.params.last().unwrap().1, transport_signature.params.last().unwrap().1,
+        "{target}: an interface method and its implementation agree on the collector's storage");
     let wrapper = crate::names::interface_method_wrapper_symbol(transported.class_id,
         module.interface_infos["EnumReview\\TransportContract"].interface_id, "f");
     assert!(module.functions.iter().any(|function| function.name == wrapper),
-        "{target}: promoted equally variadic transport must have an EIR reboxing adapter");
+        "{target}: an argument-counting implementation must have an EIR adapter");
     let iterable = module.functions.iter().find(|function| function.name == "EnumReview\\iterable_unpack")
         .expect("missing iterable-unpack fixture");
     assert!(iterable.instructions.iter().any(|instruction| instruction.op == crate::ir::Op::MixedUnbox

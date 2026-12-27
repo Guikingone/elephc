@@ -130,7 +130,10 @@ pub(super) fn lower_named_variadic_tail_hash(
             offset,
             &PhpType::Array(Box::new(value_ty.clone())),
         );
-        offset += 1;
+        // php numbers every named extra after the positional ones, all with the same number.
+        if source.key().is_none() {
+            offset += 1;
+        }
         ctx.emit_void(
             Op::HashSet,
             vec![hash.value, key.value, value.value],
@@ -219,7 +222,7 @@ pub(super) fn lower_variadic_tail_array(
                 let value = lower_array_reference_or_value(ctx, item);
                 let value = match declared {
                     Some(declared) => {
-                        bind_nullable_scalar_element(ctx, declared, value, lowered.len(), item.span)
+                        bind_declared_element(ctx, declared, value, lowered.len(), item.span)
                     }
                     None => value,
                 };
@@ -282,7 +285,12 @@ pub(super) fn lower_variadic_tail_array(
                     Some(value) => lowered_value_from_id(ctx, value),
                     None => lower_expr(ctx, item),
                 };
-                let value = bind_nullable_scalar_element(ctx, declared, value, index, item.span);
+                let value = bind_declared_element(ctx, declared, value, index, item.span);
+                coerce_variadic_tail_value(ctx, value, &array_ty, item.span)
+            }
+            Some(declared) if declared.declared.is_some() && prelowered_value.is_some() => {
+                // Checked when it was lowered, ahead of the array.
+                let value = lowered_value_from_id(ctx, prelowered_value.expect("matched above"));
                 coerce_variadic_tail_value(ctx, value, &array_ty, item.span)
             }
             _ => lower_variadic_tail_source_value(
@@ -356,19 +364,34 @@ pub(super) fn collected_hash_as_list(
     list
 }
 
-/// Binds the collected argument at `offset` of the tail to a nullable scalar element (`?int`):
-/// null stays null, any other value binds as the scalar does.
-fn bind_nullable_scalar_element(
+/// Binds the collected argument at `offset` of the tail to a declared element type other than a
+/// plain scalar. A nullable scalar (`?int`) keeps null and binds any other value as the scalar
+/// does; a class, `array` or union refuses a boxed value that does not belong to it, whose bits
+/// the collector would otherwise store as if it did.
+fn bind_declared_element(
     ctx: &mut LoweringContext<'_, '_>,
     collector: &super::descriptor_unpack::VariadicCollector,
     value: LoweredValue,
     offset: usize,
     span: crate::span::Span,
 ) -> LoweredValue {
-    let (Some((sig, index)), Some(shown)) = (&collector.scalar, &collector.declared) else {
+    let Some(shown) = &collector.declared else {
         return value;
     };
     let source = ctx.builder.value_php_type(value.value).codegen_repr();
+    let Some((sig, index)) = &collector.scalar else {
+        if source != PhpType::Mixed {
+            return value;
+        }
+        let slot = ctx.declare_owned_hidden_temp(PhpType::Mixed);
+        store_value_into_temp(ctx, &slot, PhpType::Mixed, value, span);
+        let position = Expr::new(
+            ExprKind::IntLiteral((collector.first_position + offset) as i64),
+            span,
+        );
+        super::descriptor_unpack::check_collected_entry(ctx, shown, &slot, position, span, |_| {});
+        return take_owned_temp(ctx, &slot, span);
+    };
     if source == PhpType::Void || source == sig.params[*index].1 {
         return value;
     }
@@ -525,7 +548,7 @@ pub(super) fn lower_variadic_tail_source_value(
                 None => lower_expr(ctx, expr),
             };
             let collector = variadic_collector(ctx, sig);
-            bind_nullable_scalar_element(ctx, &collector, value, offset, expr.span)
+            bind_declared_element(ctx, &collector, value, offset, expr.span)
         }
     };
     coerce_variadic_tail_value(ctx, value, array_ty, expr.span)

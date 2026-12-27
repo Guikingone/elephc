@@ -293,6 +293,7 @@ fn needs_eir_call_adapter(caller: &FunctionSig, physical: &FunctionSig) -> bool 
         }
         if !added_reference && source.len() == target.len()
             && !has_promoted_variadic_transport(caller, physical, &source, &target)
+            && !counts_arguments_its_contract_does_not(caller, physical, &source, &target)
         {
             return false;
         }
@@ -337,6 +338,22 @@ fn has_promoted_variadic_transport(
             if element.codegen_repr() != PhpType::Mixed)
         && matches!(&physical.params[target].1, PhpType::Array(element)
             if element.codegen_repr() == PhpType::Mixed)
+}
+
+/// Requires an EIR boundary for an implementation whose body asks how many arguments it received
+/// (`func_num_args()`) behind a contract whose callers pass no count: the forwarded call counts
+/// them. Reference collectors cannot be rebuilt.
+fn counts_arguments_its_contract_does_not(
+    caller: &FunctionSig, physical: &FunctionSig, source: &[usize], target: &[usize],
+) -> bool {
+    let (Some(&source), Some(&target)) = (source.last(), target.last()) else { return false; };
+    crate::func_args::sig_has_hidden_argc_param(physical)
+        && !crate::func_args::sig_has_hidden_argc_param(caller)
+        && caller.variadic.as_deref() == Some(caller.params[source].0.as_str())
+        && physical.variadic.as_deref() == Some(physical.params[target].0.as_str())
+        && !caller.ref_params.get(source).copied().unwrap_or(false)
+        && !physical.ref_params.get(target).copied().unwrap_or(false)
+        && same_physical_param_abi(&caller.params[source].1, &physical.params[target].1)
 }
 
 /// Routes fixed source parameters absorbed by a shorter implementation variadic through EIR.
@@ -1289,6 +1306,9 @@ mod tests {
         physical.ref_params.insert(1, false);
         physical.declared_params.insert(1, false);
         assert_eq!(plan_method_abi(&source, &physical), Ok(MethodAbiPlan::OptionalDefaults));
+        let mut boxed_source = source.clone();
+        boxed_source.params[1].1 = PhpType::Array(Box::new(PhpType::Mixed));
+        assert_eq!(plan_method_abi(&boxed_source, &physical), Ok(MethodAbiPlan::OptionalDefaults));
         physical.ref_params[2] = true;
         assert!(plan_method_abi(&source, &physical).is_err());
         physical.ref_params[2] = false;
@@ -1384,11 +1404,11 @@ mod tests {
         );
     }
 
-    /// A source variadic's unknown count cannot be synthesized by the fixed-signature adapter.
+    /// The EIR adapter counts what it forwards for a by-value source variadic; a by-reference one
+    /// cannot be rebuilt, so its missing count is still refused.
     #[test]
-    /// Verifies ABI planning rejects unsupported actual-count adaptation for source variadics.
-    fn planner_rejects_source_variadic_actual_count_adaptation() {
-        let source = signature(
+    fn planner_counts_forwarded_variadics_only_by_value() {
+        let mut source = signature(
             vec![("values".to_string(), PhpType::Mixed)],
             Some("values".to_string()),
         );
@@ -1402,6 +1422,9 @@ mod tests {
         physical.defaults.insert(0, None);
         physical.ref_params.insert(0, false);
         physical.declared_params.insert(0, false);
+        assert_eq!(plan_method_abi(&source, &physical), Ok(MethodAbiPlan::OptionalDefaults));
+        source.ref_params[0] = true;
+        physical.ref_params[1] = true;
         assert!(plan_method_abi(&source, &physical)
             .unwrap_err()
             .contains("actual-count"));

@@ -69,14 +69,10 @@ pub(in crate::codegen) fn emit_static_closure_descriptor(
         class.trim_start_matches('\\').to_string(),
         super::core_builtins::closure_call_type(closure),
     ));
+    // Two literals of one line share their PHP name; the symbol keeps their reflection rows apart.
+    invocation.aux_name = Some(closure.name.trim_start_matches('\\').to_string());
     let php_name = match php_source {
-        Some(source) => {
-            invocation.aux_name = Some(format!(
-                "{}:{}:{}",
-                source.start_line, source.end_line, source.file
-            ));
-            source.name
-        }
+        Some(source) => source.name,
         None => closure
             .display_name
             .clone()

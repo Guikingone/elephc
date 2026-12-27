@@ -538,6 +538,8 @@ fn lower_instruction_by_op(
         Op::ReflWord => objects::lower_refl_word(ctx, &inst),
         Op::ReflPoolStr => objects::lower_refl_pool_str(ctx, &inst),
         Op::ReflCallableName => objects::lower_refl_callable_name(ctx, &inst),
+        Op::ReflClosureKey => objects::lower_refl_closure_key(ctx, &inst),
+        Op::ReflClosureUses => objects::lower_refl_closure_uses(ctx, &inst),
         Op::ReflClosureThis => objects::lower_refl_closure_this(ctx, &inst),
         Op::ReflAt => objects::lower_refl_at(ctx, &inst),
         Op::ObjectHandleReserve | Op::ObjectHandlePend | Op::ObjectHandleUnpend => {

@@ -1062,7 +1062,17 @@ fn function_constructor() -> ClassMethod {
             // (symfony/dependency-injection's `ServicesBundle::loadExtension()` configurators).
             s_if(
                 e_call("str_starts_with", vec![e_var("shown"), e_str("{closure")]),
-                vec![s_assign("cut", e_bool(false))],
+                vec![
+                    s_assign("cut", e_bool(false)),
+                    // Closures of one line share that name; the compiled symbol tells them apart.
+                    s_assign("symbol", e_call("__elephc_refl_closure_key", vec![e_var("function")])),
+                    s_if(
+                        e_binop(e_var("symbol"), BinOp::StrictNotEq, e_str("")),
+                        vec![s_assign("key", e_call("strtolower", vec![e_var("symbol")]))],
+                        vec![],
+                        None,
+                    ),
+                ],
                 vec![],
                 None,
             ),
@@ -1134,6 +1144,7 @@ fn function_constructor() -> ClassMethod {
         ("__is_generator", member_flag::GENERATOR),
         ("__returns_reference", member_flag::RETURNS_REFERENCE),
         ("__is_closure", member_flag::CLOSURE),
+        ("__is_static", member_flag::STATIC),
     ] {
         fill.push(s_prop_assign(e_this(), property, flag_set(bit)));
     }
@@ -1274,6 +1285,10 @@ pub(super) fn apply_function_table(class: &mut FlattenedClass) {
     class.methods.push(invoke_shape_method());
     class.methods.push(invoke_type_method());
     replace_body(class, "isClosure", vec![s_return(e_this_prop("__is_closure"))]);
+    class
+        .properties
+        .push(builtin_property("__is_static", Visibility::Private, Some(TypeExpr::Bool), bool_lit(false)));
+    replace_body(class, "isStatic", vec![s_return(e_this_prop("__is_static"))]);
     class.properties.push(builtin_property(
         "__callable_name",
         Visibility::Private,
@@ -1301,6 +1316,12 @@ pub(super) fn apply_function_table(class: &mut FlattenedClass) {
             vec![e_this_prop("__callable")],
         ))],
     );
+    for method in ["getClosureUsedVariables", "getStaticVariables"] {
+        replace_body(class, method, vec![s_return(e_call(
+            "__elephc_refl_closure_uses",
+            vec![e_this_prop("__callable")],
+        ))]);
+    }
     for method in ["getClosureScopeClass", "getClosureCalledClass"] {
         replace_body(class, method, closure_class_body());
     }

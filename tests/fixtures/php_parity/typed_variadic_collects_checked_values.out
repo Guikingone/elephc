@@ -1,0 +1,25 @@
+6
+f(): Argument #2 must be of type Shape, Other given
+f(): Argument #1 must be of type Shape, string given
+f(): Argument #1 must be of type Shape, null given
+2
+o(): Argument #2 must be of type ?Shape, Other given
+8
+g(): Argument #2 must be of type int, string given
+h(): Argument #3 must be of type int, string given
+h(): Argument #3 must be of type int, null given
+M::__construct(): Argument #2 must be of type Shape, int given
+a|5
+M::s(): Argument #2 must be of type string, array given
+0c
+2
+0c
+M::i(): Argument #2 must be of type array, int given
+f(): Argument #1 must be of type Shape, Other given
+6
+f(): Argument #1 must be of type Shape, Other given
+f(): Argument #3 must be of type Shape, int given
+2
+u(): Argument #2 must be of type Shape|int, Other given
+2
+q(): Argument #3 must be of type object, int given

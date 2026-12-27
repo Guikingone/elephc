@@ -245,6 +245,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     callables::emit_closure_set_scope(emitter);
     callables::emit_callable_closure_copy(emitter);
     callables::emit_callable_closure_from_owned(emitter);
+    callables::emit_closure_used_variables(emitter);
 
     // System runtime functions
     system::emit_build_argv(emitter);

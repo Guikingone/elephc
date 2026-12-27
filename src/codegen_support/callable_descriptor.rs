@@ -78,6 +78,10 @@ pub(crate) const CALLABLE_SIG_DECL_SITE_OFFSET: usize = 112;
 pub(crate) const CALLABLE_DESC_ENVIRONMENT_OFFSET: usize = 40;
 #[allow(dead_code)]
 pub(crate) const CALLABLE_DESC_INVOCATION_OFFSET: usize = 48;
+/// Byte offset, inside the invocation record, of a closure literal's compiled symbol, or 0.
+pub(crate) const CALLABLE_INVOCATION_AUX_OFFSET: usize = 40;
+/// Byte length of the symbol at [`CALLABLE_INVOCATION_AUX_OFFSET`].
+pub(crate) const CALLABLE_INVOCATION_AUX_LEN_OFFSET: usize = 48;
 /// Byte offset, inside the invocation record, of the callee's backtrace description
 /// (`{function, class, call type}` string pairs, as `__rt_backtrace_frame_hash` reads them), or 0.
 pub(crate) const CALLABLE_INVOCATION_FRAME_INFO_OFFSET: usize = 64;
@@ -91,7 +95,7 @@ pub(crate) const CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET: usize = CALLABLE_DESC_STA
 const CALLABLE_DESC_VARIADIC_NONE: u64 = u64::MAX;
 
 /// Inline scalar pairs own no heap child, unlike the boxed Mixed binding tag 7.
-const CALLABLE_BINDING_TAG_TAGGED_SCALAR: u64 = 16;
+pub(crate) const CALLABLE_BINDING_TAG_TAGGED_SCALAR: u64 = 16;
 
 const CALLABLE_DESC_DEFAULT_NONE: u64 = 0;
 const CALLABLE_DESC_DEFAULT_INT: u64 = 1;

@@ -573,7 +573,10 @@ pub(super) fn collect_function_members(
             None => public_names.get(symbol).cloned().unwrap_or_else(|| symbol.to_string()),
         };
         let metadata = reflection_function_owner_metadata(ctx, function)?;
-        let key_name = php_symbol_key(&name);
+        // Closures of one line share their PHP name, so a closure's row answers to its symbol,
+        // and the first one also to the name.
+        let shared_name = is_closure.then(|| php_symbol_key(&name));
+        let key_name = if is_closure { php_symbol_key(symbol) } else { php_symbol_key(&name) };
         // The live variant of a name is known at run time only; the first row answers for it.
         if tables.has_function(&key_name) {
             continue;
@@ -591,7 +594,10 @@ pub(super) fn collect_function_members(
             constant_value: None,
             backing_value: None,
             is_enum_case: false,
-            flags: ReflectionMemberFlags::default(),
+            flags: ReflectionMemberFlags {
+                is_static: is_closure && function.flags.is_static,
+                ..ReflectionMemberFlags::default()
+            },
             modifiers: 0,
             type_metadata: metadata.type_metadata.clone(),
             default_value: None,
@@ -604,6 +610,9 @@ pub(super) fn collect_function_members(
             parameters: metadata.parameter_members.clone(),
         };
         tables.add_function(ctx, &key_name, &listed, is_closure, false, location)?;
+        if let Some(shared) = shared_name.filter(|shared| !tables.has_function(shared)) {
+            tables.alias_function(&key_name, &shared);
+        }
     }
     for name in builtin_names {
         let key_name = php_symbol_key(name);
@@ -643,6 +652,15 @@ impl MemberTables {
     fn has_function(&self, key_name: &str) -> bool {
         self.identities
             .contains_key(&(member_kind::FUNCTION, String::new(), key_name.to_string()))
+    }
+
+    /// Makes the registered function row of `key_name` answer to `alias` too.
+    fn alias_function(&mut self, key_name: &str, alias: &str) {
+        let identity = |name: &str| (member_kind::FUNCTION, String::new(), name.to_string());
+        if let Some(&position) = self.identities.get(&identity(key_name)) {
+            self.identities.insert(identity(alias), position);
+            self.aliases.push((member_key(member_kind::FUNCTION, "", alias), position));
+        }
     }
 
     /// Registers one function (or closure) row with its parameter rows.
@@ -746,6 +764,7 @@ fn function_row(
         (listed.returns_reference, member_flag::RETURNS_REFERENCE),
         (is_closure, member_flag::CLOSURE),
         (is_internal, member_flag::INTERNAL),
+        (listed.flags.is_static, member_flag::STATIC),
     ] {
         if condition {
             flags |= bit;
