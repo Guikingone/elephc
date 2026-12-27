@@ -166,6 +166,13 @@ pub(in crate::syntax::parser::stmt) fn try_parse_postfix_assignment(
     if op != AssignmentOperator::Assign && !can_replay_assignment_target(&lhs_expr) {
         return lower_effectful_postfix_assignment(lhs_expr, op, rhs, span).map(Some);
     }
+    // Settles its own object, name and value, in php's order.
+    let lhs_expr = match lhs_expr.kind {
+        ExprKind::DynamicPropertyAccess { object, property } if is_append => {
+            return Ok(Some(dynamic_property_append(*object, *property, rhs, span)));
+        }
+        kind => Expr::new(kind, lhs_expr.span),
+    };
     // A compound write reads its element at store time too, so a right-hand side that
     // reassigns a plain-variable index decides which element is READ as well as which is
     // written: `$c = [10, 20]; $k = 0; $c[$k] += ($k = 1);` leaves `[10, 21]` in PHP. The
@@ -225,13 +232,6 @@ pub(in crate::syntax::parser::stmt) fn try_parse_postfix_assignment(
                     span,
                 )
                 .map(Some);
-            }
-            ExprKind::DynamicPropertyAccess { object, property }
-                if matches!(object.kind, ExprKind::This | ExprKind::Variable(_)) =>
-            {
-                return dynamic_property_append(*object, *property, rhs, span)
-                    .map(Some)
-                    .ok_or_else(|| CompileError::new(span, "Invalid assignment target"));
             }
             // `$this[] = $v` inside an `ArrayAccess` class is php's `$this->offsetSet(null, $v)`
             // (psysh's Hoa `ProtocolNode`).
@@ -457,10 +457,9 @@ fn bound_through_hidden_local(
 /// properties, the second as an `if`.
 ///
 /// Laravel's `Query\Builder::orderBy()` is `$this->{$this->unions ? 'unionOrders' : 'orders'}[] =
-/// [...]`; refusing it sent the whole query builder to the interpreter. A name the parser cannot
-/// see is still refused here: a read-append-write through a runtime name would store a boxed
-/// array into a property the checker refined, which the backend can only reject at run time.
-fn dynamic_property_append(object: Expr, property: Expr, value: Expr, span: Span) -> Option<Stmt> {
+/// [...]`; refusing it sent the whole query builder to the interpreter. Any other name goes through
+/// `runtime_named_property_append`.
+pub(super) fn dynamic_property_append(object: Expr, property: Expr, value: Expr, span: Span) -> Stmt {
     let push = |name: &str, value: Expr| {
         Stmt::new(
             StmtKind::PropertyArrayPush {
@@ -472,19 +471,23 @@ fn dynamic_property_append(object: Expr, property: Expr, value: Expr, span: Span
         )
     };
     match property.kind {
-        ExprKind::StringLiteral(name) => Some(push(&name, value)),
-        ExprKind::Ternary { condition, then_expr, else_expr } => {
+        ExprKind::StringLiteral(name) => push(&name, value),
+        ExprKind::Ternary { condition, then_expr, else_expr }
+            if matches!(object.kind, ExprKind::This | ExprKind::Variable(_))
+                && matches!(then_expr.kind, ExprKind::StringLiteral(_))
+                && matches!(else_expr.kind, ExprKind::StringLiteral(_)) =>
+        {
             let (ExprKind::StringLiteral(then_name), ExprKind::StringLiteral(else_name)) =
                 (&then_expr.kind, &else_expr.kind)
             else {
-                return None;
+                unreachable!("both names are literals")
             };
             // The value is evaluated once, after the condition, as php does.
             let temp = crate::syntax::names::generated_local_name(&format!("__elephc_dynprop_value_{}_{}", span.line, span.col));
             let temp_var = Expr::new(ExprKind::Variable(temp.clone()), span);
             let cond_temp = crate::syntax::names::generated_local_name(&format!("__elephc_dynprop_cond_{}_{}", span.line, span.col));
             let cond_var = Expr::new(ExprKind::Variable(cond_temp.clone()), span);
-            Some(Stmt::new(
+            Stmt::new(
                 StmtKind::Synthetic(vec![
                     Stmt::new(StmtKind::Assign { name: cond_temp, value: *condition }, span),
                     Stmt::new(StmtKind::Assign { name: temp, value }, span),
@@ -499,10 +502,72 @@ fn dynamic_property_append(object: Expr, property: Expr, value: Expr, span: Span
                     ),
                 ]),
                 span,
-            ))
+            )
         }
-        _ => None,
+        _ => runtime_named_property_append(object, property, value, span),
     }
+}
+
+/// Lowers `$object->{expr}[] = $value` for a name known only at run time: the object, the name and
+/// the value are settled once in php's order, then the property is read (a missing one is an empty
+/// container), appended to and written back.
+fn runtime_named_property_append(object: Expr, property: Expr, value: Expr, span: Span) -> Stmt {
+    let variable = |role: &str| {
+        let name = crate::syntax::names::generated_local_name(&format!(
+            "__elephc_dynprop_{role}_{}_{}", span.line, span.col
+        ));
+        (name.clone(), Expr::new(ExprKind::Variable(name), span))
+    };
+    let mut statements = Vec::new();
+    let mut settle = |role: &str, value: Expr| {
+        let (name, read) = variable(role);
+        statements.push(Stmt::new(StmtKind::Assign { name, value }, span));
+        read
+    };
+    let object = match object.kind {
+        ExprKind::This | ExprKind::Variable(_) => object,
+        _ => settle("object", object),
+    };
+    let property = settle("name", property);
+    let value = settle("value", value);
+    let target = Expr::new(
+        ExprKind::DynamicPropertyAccess { object: Box::new(object.clone()), property: Box::new(property.clone()) },
+        span,
+    );
+    let (bucket, bucket_read) = variable("bucket");
+    statements.push(Stmt::new(
+        StmtKind::Assign {
+            name: bucket.clone(),
+            value: Expr::new(
+                ExprKind::NullCoalesce {
+                    value: Box::new(target),
+                    default: Box::new(Expr::new(ExprKind::Null, span)),
+                },
+                span,
+            ),
+        },
+        span,
+    ));
+    statements.push(Stmt::new(StmtKind::ArrayPush { array: bucket, value }, span));
+    statements.push(Stmt::new(dynamic_property_store(object, property, bucket_read, span), span));
+    Stmt::new(StmtKind::Synthetic(statements), span)
+}
+
+/// Builds `$object->{property} = value` as a statement.
+pub(super) fn dynamic_property_store(object: Expr, property: Expr, value: Expr, span: Span) -> StmtKind {
+    StmtKind::ExprStmt(Expr::new(
+        ExprKind::Assignment {
+            target: Box::new(Expr::new(
+                ExprKind::DynamicPropertyAccess { object: Box::new(object), property: Box::new(property) },
+                span,
+            )),
+            value: Box::new(value),
+            result_target: None,
+            prelude: Vec::new(),
+            conditional_value_temp: None,
+        },
+        span,
+    ))
 }
 
 /// Builds the store of an already-parsed complex reference assignment.
@@ -981,6 +1046,9 @@ pub fn assignment_target_store_stmt(
                 value,
             }),
         },
+        ExprKind::DynamicPropertyAccess { object, property } => {
+            Ok(dynamic_property_store(*object, *property, value, span))
+        }
         _ => Err(CompileError::new(span, "Invalid assignment target")),
     }
 }
@@ -1009,6 +1077,9 @@ pub(crate) fn assignment_target_append_stmt(
         {
             let ExprKind::StringLiteral(property) = property.kind else { unreachable!() };
             StmtKind::PropertyArrayPush { object, property, value }
+        }
+        ExprKind::DynamicPropertyAccess { object, property } => {
+            return Ok(dynamic_property_append(*object, *property, value, span));
         }
         ExprKind::StaticPropertyAccess { receiver, property } => {
             StmtKind::StaticPropertyArrayPush {

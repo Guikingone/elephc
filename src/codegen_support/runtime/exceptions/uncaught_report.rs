@@ -52,8 +52,10 @@
 //!   trace frame. `#<count> {main}` closes the block. Programs without a `throw` carry no readers
 //!   (the prologue publishes `0`), so only `#0 {main}` is printed for them.
 //!
-//!   The walk happens at REPORT time, not at construction time as in PHP, so every exception of a
-//!   chain prints the frames live at the uncaught throw. That is exact for the usual case
+//!   A Throwable that recorded its trace when it was created prints that one instead
+//!   (`super::recorded_trace`); every module with a generator, a fiber or a destructor records.
+//!   Otherwise the walk happens at REPORT time, not at construction time as in PHP, so every
+//!   exception of a chain prints the frames live at the uncaught throw. That is exact for the usual case
 //!   (constructed and thrown in the same call chain) and diverges for a previous exception built
 //!   in a callee that has since returned, because the activation chain no longer holds those
 //!   frames. Internal-function frames (`#0 [internal function]: ...`, `intdiv(1, 0)`) have no
@@ -144,26 +146,58 @@ const UNCAUGHT_FALLBACK_LEN: usize = 32;
 /// status a script sees would depend on which kind of exception went unhandled.
 pub(crate) const UNCAUGHT_EXIT_STATUS: u32 = 255;
 
+/// Emits `__rt_report_after_unwinding`: takes the rendered report out of the capture buffer,
+/// unwinds the abandoned frames (php destroys their locals first), drains the output buffers and
+/// writes the report where `display_errors` says.
+///
+/// An exception escaping `__debugInfo()` ends in php's own fatal error, which runs no destructor
+/// of the abandoned frames: that flavour is written without unwinding.
+fn emit_report_after_unwinding(emitter: &mut Emitter) {
+    let (pointer, length) = abi::string_result_regs(emitter);
+    let mode = abi::temp_int_reg(emitter.target);
+    emitter.blank();
+    emitter.comment("--- runtime: report_after_unwinding ---");
+    emitter.label_global("__rt_report_after_unwinding");
+    abi::emit_frame_prologue(emitter, 32);
+    abi::emit_call_label(emitter, "__rt_pr_finish");
+    abi::store_at_offset(emitter, pointer, 8);
+    abi::store_at_offset(emitter, length, 16);
+    abi::emit_load_symbol_to_reg(emitter, mode, "_uncaught_report_mode", 0);
+    abi::emit_branch_if_zero_wide(emitter, mode, "__rt_report_after_unwinding_unwind");
+    abi::emit_jump(emitter, "__rt_report_after_unwinding_write");
+    emitter.label("__rt_report_after_unwinding_unwind");
+    super::emit_unwind_to_main(emitter);
+    abi::emit_store_zero_to_symbol(emitter, "_concat_off", 0);
+    emitter.label("__rt_report_after_unwinding_write");
+    abi::emit_call_label(emitter, "__rt_ob_flush_all");
+    abi::load_at_offset(emitter, pointer, 8);
+    abi::load_at_offset(emitter, length, 16);
+    abi::emit_call_label(emitter, "__rt_fatal_capture_write");
+    abi::emit_frame_restore(emitter, 32);
+    abi::emit_return(emitter);
+}
+
 /// Emits `__rt_report_uncaught_exception` and its helpers; the report never returns.
 pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
     if emitter.target.arch == Arch::X86_64 {
         emit_report_uncaught_exception_x86_64(emitter);
         return;
     }
+    emit_report_after_unwinding(emitter);
 
     emitter.blank();
     emitter.comment("--- runtime: report_uncaught_exception ---");
     emitter.label_global("__rt_report_uncaught_exception");
 
-    // Drain still-active output buffers FIRST. PHP writes this report through the same output
-    // path as `echo`, so buffered text precedes it; this helper used to exit without flushing,
-    // which discarded every byte a program had buffered -- `ob_start(); echo "x"; throw ...` printed
-    // nothing at all on stdout. Nothing is live yet at the entry, so the call costs no spill.
+    // php destroys the locals of the abandoned frames before it writes the report, so what their
+    // destructors print comes first. The frames are what the stack trace is read from, so the
+    // report is rendered into the capture buffer now and written by `__rt_report_after_unwinding`,
+    // which also drains the output buffers: buffered text precedes the report.
     emitter.instruction("mov x10, #0");                                         // zero clears the capture flags below
     abi::emit_store_reg_to_symbol(emitter, "x10", "_print_r_mode", 0);          // an escaping exception abandons a print_r(..., true) capture: the report must reach stdout
     abi::emit_store_reg_to_symbol(emitter, "x10", "_ob_in_handler", 0);         // and output produced inside an ob_start() handler is no longer discarded
-    emitter.instruction("bl __rt_ob_flush_all");                                // drain every open output buffer before the report is written
-    emitter.instruction("bl __rt_fatal_capture_begin");                         // display_errors=stderr or off: render the report into the capture buffer
+    emitter.instruction("bl __rt_uncaught_unwind_recorded");                    // recorded traces need no live frame: destroy the abandoned locals now, as php does
+    emitter.instruction("bl __rt_fatal_capture_start");                         // render the report into the capture buffer, while the frames are live otherwise
 
     abi::emit_load_symbol_to_reg(emitter, "x10", "_uncaught_report_mode", 0);
     abi::emit_load_symbol_to_reg(emitter, "x9", "_exc_value", 0);
@@ -222,7 +256,7 @@ pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
     emitter.instruction("cbz x10, __rt_uncaught_exit");                         // ordinary uncaught exception: the report is complete
     emitter.instruction("bl __rt_debuginfo_fatal_text");                        // PHP follows the warning with the `__debuginfo() must return an array` fatal
     emitter.label("__rt_uncaught_exit");
-    emitter.instruction("bl __rt_fatal_capture_end");                           // route a captured report: stderr or nowhere
+    emitter.instruction("bl __rt_report_after_unwinding");                      // destroy the abandoned locals, then write the report where display_errors says
     // php-src still calls the shutdown functions after an uncaught exception; one that throws
     // while they run lands here again, and the run in progress then skips the rest.
     // The report is complete: what a shutdown function prints is ordinary output again,
@@ -231,7 +265,7 @@ pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
     // php destructs every live object after an uncaught exception, once the report and the shutdown
     // functions are done (`php -n`: both a variable's object and a cycle member run `__destruct`).
     abi::emit_store_zero_to_symbol(emitter, "_exc_value", 0);                   // the reported Throwable is dropped so the walk sees a clean exception state
-    emitter.instruction("bl __rt_shutdown_call_destructors");                   // run every pending destructor in handle order
+    emitter.instruction("bl __rt_shutdown_destruct");                           // run every pending destructor in handle order
     emitter.instruction("bl __rt_ob_flush_all");                                // drain buffers a shutdown function or destructor opened
     emitter.instruction(&format!("mov x0, #{}", UNCAUGHT_EXIT_STATUS));         // the exit hooks are told the exit status (transaction monitoring counts the run failed)
     emitter.instruction("bl __rt_run_exit_hook");                               // shut hosted PHP extensions down (RSHUTDOWN, MSHUTDOWN)
@@ -397,6 +431,9 @@ pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
     abi::emit_symbol_address(emitter, "x0", "_uncaught_exc_stack_trace");
     emitter.instruction(&format!("mov x1, #{}", UNCAUGHT_STACK_TRACE_LEN));     // "\nStack trace:\n"
     emitter.instruction("bl __rt_stdout_write");                                // open the trace block
+    emitter.instruction("mov x0, x19");                                         // the frames this exception recorded at its creation
+    emitter.instruction("bl __rt_uncaught_write_recorded_trace");               // x0 = 1 when they were written, {main} included
+    emitter.instruction("cbnz x0, __rt_uncaught_trace_done");                   // the block is complete
     emitter.instruction("mov x0, #0");                                          // a synthetic builtin frame takes index 0
     emitter.instruction("bl __rt_uncaught_write_internal_frame");               // x0 = 1 when a builtin frame was printed
     emitter.instruction("bl __rt_uncaught_write_trace");                        // one `#n file(line): call(args)` line per live frame; x0 = frame count
@@ -412,6 +449,7 @@ pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
     abi::emit_symbol_address(emitter, "x0", "_uncaught_exc_main");
     emitter.instruction(&format!("mov x1, #{}", UNCAUGHT_MAIN_LEN));            // " {main}"
     emitter.instruction("bl __rt_stdout_write");                                // the pseudo-frame every PHP trace ends with
+    emitter.label("__rt_uncaught_trace_done");
     emitter.instruction("ldr x19, [sp]");                                       // restore the caller's callee-saved register
     emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore frame pointer and return address
     emitter.instruction("add sp, sp, #32");                                     // release the frame
@@ -607,10 +645,10 @@ pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
     emitter.instruction("sub sp, sp, #16");                                     // reserve the linkage frame
     emitter.instruction("stp x29, x30, [sp]");                                  // save frame pointer and return address for the helper calls
     emitter.instruction("mov x29, sp");                                         // establish the frame pointer
-    emitter.instruction("bl __rt_ob_flush_all");                                // drain every open output buffer before the fatal is written
-    emitter.instruction("bl __rt_fatal_capture_begin");                         // display_errors=stderr or off: render the fatal into the capture buffer
+    abi::emit_store_imm_to_symbol(emitter, "_uncaught_report_mode", 0, 1);      // a fatal error runs no destructor of the abandoned frames
+    emitter.instruction("bl __rt_fatal_capture_start");                         // render the fatal into the capture buffer
     emitter.instruction("bl __rt_debuginfo_fatal_text");                        // the fatal line with its location
-    emitter.instruction("bl __rt_fatal_capture_end");                           // route a captured fatal: stderr or nowhere
+    emitter.instruction("bl __rt_report_after_unwinding");                      // write it where display_errors says, after the buffered output
     abi::emit_shutdown_functions_call(emitter, false);
     emitter.instruction("bl __rt_ob_flush_all");                                // drain buffers a shutdown function opened
     emitter.instruction(&format!("mov x0, #{}", UNCAUGHT_EXIT_STATUS));         // the exit hooks are told the exit status (transaction monitoring counts the run failed)
@@ -683,6 +721,8 @@ pub fn emit_report_uncaught_exception(emitter: &mut Emitter) {
 
 /// Emits `__rt_report_uncaught_exception` and its helpers for Linux x86_64 (System V AMD64).
 fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
+    emit_report_after_unwinding(emitter);
+
     emitter.blank();
     emitter.comment("--- runtime: report_uncaught_exception ---");
     emitter.label_global("__rt_report_uncaught_exception");
@@ -693,8 +733,8 @@ fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
     emitter.instruction("xor r10d, r10d");                                      // zero clears the capture flags below
     abi::emit_store_reg_to_symbol(emitter, "r10", "_print_r_mode", 0);          // an escaping exception abandons a print_r(..., true) capture: the report must reach stdout
     abi::emit_store_reg_to_symbol(emitter, "r10", "_ob_in_handler", 0);         // and output produced inside an ob_start() handler is no longer discarded
-    emitter.instruction("call __rt_ob_flush_all");                              // drain every open output buffer before the report is written
-    emitter.instruction("call __rt_fatal_capture_begin");                       // display_errors=stderr or off: render the report into the capture buffer
+    emitter.instruction("call __rt_uncaught_unwind_recorded");                  // recorded traces need no live frame: destroy the abandoned locals now, as php does
+    emitter.instruction("call __rt_fatal_capture_start");                       // render the report into the capture buffer, while the frames are live otherwise
 
     abi::emit_load_symbol_to_reg(emitter, "r10", "_uncaught_report_mode", 0);
     abi::emit_load_symbol_to_reg(emitter, "r8", "_exc_value", 0);
@@ -756,7 +796,8 @@ fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jz __rt_uncaught_exit");                               // ordinary uncaught exception: the report is complete
     emitter.instruction("call __rt_debuginfo_fatal_text");                      // PHP follows the warning with the `__debuginfo() must return an array` fatal
     emitter.label("__rt_uncaught_exit");
-    emitter.instruction("call __rt_fatal_capture_end");                         // route a captured report: stderr or nowhere
+    emitter.instruction("and rsp, -16");                                        // the fallback jumps here before any frame exists
+    emitter.instruction("call __rt_report_after_unwinding");                    // destroy the abandoned locals, then write the report where display_errors says
     // php-src still calls the shutdown functions after an uncaught exception; one that throws
     // while they run lands here again, and the run in progress then skips the rest.
     emitter.instruction("and rsp, -16");                                        // align the stack for the runtime calls (this path never returns)
@@ -768,7 +809,7 @@ fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
     // php destructs every live object after an uncaught exception, once the report and the shutdown
     // functions are done (`php -n`: both a variable's object and a cycle member run `__destruct`).
     abi::emit_store_zero_to_symbol(emitter, "_exc_value", 0);                   // the reported Throwable is dropped so the walk sees a clean exception state
-    emitter.instruction("call __rt_shutdown_call_destructors");                 // run every pending destructor in handle order
+    emitter.instruction("call __rt_shutdown_destruct");                         // run every pending destructor in handle order
     emitter.instruction("call __rt_ob_flush_all");                              // drain buffers a shutdown function or destructor opened
     emitter.instruction(&format!("mov edi, {}", UNCAUGHT_EXIT_STATUS));         // the exit hooks are told the exit status (transaction monitoring counts the run failed)
     emitter.instruction("call __rt_run_exit_hook");                             // shut hosted PHP extensions down (RSHUTDOWN, MSHUTDOWN)
@@ -947,6 +988,10 @@ fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
     abi::emit_symbol_address(emitter, "rdi", "_uncaught_exc_stack_trace");
     emitter.instruction(&format!("mov esi, {}", UNCAUGHT_STACK_TRACE_LEN));     // "\nStack trace:\n"
     emitter.instruction("call __rt_stdout_write");                              // open the trace block
+    emitter.instruction("mov rax, r12");                                        // the frames this exception recorded at its creation
+    emitter.instruction("call __rt_uncaught_write_recorded_trace");             // rax = 1 when they were written, {main} included
+    emitter.instruction("test rax, rax");                                       // was the block written?
+    emitter.instruction("jnz __rt_uncaught_trace_done");                        // it is complete
     emitter.instruction("xor eax, eax");                                        // a synthetic builtin frame takes index 0
     emitter.instruction("call __rt_uncaught_write_internal_frame");             // rax = 1 when a builtin frame was printed
     emitter.instruction("call __rt_uncaught_write_trace");                      // one `#n file(line): call(args)` line per live frame; rax = frame count
@@ -962,6 +1007,7 @@ fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
     abi::emit_symbol_address(emitter, "rdi", "_uncaught_exc_main");
     emitter.instruction(&format!("mov esi, {}", UNCAUGHT_MAIN_LEN));            // " {main}"
     emitter.instruction("call __rt_stdout_write");                              // the pseudo-frame every PHP trace ends with
+    emitter.label("__rt_uncaught_trace_done");
     emitter.instruction("pop r13");                                             // restore the caller's callee-saved register
     emitter.instruction("pop r12");                                             // restore the caller's callee-saved register
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer
@@ -1155,10 +1201,10 @@ fn emit_report_uncaught_exception_x86_64(emitter: &mut Emitter) {
     emitter.instruction("xor r10d, r10d");                                      // zero clears the capture flags below
     abi::emit_store_reg_to_symbol(emitter, "r10", "_print_r_mode", 0);          // the fatal abandons a print_r(..., true) capture: it must reach stdout
     abi::emit_store_reg_to_symbol(emitter, "r10", "_ob_in_handler", 0);         // and output produced inside an ob_start() handler is no longer discarded
-    emitter.instruction("call __rt_ob_flush_all");                              // drain every open output buffer before the fatal is written
-    emitter.instruction("call __rt_fatal_capture_begin");                       // display_errors=stderr or off: render the fatal into the capture buffer
+    abi::emit_store_imm_to_symbol(emitter, "_uncaught_report_mode", 0, 1);      // a fatal error runs no destructor of the abandoned frames
+    emitter.instruction("call __rt_fatal_capture_start");                       // render the fatal into the capture buffer
     emitter.instruction("call __rt_debuginfo_fatal_text");                      // the fatal line with its location
-    emitter.instruction("call __rt_fatal_capture_end");                         // route a captured fatal: stderr or nowhere
+    emitter.instruction("call __rt_report_after_unwinding");                    // write it where display_errors says, after the buffered output
     abi::emit_shutdown_functions_call(emitter, false);
     emitter.instruction("call __rt_ob_flush_all");                              // drain buffers a shutdown function opened
     emitter.instruction(&format!("mov edi, {}", UNCAUGHT_EXIT_STATUS));         // the exit hooks are told the exit status (transaction monitoring counts the run failed)

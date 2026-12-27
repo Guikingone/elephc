@@ -54,7 +54,7 @@ use std::path::Path;
 use crate::parser::ast::{BinOp, CastType, Program, Stmt, StmtKind, TypeExpr};
 use crate::prelude_prune::usage;
 use crate::synthetic_class::{
-    e_array, e_array_assoc, e_binop, e_bool, e_call, e_cast, e_const, e_index, e_int, e_null,
+    engine_call, e_array, e_array_assoc, e_binop, e_bool, e_call, e_cast, e_const, e_index, e_int, e_null,
     e_spread, e_str, e_var, function, php_semantics_declarations, s_array_push, s_assign, s_expr, s_if,
     s_return, s_static, s_while, t_array, t_class, t_mixed, t_nullable,
 };
@@ -305,7 +305,7 @@ fn decl_fn_elephc_shutdown_function_state() -> Stmt {
                     s_assign("draining", e_bool(true)),
                     s_while(e_binop(e_call("count", vec![e_var("callbacks")]), BinOp::Gt, e_int(0)), vec![
                         s_assign("__elephc_shutdown_entry", e_cast(CastType::Array, e_call("array_shift", vec![e_var("callbacks")]))),
-                        s_expr(e_call("call_user_func_array", vec![e_index(e_var("__elephc_shutdown_entry"), e_int(0)), e_index(e_var("__elephc_shutdown_entry"), e_int(1))])),
+                        s_expr(engine_call(e_call("call_user_func_array", vec![e_index(e_var("__elephc_shutdown_entry"), e_int(0)), e_index(e_var("__elephc_shutdown_entry"), e_int(1))]))),
                     ]),
                     s_assign("draining", e_bool(false)),
                     s_return(e_null()),

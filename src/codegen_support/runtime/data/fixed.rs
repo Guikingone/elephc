@@ -555,6 +555,9 @@ pub(crate) fn emit_runtime_data_fixed(
     // callee's prologue copies both words into its activation (its frame's `file` and `line`) and
     // a diagnostic resolves them through `__rt_diag_resolve_site`. It starts at the zero record.
     out.push_str(".globl _php_site_none\n.p2align 3\n_php_site_none:\n    .quad 0\n    .quad 0\n");
+    // The site of a function the engine calls (an exception handler, a shutdown function, a final
+    // destructor): line -1, which a backtrace prints as `[internal function]`.
+    out.push_str(".globl _php_site_engine\n.p2align 3\n_php_site_engine:\n    .quad 0\n    .quad -1\n");
     let site = crate::codegen_support::abi::php_site_symbol(&target);
     out.push_str(&format!(".globl {site}\n.p2align 3\n{site}:\n    .quad _php_site_none\n"));
     // The call-site table of the mixed numeric helpers (see `emit_numeric_site_entry`) always
@@ -625,6 +628,14 @@ pub(crate) fn emit_runtime_data_fixed(
     // Variables the shutdown sole-owner walk released: php repeats that walk while the symbol
     // table keeps changing.
     out.push_str(&comm_directive("_shutdown_released", 8, target));
+    // The script's own shutdown destruction (code address) and the frame it reads, published by
+    // `main`'s prologue for the exits that leave from another frame.
+    out.push_str(&comm_directive("_main_shutdown_order", 8, target));
+    out.push_str(&comm_directive("_main_frame", 8, target));
+    // `__elephc_throwable_trace_string`, in a program whose Throwables record their trace.
+    out.push_str(&comm_directive("_throwable_trace_string_fn", 8, target));
+    // Set once the final destruction started: it never starts twice.
+    out.push_str(&comm_directive("_shutdown_destructing", 8, target));
     // Set by the shared owner-call helper when the bridge declined the call (the object's
     // interpreter class does not declare the method): the site then dispatches natively.
     out.push_str(&comm_directive("_eval_owner_miss", 8, target));

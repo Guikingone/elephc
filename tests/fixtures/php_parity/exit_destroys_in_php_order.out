@@ -1,0 +1,15 @@
+~local
+file __destruct
+shutdown
+~c
+[internal] __destruct
+~a
+[internal] __destruct
+~a.o
+[internal] __destruct
+~b
+[internal] __destruct
+~in array
+[internal] __destruct
+~static
+[internal] __destruct

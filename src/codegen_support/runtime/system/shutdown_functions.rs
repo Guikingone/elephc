@@ -157,6 +157,10 @@ fn emit_run(emitter: &mut Emitter) {
     a.store(t0, RUN_HANDLER);
     abi::emit_store_zero_to_symbol(a.e, "_exc_handler_top", 0);
 
+    a.note("-- the frames an exit or a fatal error abandoned are no callers of what runs next --");
+    a.call("__rt_main_activation");
+    abi::emit_store_reg_to_symbol(a.e, a.ret, "_exc_call_frame_top", 0);
+
     a.note("-- release an already reported exception so a later throw does not chain it --");
     let exception = a.ret;
     abi::emit_load_symbol_to_reg(a.e, exception, "_exc_value", 0);
@@ -182,6 +186,7 @@ fn emit_run(emitter: &mut Emitter) {
     let block = a.ret;
     a.mov(block, t0);
     a.call("__rt_heap_free_safe");
+    crate::codegen_support::runtime::exceptions::emit_publish_engine_site(a.e);
     let (descriptor, arguments, scope) = (a.arg(0), a.arg(1), a.arg(2));
     a.load(descriptor, RUN_DESCRIPTOR);
     a.load(arguments, RUN_ARGUMENTS);

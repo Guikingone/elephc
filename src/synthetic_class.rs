@@ -879,6 +879,12 @@ pub fn e_closure_call(var: &str, args: Vec<Expr>) -> Expr {
     )
 }
 
+/// Marks a call as made by the engine itself: the callee's frame has no file and no line.
+pub(crate) fn engine_call(mut call: Expr) -> Expr {
+    call.span = Span::engine_call();
+    call
+}
+
 /// `(callee)(<args>)` — calling an arbitrary callable expression.
 ///
 /// A distinct node from `e_call` (a named function) and `e_closure_call` (a variable): the

@@ -276,6 +276,15 @@ pub(super) fn emit_warning_dispatch(e: &mut Emitter) {
         abi::emit_jump(e, "__rt_warning_category_ready");
         e.label(next);
     }
+    // php escapes an internal function's text once, before any reader sees it.
+    if !e.phpext_output {
+        arg(e, 0, BUFFER);
+        arg(e, 1, LENGTH);
+        arg(e, 2, PREFIX);
+        abi::emit_call_label(e, "__rt_diag_escape_html");
+        save(e, BUFFER);
+        abi::emit_store_to_sp(e, if arm { "x1" } else { "rdx" }, LENGTH);
+    }
     abi::emit_load_symbol_to_reg(e, result, "_php_error_handler_callable", 0);
     abi::emit_branch_if_int_result_zero(e, "__rt_warning_default");
     abi::emit_load_symbol_to_reg(e, result, "_php_error_handler_mask", 0);
@@ -348,6 +357,7 @@ pub(super) fn emit_warning_dispatch(e: &mut Emitter) {
     super::arrays::emit_native_frame_owners(e, "__rt_gc_warning_frame_owners", &[ARGS, RESULT]);
     emit_reset(e);
     emit_error_report(e);
+    super::diag_html_escape::emit_diag_escape_html(e);
 }
 
 /// Records the diagnostic for `error_get_last()`.

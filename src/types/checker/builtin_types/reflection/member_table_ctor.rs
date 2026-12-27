@@ -1358,7 +1358,7 @@ fn invoke_type_method() -> ClassMethod {
 
 /// `getClosureScopeClass()`/`getClosureCalledClass()` from the callable's name: the class of a
 /// method callable (`K::m`), or the class a closure literal was written in
-/// (`{closure:Class::method():LINE}`). A function, a free closure, or a receiver whose class the
+/// (`{closure:Class::method():LINE}`, itself nested in as many closures). A function, a free closure, or a receiver whose class the
 /// descriptor did not record (`object::m`) has none.
 fn closure_class_body() -> Vec<Stmt> {
     let name = || e_this_prop("__callable_name");
@@ -1366,7 +1366,15 @@ fn closure_class_body() -> Vec<Stmt> {
         s_assign("owner", name()),
         s_if(
             e_call("str_starts_with", vec![name(), e_str("{closure:")]),
-            vec![s_assign("owner", e_call("substr", vec![name(), e_int(9)]))],
+            vec![s_assign("owner", e_call("substr", vec![
+                name(),
+                // The innermost location: a closure written in a closure repeats the prefix.
+                e_binop(
+                    e_cast(CastType::Int, e_call("strrpos", vec![name(), e_str("{closure:")])),
+                    BinOp::Add,
+                    e_int(9),
+                ),
+            ]))],
             vec![],
             None,
         ),

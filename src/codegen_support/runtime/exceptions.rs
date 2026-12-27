@@ -10,6 +10,8 @@
 
 mod boxed_owner;
 mod cleanup_frames;
+mod main_activation;
+mod recorded_trace;
 mod call_operand_owner;
 mod call_operand_records;
 mod cleanup_previous;
@@ -50,6 +52,9 @@ pub use include_frame::emit_include_frame_reader;
 pub use class_name_is_a::emit_class_name_is_a;
 pub use boxed_owner::emit_throwable_boxed_owners;
 pub use cleanup_frames::emit_exception_cleanup_frames;
+pub use main_activation::emit_main_activation;
+pub use recorded_trace::emit_recorded_trace;
+pub(crate) use main_activation::{emit_publish_engine_site, emit_unwind_to_main};
 pub use call_operand_owner::emit_cleanup_call_operand_owner;
 pub use call_operand_records::emit_call_operand_records;
 pub(crate) use protected::emit as emit_protected;

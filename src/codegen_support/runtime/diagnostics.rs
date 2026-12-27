@@ -741,101 +741,74 @@ fn emit_fatal_memory_limit(emitter: &mut Emitter) {
     }
 }
 
-/// Emits the display_errors routing for the multi-write fatal reports (the uncaught-exception
-/// report, whose trace frames are written by code that only knows the echo funnel).
+/// Emits the rendering and the display_errors routing of the multi-write fatal reports (the
+/// uncaught-exception report, whose trace frames are written by code that only knows the echo
+/// funnel).
 ///
-/// `__rt_fatal_capture_begin` redirects the echo funnel into the print_r capture buffer when the
-/// mode is stderr or off; `__rt_fatal_capture_end` writes what was captured to stderr (without the
-/// stdout framing newline) or drops it. In the stdout modes both are no-ops and the report goes
-/// through the funnel as it is.
+/// `__rt_fatal_capture_start` redirects the echo funnel into an empty print_r capture buffer; the
+/// report takes it out with `__rt_pr_finish`. `__rt_fatal_capture_write` takes that string pair
+/// and sends it through the echo funnel (display_errors on), to stderr without the stdout framing
+/// newline (`stderr`), or nowhere (off).
 fn emit_fatal_capture(emitter: &mut Emitter) {
     emitter.blank();
-    emitter.comment("--- runtime: fatal_capture_begin ---");
-    emitter.label_global("__rt_fatal_capture_begin");
-    match emitter.target.arch {
-        Arch::AArch64 => {
-            abi::emit_load_symbol_to_reg(emitter, "x9", "_rt_display_errors", 0);
-            emitter.instruction("cmp x9, #1");                                  // 1 displays on stdout; 0 (off) and 2 (stderr) capture
-            emitter.instruction("b.eq __rt_fatal_capture_begin_ret");           // the report goes through the funnel as it is
-            emitter.instruction("sub sp, sp, #16");                             // reserve the linkage frame
-            emitter.instruction("stp x29, x30, [sp]");                          // save frame pointer and return address
-            emitter.instruction("mov x29, sp");                                 // establish the frame pointer
-            emitter.instruction("bl __rt_pr_abort");                            // start from an empty capture buffer
-            emitter.instruction("mov x9, #1");                                  // print_r return mode: the funnel appends to the capture buffer
-            abi::emit_store_reg_to_symbol(emitter, "x9", "_print_r_mode", 0);
-            emitter.instruction("ldp x29, x30, [sp]");                          // restore frame pointer and return address
-            emitter.instruction("add sp, sp, #16");                             // release the linkage frame
-            emitter.label("__rt_fatal_capture_begin_ret");
-            emitter.instruction("ret");                                         // back to the report
-        }
-        Arch::X86_64 => {
-            abi::emit_load_symbol_to_reg(emitter, "r10", "_rt_display_errors", 0);
-            emitter.instruction("cmp r10, 1");                                  // 1 displays on stdout; 0 (off) and 2 (stderr) capture
-            emitter.instruction("je __rt_fatal_capture_begin_ret");             // the report goes through the funnel as it is
-            emitter.instruction("push rbp");                                    // preserve the caller frame pointer and align the stack
-            emitter.instruction("mov rbp, rsp");                                // establish the frame pointer
-            emitter.instruction("call __rt_pr_abort");                          // start from an empty capture buffer
-            emitter.instruction("mov r10d, 1");                                 // print_r return mode: the funnel appends to the capture buffer
-            abi::emit_store_reg_to_symbol(emitter, "r10", "_print_r_mode", 0);
-            emitter.instruction("pop rbp");                                     // restore the caller frame pointer
-            emitter.label("__rt_fatal_capture_begin_ret");
-            emitter.instruction("ret");                                         // back to the report
-        }
-    }
+    emitter.comment("--- runtime: fatal_capture_start ---");
+    emitter.label_global("__rt_fatal_capture_start");
+    abi::emit_frame_prologue(emitter, 16);
+    abi::emit_call_label(emitter, "__rt_pr_abort");                             // start from an empty capture buffer
+    abi::emit_store_imm_to_symbol(emitter, "_print_r_mode", 0, 1);              // print_r return mode: the funnel appends to the capture buffer
+    abi::emit_frame_restore(emitter, 16);
+    abi::emit_return(emitter);
 
     emitter.blank();
-    emitter.comment("--- runtime: fatal_capture_end ---");
-    emitter.label_global("__rt_fatal_capture_end");
+    emitter.comment("--- runtime: fatal_capture_write ---");
+    emitter.label_global("__rt_fatal_capture_write");
     match emitter.target.arch {
         Arch::AArch64 => {
-            abi::emit_load_symbol_to_reg(emitter, "x9", "_print_r_mode", 0);
-            emitter.instruction("cbz x9, __rt_fatal_capture_end_ret");          // nothing was redirected
-            emitter.instruction("mov x9, #0");                                  // the capture ends here
-            abi::emit_store_reg_to_symbol(emitter, "x9", "_print_r_mode", 0);
-            abi::emit_load_symbol_to_reg(emitter, "x9", "_rt_display_errors", 0);
-            emitter.instruction("cmp x9, #2");                                  // 2 = display_errors=stderr; 0 = off drops the report
-            emitter.instruction("b.ne __rt_fatal_capture_end_ret");             // off: display nothing
-            abi::emit_load_symbol_to_reg(emitter, "x1", "_print_r_ptr", 0);
-            abi::emit_load_symbol_to_reg(emitter, "x2", "_print_r_off", 0);
-            emitter.instruction("cbz x2, __rt_fatal_capture_end_ret");          // an empty report writes nothing
+            emitter.instruction("cbz x2, __rt_fatal_capture_write_ret");        // an empty report writes nothing
+            abi::emit_load_symbol_to_reg(emitter, "x10", "_rt_display_errors", 0);
+            emitter.instruction("cbz x10, __rt_fatal_capture_write_ret");       // off: display nothing
+            emitter.instruction("cmp x10, #2");                                 // display_errors=stderr?
+            emitter.instruction("b.eq __rt_fatal_capture_write_stderr");        // write past the output layer
+            emitter.instruction("mov x0, x1");                                  // the write funnel takes the pointer in x0
+            emitter.instruction("mov x1, x2");                                  // and the length in x1
+            emitter.instruction("b __rt_stdout_write");                         // the output layer, as for echo
+            emitter.label("__rt_fatal_capture_write_stderr");
             emitter.instruction("ldrb w9, [x1]");                               // first byte of the report
             emitter.instruction("cmp w9, #10");                                 // the stdout framing newline?
-            emitter.instruction("b.ne __rt_fatal_capture_end_write");           // an ordinary byte: write as is
+            emitter.instruction("b.ne __rt_fatal_capture_write_raw");           // an ordinary byte: write as is
             emitter.instruction("add x1, x1, #1");                              // php's stderr form has no leading blank line
             emitter.instruction("subs x2, x2, #1");                             // one byte fewer
-            emitter.instruction("b.eq __rt_fatal_capture_end_ret");             // nothing left to write
-            emitter.label("__rt_fatal_capture_end_write");
+            emitter.instruction("b.eq __rt_fatal_capture_write_ret");           // nothing left to write
+            emitter.label("__rt_fatal_capture_write_raw");
             emitter.instruction("mov x0, #2");                                  // fd = stderr
             emitter.syscall(4);
-            emitter.label("__rt_fatal_capture_end_ret");
-            emitter.instruction("ret");                                         // back to the report
         }
         Arch::X86_64 => {
-            abi::emit_load_symbol_to_reg(emitter, "r10", "_print_r_mode", 0);
-            emitter.instruction("test r10, r10");                               // was the report redirected into the capture buffer?
-            emitter.instruction("jz __rt_fatal_capture_end_ret");               // nothing was redirected
-            emitter.instruction("xor r10d, r10d");                              // the capture ends here
-            abi::emit_store_reg_to_symbol(emitter, "r10", "_print_r_mode", 0);
+            emitter.instruction("test rdx, rdx");                               // is there anything to write?
+            emitter.instruction("jz __rt_fatal_capture_write_ret");             // an empty report writes nothing
             abi::emit_load_symbol_to_reg(emitter, "r10", "_rt_display_errors", 0);
-            emitter.instruction("cmp r10, 2");                                  // 2 = display_errors=stderr; 0 = off drops the report
-            emitter.instruction("jne __rt_fatal_capture_end_ret");              // off: display nothing
-            abi::emit_load_symbol_to_reg(emitter, "rsi", "_print_r_ptr", 0);
-            abi::emit_load_symbol_to_reg(emitter, "rdx", "_print_r_off", 0);
-            emitter.instruction("test rdx, rdx");                               // an empty report writes nothing
-            emitter.instruction("jz __rt_fatal_capture_end_ret");               // nothing to write
+            emitter.instruction("test r10, r10");                               // are errors displayed at all?
+            emitter.instruction("jz __rt_fatal_capture_write_ret");             // off: display nothing
+            emitter.instruction("cmp r10, 2");                                  // display_errors=stderr?
+            emitter.instruction("je __rt_fatal_capture_write_stderr");          // write past the output layer
+            emitter.instruction("mov rdi, rax");                                // the write funnel takes the pointer in rdi
+            emitter.instruction("mov rsi, rdx");                                // and the length in rsi
+            emitter.instruction("jmp __rt_stdout_write");                       // the output layer, as for echo
+            emitter.label("__rt_fatal_capture_write_stderr");
+            emitter.instruction("mov rsi, rax");                                // the write syscall takes the pointer in rsi
             emitter.instruction("cmp BYTE PTR [rsi], 10");                      // the stdout framing newline?
-            emitter.instruction("jne __rt_fatal_capture_end_write");            // an ordinary byte: write as is
+            emitter.instruction("jne __rt_fatal_capture_write_raw");            // an ordinary byte: write as is
             emitter.instruction("inc rsi");                                     // php's stderr form has no leading blank line
             emitter.instruction("dec rdx");                                     // one byte fewer
-            emitter.instruction("jz __rt_fatal_capture_end_ret");               // nothing left to write
-            emitter.label("__rt_fatal_capture_end_write");
+            emitter.instruction("jz __rt_fatal_capture_write_ret");             // nothing left to write
+            emitter.label("__rt_fatal_capture_write_raw");
             emitter.instruction("mov edi, 2");                                  // fd = stderr
             emitter.instruction("mov eax, 1");                                  // Linux x86_64 syscall 1 = write
             emitter.instruction("syscall");                                     // emit the report to stderr
-            emitter.label("__rt_fatal_capture_end_ret");
-            emitter.instruction("ret");                                         // back to the report
         }
     }
+    emitter.label("__rt_fatal_capture_write_ret");
+    emitter.instruction("ret");                                                 // back to the report
 }
 
 /// Displays the diagnostic at `x0`/`x1` (pointer, length) where `display_errors` says: stdout

@@ -1,0 +1,31 @@
+<?php
+ob_start();
+var_dump(ini_set('session.name', 'a b'));
+var_dump(ini_set('session.serialize_handler', 'nope'));
+var_dump(ini_set('session.save_handler', 'nope'));
+var_dump(ini_set('session.save_handler', 'user'));
+var_dump(ini_set('session.cookie_lifetime', '-1'));
+var_dump(ini_set('session.cookie_samesite', 'odd'), ini_get('session.cookie_samesite'));
+var_dump(session_set_cookie_params(-1));
+var_dump(session_set_cookie_params(['samesite' => 'other']), session_get_cookie_params()['samesite']);
+var_dump(session_module_name('nope'));
+try { session_module_name('User'); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+var_dump(session_start(['cookie_samesite' => 'lax', 'cookie_lifetime' => -1]));
+var_dump(session_start());
+var_dump(session_name('a'));
+var_dump(session_id('abc'));
+var_dump(session_save_path('/tmp'));
+var_dump(session_cache_limiter('x'));
+var_dump(session_cache_expire(1));
+var_dump(session_module_name('files'));
+var_dump(session_set_cookie_params(1));
+var_dump(ini_set('session.name', 'zz'));
+var_dump(session_set_save_handler(new SessionHandler));
+session_destroy();
+session_start();
+session_start();
+session_destroy();
+ob_end_flush();
+var_dump(ini_set('session.cache_expire', '5'));
+var_dump(session_module_name('files'));
+var_dump(session_set_save_handler(new SessionHandler));

@@ -326,18 +326,19 @@ pub(super) fn lower_closure_with_context(
     // defined inside an instance method, with no `use($this)` needed. The parser
     // never lists `$this` as a capture, so thread it through the existing capture
     // machinery here: load the enclosing `this` and append it to the captures so
-    // the closure body gets a `this` local. Only capture when the body actually
-    // references `$this` (directly or in a nested closure) — adding an unused
-    // capture would push otherwise capture-free closures through capture-only
-    // runtime paths. Nested closures compose: each level captures `this` from the
-    // level above.
+    // the closure body gets a `this` local. A closure written where a `$this` exists
+    // holds it whether its body reads it or not: `ReflectionFunction::getClosureThis()`
+    // answers it, and the object lives as long as the closure. Nested closures compose:
+    // each level captures `this` from the level above. Without an enclosing `$this`, only
+    // a body that names it needs the slot a later `Closure::bind` fills.
     // A method-defined closure loads the enclosing `this`; a top-level closure
     // that uses `$this` (bound later via `Closure::bind`) gets a null `this`
     // slot the bind fills, typed `Mixed` for runtime-dispatched member access.
     let with_this;
     let captures: &[String] = if !is_static
         && !captures.iter().any(|name| name == "this")
-        && (crate::types::checker::closure_body_uses_this(body)
+        && (ctx.local_slots.contains_key("this")
+            || crate::types::checker::closure_body_uses_this(body)
             || closure_reads_bound_receiver_implicitly(ctx, body))
     {
         with_this = captures

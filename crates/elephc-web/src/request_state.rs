@@ -825,6 +825,30 @@ pub(crate) fn take_body_warning() -> Option<String> {
     (!warning.is_empty()).then_some(warning)
 }
 
+/// Drops `X-Powered-By` from a response whose dropped body is about to be reported on the page.
+///
+/// php reads an ordinary POST body while it activates the SAPI, before it adds that header: the
+/// displayed warning commits the head without it. A multipart body is read later, with the input
+/// variables, when the header is already there.
+pub(crate) fn body_warning_precedes_powered_by() {
+    // SAFETY: called while a request is being installed, by the one thread that serves it.
+    unsafe {
+        let multipart = (*core::ptr::addr_of!(REQ_HEADERS)).iter().any(|(name, value)| {
+            name.to_bytes().eq_ignore_ascii_case(b"content-type")
+                && value
+                    .to_bytes()
+                    .get(..MULTIPART.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(MULTIPART))
+        });
+        if !multipart {
+            (*core::ptr::addr_of_mut!(RESPONSE_HEADERS)).retain(|(name, _)| name != "X-Powered-By");
+        }
+    }
+}
+
+/// The content type of a form that php reads with its input variables.
+const MULTIPART: &[u8] = b"multipart/form-data";
+
 /// Stores the bound server address and port once per worker process.
 ///
 /// The values are fixed for the life of a `--web` worker, so refreshing them on
@@ -1397,6 +1421,9 @@ mod tests {
             assert_eq!(elephc_web_body_len(), 5);
             assert_eq!(take_body_warning().as_deref(), Some("too long"));
             assert_eq!(take_body_warning(), None, "reported once");
+            reset_response();
+            body_warning_precedes_powered_by();
+            assert_eq!(take_headers(), vec![], "php commits the head before it adds the header");
             let body = std::slice::from_raw_parts(elephc_web_body_ptr(), 5);
             assert_eq!(body, b"hello");
             assert_eq!(CStr::from_ptr(elephc_web_remote_addr()).to_str().unwrap(), "10.0.0.7");

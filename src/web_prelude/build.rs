@@ -1435,9 +1435,9 @@ fn decl_stmt_bootstrap_33(populate_environment: bool) -> Stmt {
 }
 
 /// php's refusal to touch the response head once output was sent (`php -n -S`, output_buffering
-/// off): `Warning: <head>FILE:LINE<tail>`, then `$on_refuse` runs when the headers are already
-/// sent.
-fn headers_sent_refusal(message_head: &str, message_tail: &str, on_refuse: Stmt) -> Vec<Stmt> {
+/// off): `Warning: <message> by (output started at FILE:LINE)`, then `$on_refuse` runs when the
+/// headers are already sent.
+fn headers_sent_refusal(message: &str, on_refuse: Stmt) -> Vec<Stmt> {
     vec![
         s_assign("__elephc_sent_file", e_str("")),
         s_assign("__elephc_sent_line", e_int(0)),
@@ -1445,12 +1445,7 @@ fn headers_sent_refusal(message_head: &str, message_tail: &str, on_refuse: Stmt)
             e_call("headers_sent", vec![e_var("__elephc_sent_file"), e_var("__elephc_sent_line")]),
             vec![
                 s_expr(e_call("__elephc_web_trigger_error", vec![
-                    e_binop(e_binop(e_binop(e_binop(
-                        e_str(message_head),
-                        BinOp::Concat, e_var("__elephc_sent_file")),
-                        BinOp::Concat, e_str(":")),
-                        BinOp::Concat, e_cast(CastType::String, e_var("__elephc_sent_line"))),
-                        BinOp::Concat, e_str(message_tail)),
+                    e_binop(e_str(message), BinOp::Concat, sent_origin(" by (output started at ", ":")),
                     e_const("E_WARNING"),
                 ])),
                 on_refuse,
@@ -1461,7 +1456,23 @@ fn headers_sent_refusal(message_head: &str, message_tail: &str, on_refuse: Stmt)
     ]
 }
 
-const HEADERS_SENT_HEAD: &str = "Cannot modify header information - headers already sent by (output started at ";
+const HEADERS_SENT: &str = "Cannot modify header information - headers already sent";
+
+/// The place the output started at, as php appends it to a refusal: `<lead>FILE<join>LINE)`,
+/// or nothing when no script produced it (a warning displayed before the script ran). Reads the
+/// two locals `headers_sent()` filled.
+fn sent_origin(lead: &str, join: &str) -> Expr {
+    e_ternary(
+        e_binop(e_var("__elephc_sent_file"), BinOp::StrictEq, e_str("")),
+        e_str(""),
+        e_binop(e_binop(e_binop(e_binop(
+            e_str(lead),
+            BinOp::Concat, e_var("__elephc_sent_file")),
+            BinOp::Concat, e_str(join)),
+            BinOp::Concat, e_cast(CastType::String, e_var("__elephc_sent_line"))),
+            BinOp::Concat, e_str(")")),
+    )
+}
 
 /// `__elephc_emit_cookie` — transcribed from the PHP form.
 fn decl_fn_elephc_emit_cookie() -> Stmt {
@@ -1579,7 +1590,7 @@ fn decl_fn_setcookie() -> Stmt {
         .param_untyped_default("secure", e_bool(false))
         .param_untyped_default("httponly", e_bool(false))
         .body({
-            let mut body = headers_sent_refusal(HEADERS_SENT_HEAD, ")", s_return(e_bool(false)));
+            let mut body = headers_sent_refusal(HEADERS_SENT, s_return(e_bool(false)));
             body.push(s_return(e_call("__elephc_emit_cookie", vec![e_var("name"), e_call("rawurlencode", vec![e_var("value")]), e_var("expires"), e_var("path"), e_var("domain"), e_var("secure"), e_var("httponly")])));
             body
         })
@@ -1690,7 +1701,7 @@ fn decl_fn_setrawcookie() -> Stmt {
         .param_untyped_default("secure", e_bool(false))
         .param_untyped_default("httponly", e_bool(false))
         .body({
-            let mut body = headers_sent_refusal(HEADERS_SENT_HEAD, ")", s_return(e_bool(false)));
+            let mut body = headers_sent_refusal(HEADERS_SENT, s_return(e_bool(false)));
             body.push(s_return(e_call("__elephc_emit_cookie", vec![e_var("name"), e_var("value"), e_var("expires"), e_var("path"), e_var("domain"), e_var("secure"), e_var("httponly")])));
             body
         })
@@ -1983,6 +1994,9 @@ fn decl_class_elephcsessionstate() -> Stmt {
         .static_prop("snapshot", TypeExpr::Str, Some(e_str("")))
         .static_prop("snapshotValid", TypeExpr::Bool, Some(e_bool(false)))
         .static_prop("sendCookie", TypeExpr::Bool, Some(e_bool(false)))
+        // `FILE on line N` of the `session_start()` that opened the active session, "" when
+        // `session.auto_start` did.
+        .static_prop("startedAt", TypeExpr::Str, Some(e_str("")))
         // Session ini entries changed (or targeted by a failed runtime change) in this
         // request. php-src's `zend_restore_ini_entry_cb()` calls a modify handler only
         // when the entry is marked modified, so `ini_restore('session.name')` is a
@@ -2185,22 +2199,24 @@ fn flatten_groups(body: Vec<Stmt>) -> Vec<Stmt> {
 /// `late_header_guard_line()`, then this `if`), because a grouped statement would print and parse
 /// back as separate ones.
 fn late_header_guard(function: &str, what: &str, arg: &str) -> Stmt {
+    late_header_refusal(function, what, e_binop(e_var(arg), BinOp::StrictNotEq, e_null()))
+}
+
+/// `late_header_guard` under any condition that says a change was asked for.
+fn late_header_refusal(function: &str, what: &str, changes: Expr) -> Stmt {
     {
         {
             s_if(
                 e_binop(
-                    e_binop(e_var(arg), BinOp::StrictNotEq, e_null()),
+                    changes,
                     BinOp::And,
                     e_call("headers_sent", vec![e_var("__elephc_sent_file"), e_var("__elephc_sent_line")]),
                 ),
                 vec![
                     s_expr(e_call("__elephc_web_trigger_error", vec![
-                        e_binop(e_binop(e_binop(e_binop(
-                            e_str(&format!("{function}(): {what} cannot be changed after headers have already been sent (sent from ")),
-                            BinOp::Concat, e_var("__elephc_sent_file")),
-                            BinOp::Concat, e_str(" on line ")),
-                            BinOp::Concat, e_cast(CastType::String, e_var("__elephc_sent_line"))),
-                            BinOp::Concat, e_str(")")),
+                        e_binop(
+                            e_str(&format!("{function}(): {what} cannot be changed after headers have already been sent")),
+                            BinOp::Concat, sent_origin(" (sent from ", " on line ")),
                         e_const("E_WARNING"),
                     ])),
                     s_return(e_bool(false)),
@@ -2210,6 +2226,68 @@ fn late_header_guard(function: &str, what: &str, arg: &str) -> Stmt {
             )
         }
     }
+}
+
+/// php's refusal to change a session setting while a session is active.
+fn active_session_warning(function: &str, what: &str) -> Stmt {
+    s_expr(e_call("__elephc_web_trigger_error", vec![
+        e_call("__elephc_session_active_message", vec![
+            e_str(&format!("{function}(): {what} cannot be changed when a session is active")),
+            e_int(80500),
+        ]),
+        e_const("E_WARNING"),
+    ]))
+}
+
+/// The end of php's warning about an invalid session name, after the name itself.
+const SESSION_NAME_RULE: &str = "\" must not be numeric, empty, contain null bytes or any of the following characters \"=,;.[ \\t\\r\\n\\013\\014\"";
+
+/// An `E_WARNING` that quotes the refused value held by the local `value`.
+fn session_value_warning(lead: &str, value: &str, tail: &str) -> Stmt {
+    s_expr(e_call("__elephc_web_trigger_error", vec![
+        e_binop(e_binop(
+            e_str(lead),
+            BinOp::Concat, e_cast(CastType::String, e_var(value))),
+            BinOp::Concat, e_str(tail)),
+        e_const("E_WARNING"),
+    ]))
+}
+
+/// `__elephc_session_active_message`: `$message` completed with the place the active session was
+/// started from, which php names from version `$since` on. php 8.3 and 8.4 word an automatic
+/// start differently, and only `session_start()` mentions it there.
+fn decl_fn_elephc_session_active_message() -> Stmt {
+    let started = || e_static_prop("__ElephcSessionState", "startedAt");
+    function("__elephc_session_active_message")
+        .param("message", TypeExpr::Str)
+        .param("since", TypeExpr::Int)
+        .returns(TypeExpr::Str)
+        .body(vec![
+            s_if(
+                e_binop(e_call("__elephc_php_version_id", vec![]), BinOp::Lt, e_var("since")),
+                vec![s_return(e_var("message"))],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_binop(started(), BinOp::StrictNotEq, e_str("")),
+                vec![s_return(e_binop(e_binop(e_binop(
+                    e_var("message"),
+                    BinOp::Concat, e_str(" (started from ")),
+                    BinOp::Concat, started()),
+                    BinOp::Concat, e_str(")")))],
+                vec![],
+                None,
+            ),
+            s_if(
+                e_binop(e_call("__elephc_php_version_id", vec![]), BinOp::Lt, e_int(80500)),
+                vec![s_return(e_str("session_start(): Ignoring session_start() because a session is already automatically active"))],
+                vec![],
+                None,
+            ),
+            s_return(e_binop(e_var("message"), BinOp::Concat, e_str(" (session started automatically)"))),
+        ])
+        .build()
 }
 
 /// The local `late_header_guard` fills with the file where output started.
@@ -2315,7 +2393,10 @@ fn decl_fn_session_start() -> Stmt {
             s_if(
                 e_binop(e_var("status"), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE")),
                 vec![
-                    s_expr(e_call("__elephc_web_trigger_error", vec![e_str("session_start(): Ignoring session_start() because a session is already active"), e_const("E_NOTICE")])),
+                    s_expr(e_call("__elephc_web_trigger_error", vec![
+                        e_call("__elephc_session_active_message", vec![e_str("session_start(): Ignoring session_start() because a session is already active"), e_int(80300)]),
+                        e_const("E_NOTICE"),
+                    ])),
                     s_return(e_bool(true)),
                 ],
                 vec![],
@@ -2360,12 +2441,9 @@ fn decl_fn_session_start() -> Stmt {
                 ),
                 vec![
                     s_expr(e_call("__elephc_web_trigger_error", vec![
-                        e_binop(e_binop(e_binop(e_binop(
-                            e_str("session_start(): Session cannot be started after headers have already been sent (sent from "),
-                            BinOp::Concat, e_var("__elephc_sent_file")),
-                            BinOp::Concat, e_str(" on line ")),
-                            BinOp::Concat, e_cast(CastType::String, e_var("__elephc_sent_line"))),
-                            BinOp::Concat, e_str(")")),
+                        e_binop(
+                            e_str("session_start(): Session cannot be started after headers have already been sent"),
+                            BinOp::Concat, sent_origin(" (sent from ", " on line ")),
                         e_const("E_WARNING"),
                     ])),
                     s_return(e_bool(false)),
@@ -2419,11 +2497,9 @@ fn decl_fn_session_start() -> Stmt {
                             e_call("headers_sent", vec![e_var("__elephc_sent_file"), e_var("__elephc_sent_line")]),
                             vec![
                                 s_expr(e_call("__elephc_web_trigger_error", vec![
-                                    e_binop(e_binop(e_binop(
-                                        e_str("session_start(): Session ini settings cannot be changed after headers have already been sent (sent from "),
-                                        BinOp::Concat, e_var("__elephc_sent_file")),
-                                        BinOp::Concat, e_str(" on line ")),
-                                        BinOp::Concat, e_binop(e_cast(CastType::String, e_var("__elephc_sent_line")), BinOp::Concat, e_str(")"))),
+                                    e_binop(
+                                        e_str("session_start(): Session ini settings cannot be changed after headers have already been sent"),
+                                        BinOp::Concat, sent_origin(" (sent from ", " on line ")),
                                     e_const("E_WARNING"),
                                 ])),
                                 s_expr(e_call("__elephc_web_trigger_error", vec![e_binop(e_binop(e_str("session_start(): Setting option \""), BinOp::Concat, e_var("__elephc_ok")), BinOp::Concat, e_str("\" failed")), e_const("E_WARNING")])),
@@ -2736,6 +2812,7 @@ fn decl_fn_session_start() -> Stmt {
                         ],
                         vec![],
                         Some(vec![
+                        s_expr(e_call("__elephc_web_trigger_error", vec![e_str("session_start(): CookieLifetime cannot be negative"), e_const("E_WARNING")])),
                         s_expr(e_call("__elephc_web_trigger_error", vec![e_str("session_start(): Setting option \"cookie_lifetime\" failed"), e_const("E_WARNING")])),
                     ]),
                     ),
@@ -2784,15 +2861,11 @@ fn decl_fn_session_start() -> Stmt {
                 None,
             ),
             s_if(
-                e_binop(e_binop(e_var("__elephc_opt_css"), BinOp::StrictNotEq, e_null()), BinOp::And, e_binop(e_binop(e_binop(e_binop(e_var("__elephc_opt_css"), BinOp::StrictEq, e_str("")), BinOp::Or, e_binop(e_var("__elephc_opt_css"), BinOp::StrictEq, e_str("Strict"))), BinOp::Or, e_binop(e_var("__elephc_opt_css"), BinOp::StrictEq, e_str("Lax"))), BinOp::Or, e_binop(e_var("__elephc_opt_css"), BinOp::StrictEq, e_str("None")))),
+                e_binop(e_var("__elephc_opt_css"), BinOp::StrictNotEq, e_null()),
                 vec![
                     s_assign("__elephc_ss_css", e_cast(CastType::String, e_var("__elephc_opt_css"))),
                 ],
-                vec![
-                (e_binop(e_var("__elephc_opt_css"), BinOp::StrictNotEq, e_null()), vec![
-                    s_expr(e_call("__elephc_web_trigger_error", vec![e_str("session_start(): Setting option \"cookie_samesite\" failed"), e_const("E_WARNING")])),
-                ]),
-            ],
+                vec![],
                 None,
             ),
             s_expr(e_call("elephc_web_session_set_cookie_params", vec![e_var("__elephc_ss_cl"), e_var("__elephc_ss_cp"), e_var("__elephc_ss_cd"), e_var("__elephc_ss_cs"), e_var("__elephc_ss_cpart"), e_var("__elephc_ss_ch"), e_var("__elephc_ss_css")])),
@@ -3045,6 +3118,12 @@ fn decl_fn_session_start() -> Stmt {
                     ),
                 ],
             ),
+            // A Throwable takes the published call site: the user's `session_start()` statement.
+            s_assign("__elephc_site", e_new("Error", vec![])),
+            s_static_prop_assign("__ElephcSessionState", "startedAt", e_binop(e_binop(
+                e_method_call(e_var("__elephc_site"), "getFile", vec![]),
+                BinOp::Concat, e_str(" on line ")),
+                BinOp::Concat, e_cast(CastType::String, e_method_call(e_var("__elephc_site"), "getLine", vec![])))),
             s_return(e_call("__elephc_session_start_core", vec![e_var("read_and_close")])),
         ])
         .build()
@@ -3060,7 +3139,10 @@ fn decl_fn_elephc_session_start_core() -> Stmt {
             s_if(
                 e_binop(e_var("status"), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE")),
                 vec![
-                    s_expr(e_call("__elephc_web_trigger_error", vec![e_str("session_start(): Ignoring session_start() because a session is already active"), e_const("E_NOTICE")])),
+                    s_expr(e_call("__elephc_web_trigger_error", vec![
+                        e_call("__elephc_session_active_message", vec![e_str("session_start(): Ignoring session_start() because a session is already active"), e_int(80300)]),
+                        e_const("E_NOTICE"),
+                    ])),
                     s_return(e_bool(true)),
                 ],
                 vec![],
@@ -3506,7 +3588,7 @@ fn decl_fn_session_id() -> Stmt {
             s_if(
                 e_binop(e_binop(e_var("id"), BinOp::StrictNotEq, e_null()), BinOp::And, e_binop(e_call("elephc_web_session_get_status", vec![]), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE"))),
                 vec![
-                    s_expr(e_call("__elephc_web_trigger_error", vec![e_str("session_id(): Session ID cannot be changed when a session is active"), e_const("E_WARNING")])),
+                    active_session_warning("session_id", "Session ID"),
                     s_return(e_bool(false)),
                 ],
                 vec![],
@@ -3590,7 +3672,7 @@ fn decl_fn_session_name() -> Stmt {
             s_if(
                 e_binop(e_binop(e_var("name"), BinOp::StrictNotEq, e_null()), BinOp::And, e_binop(e_call("elephc_web_session_get_status", vec![]), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE"))),
                 vec![
-                    s_expr(e_call("__elephc_web_trigger_error", vec![e_str("session_name(): Session name cannot be changed when a session is active"), e_const("E_WARNING")])),
+                    active_session_warning("session_name", "Session name"),
                     s_return(e_bool(false)),
                 ],
                 vec![],
@@ -3705,7 +3787,7 @@ fn decl_fn_session_save_path() -> Stmt {
             s_if(
                 e_binop(e_binop(e_var("path"), BinOp::StrictNotEq, e_null()), BinOp::And, e_binop(e_call("elephc_web_session_get_status", vec![]), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE"))),
                 vec![
-                    s_expr(e_call("__elephc_web_trigger_error", vec![e_str("session_save_path(): Session save path cannot be changed when a session is active"), e_const("E_WARNING")])),
+                    active_session_warning("session_save_path", "Session save path"),
                     s_return(e_bool(false)),
                 ],
                 vec![],
@@ -4092,6 +4174,7 @@ fn decl_fn_session_cache_limiter() -> Stmt {
             s_if(
                 e_binop(e_binop(e_var("value"), BinOp::StrictNotEq, e_null()), BinOp::And, e_binop(e_call("elephc_web_session_get_status", vec![]), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE"))),
                 vec![
+                    active_session_warning("session_cache_limiter", "Session cache limiter"),
                     s_return(e_bool(false)),
                 ],
                 vec![],
@@ -4130,7 +4213,9 @@ fn decl_fn_session_cache_expire() -> Stmt {
             s_if(
                 e_binop(e_binop(e_var("value"), BinOp::StrictNotEq, e_null()), BinOp::And, e_binop(e_call("elephc_web_session_get_status", vec![]), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE"))),
                 vec![
-                    s_return(e_bool(false)),
+                    active_session_warning("session_cache_expire", "Session cache expiration"),
+                    // php answers the value here and `false` after output.
+                    s_return(e_call("elephc_web_session_get_cache_expire", vec![])),
                 ],
                 vec![],
                 None,
@@ -4196,7 +4281,7 @@ fn decl_fn_session_set_cookie_params() -> Stmt {
             s_if(
                 e_binop(e_call("elephc_web_session_get_status", vec![]), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE")),
                 vec![
-                    s_expr(e_call("__elephc_web_trigger_error", vec![e_str("session_set_cookie_params(): Session cookie parameters cannot be changed when a session is active"), e_const("E_WARNING")])),
+                    active_session_warning("session_set_cookie_params", "Session cookie parameters"),
                     s_return(e_bool(false)),
                 ],
                 vec![],
@@ -4319,14 +4404,7 @@ fn decl_fn_session_set_cookie_params() -> Stmt {
             s_if(
                 e_binop(e_var("__elephc_scp_cl"), BinOp::Lt, e_int(0)),
                 vec![
-                    s_return(e_bool(false)),
-                ],
-                vec![],
-                None,
-            ),
-            s_if(
-                e_binop(e_binop(e_binop(e_binop(e_var("__elephc_scp_css"), BinOp::StrictNotEq, e_str("")), BinOp::And, e_binop(e_call("strtolower", vec![e_cast(CastType::String, e_var("__elephc_scp_css"))]), BinOp::StrictNotEq, e_str("strict"))), BinOp::And, e_binop(e_call("strtolower", vec![e_cast(CastType::String, e_var("__elephc_scp_css"))]), BinOp::StrictNotEq, e_str("lax"))), BinOp::And, e_binop(e_call("strtolower", vec![e_cast(CastType::String, e_var("__elephc_scp_css"))]), BinOp::StrictNotEq, e_str("none"))),
-                vec![
+                    s_expr(e_call("__elephc_web_trigger_error", vec![e_str("session_set_cookie_params(): CookieLifetime cannot be negative"), e_const("E_WARNING")])),
                     s_return(e_bool(false)),
                 ],
                 vec![],
@@ -4383,14 +4461,25 @@ fn decl_fn_session_module_name() -> Stmt {
             s_if(
                 e_binop(e_call("elephc_web_session_get_status", vec![]), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE")),
                 vec![
+                    active_session_warning("session_module_name", "Session save handler module"),
                     s_return(e_bool(false)),
                 ],
                 vec![],
                 None,
             ),
+            late_header_guard_file(),
+            late_header_guard_line(),
+            late_header_guard("session_module_name", "Session save handler module", "module"),
             s_if(
                 e_binop(e_call("strtolower", vec![e_var("module")]), BinOp::StrictNotEq, e_str("files")),
                 vec![
+                    s_if(
+                        e_binop(e_call("strtolower", vec![e_var("module")]), BinOp::StrictEq, e_str("user")),
+                        vec![s_throw(e_new("ValueError", vec![e_str("session_module_name(): Argument #1 ($module) cannot be \"user\"")]))],
+                        vec![],
+                        None,
+                    ),
+                    session_value_warning("session_module_name(): Session handler module \"", "module", "\" cannot be found"),
                     s_return(e_bool(false)),
                 ],
                 vec![],
@@ -4425,11 +4514,15 @@ fn decl_fn_session_set_save_handler() -> Stmt {
             s_if(
                 e_binop(e_call("elephc_web_session_get_status", vec![]), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE")),
                 vec![
+                    active_session_warning("session_set_save_handler", "Session save handler"),
                     s_return(e_bool(false)),
                 ],
                 vec![],
                 None,
             ),
+            late_header_guard_file(),
+            late_header_guard_line(),
+            late_header_refusal("session_set_save_handler", "Session save handler", e_bool(true)),
             // php-src calls set_user_save_handler_ini() (and therefore the guarded
             // modify handler) only when the current module is not already "user".
             s_if(
@@ -4606,11 +4699,9 @@ fn decl_fn_elephc_session_send_cookie() -> Stmt {
                 e_call("headers_sent", vec![e_var("__elephc_sent_file"), e_var("__elephc_sent_line")]),
                 vec![
                     s_expr(e_call("__elephc_web_trigger_error", vec![
-                        e_binop(e_binop(e_binop(e_binop(e_var("fn"),
-                            BinOp::Concat, e_str("(): Session cookie cannot be sent after headers have already been sent (sent from ")),
-                            BinOp::Concat, e_var("__elephc_sent_file")),
-                            BinOp::Concat, e_str(" on line ")),
-                            BinOp::Concat, e_binop(e_cast(CastType::String, e_var("__elephc_sent_line")), BinOp::Concat, e_str(")"))),
+                        e_binop(e_binop(e_var("fn"),
+                            BinOp::Concat, e_str("(): Session cookie cannot be sent after headers have already been sent")),
+                            BinOp::Concat, sent_origin(" (sent from ", " on line ")),
                         e_const("E_WARNING"),
                     ])),
                     // php 8.5.10 (`php -n -S`): the refusal fails the start (`false`, status NONE).
@@ -4720,11 +4811,9 @@ fn decl_fn_elephc_session_send_cache_headers() -> Stmt {
                 ),
                 vec![
                     s_expr(e_call("__elephc_web_trigger_error", vec![
-                        e_binop(e_binop(e_binop(
-                            e_str("session_start(): Session cache limiter cannot be sent after headers have already been sent (sent from "),
-                            BinOp::Concat, e_var("__elephc_sent_file")),
-                            BinOp::Concat, e_str(" on line ")),
-                            BinOp::Concat, e_binop(e_cast(CastType::String, e_var("__elephc_sent_line")), BinOp::Concat, e_str(")"))),
+                        e_binop(
+                            e_str("session_start(): Session cache limiter cannot be sent after headers have already been sent"),
+                            BinOp::Concat, sent_origin(" (sent from ", " on line ")),
                         e_const("E_WARNING"),
                     ])),
                     s_return(e_bool(false)),
@@ -5368,16 +5457,25 @@ fn decl_fn_ini_set() -> Stmt {
             // php-src runs the upload-progress rule first; an active session only
             // reaches its own failure once that rule has not thrown.
             s_if(
-                e_binop(e_call("elephc_web_session_get_status", vec![]), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE")),
+                e_binop(
+                    not_url_scanner_trans_sid_option("option", "session."),
+                    BinOp::And,
+                    e_binop(e_call("elephc_web_session_get_status", vec![]), BinOp::StrictEq, e_const("PHP_SESSION_ACTIVE")),
+                ),
                 vec![
+                    active_session_warning("ini_set", "Session ini settings"),
                     s_return(e_bool(false)),
                 ],
                 vec![],
                 None,
             ),
+            late_header_guard_file(),
+            late_header_guard_line(),
+            late_header_refusal("ini_set", "Session ini settings", not_url_scanner_trans_sid_option("option", "session.")),
             s_if(
                 e_binop(e_binop(e_var("option"), BinOp::StrictEq, e_str("session.name")), BinOp::And, e_not(e_call("__elephc_session_name_valid", vec![e_cast(CastType::String, e_var("value"))]))),
                 vec![
+                    session_value_warning("ini_set(): session.name \"", "value", SESSION_NAME_RULE),
                     s_return(e_bool(false)),
                 ],
                 vec![],
@@ -5386,6 +5484,7 @@ fn decl_fn_ini_set() -> Stmt {
             s_if(
                 e_binop(e_binop(e_binop(e_binop(e_var("option"), BinOp::StrictEq, e_str("session.serialize_handler")), BinOp::And, e_binop(e_var("value"), BinOp::StrictNotEq, e_str("php"))), BinOp::And, e_binop(e_var("value"), BinOp::StrictNotEq, e_str("php_serialize"))), BinOp::And, e_binop(e_var("value"), BinOp::StrictNotEq, e_str("php_binary"))),
                 vec![
+                    session_value_warning("ini_set(): Serialization handler \"", "value", "\" cannot be found"),
                     s_return(e_bool(false)),
                 ],
                 vec![],
@@ -5394,14 +5493,12 @@ fn decl_fn_ini_set() -> Stmt {
             s_if(
                 e_binop(e_binop(e_var("option"), BinOp::StrictEq, e_str("session.save_handler")), BinOp::And, e_binop(e_var("value"), BinOp::StrictNotEq, e_str("files"))),
                 vec![
-                    s_return(e_bool(false)),
-                ],
-                vec![],
-                None,
-            ),
-            s_if(
-                e_binop(e_binop(e_binop(e_binop(e_binop(e_var("option"), BinOp::StrictEq, e_str("session.cookie_samesite")), BinOp::And, e_binop(e_var("value"), BinOp::StrictNotEq, e_str(""))), BinOp::And, e_binop(e_call("strtolower", vec![e_cast(CastType::String, e_var("value"))]), BinOp::StrictNotEq, e_str("strict"))), BinOp::And, e_binop(e_call("strtolower", vec![e_cast(CastType::String, e_var("value"))]), BinOp::StrictNotEq, e_str("lax"))), BinOp::And, e_binop(e_call("strtolower", vec![e_cast(CastType::String, e_var("value"))]), BinOp::StrictNotEq, e_str("none"))),
-                vec![
+                    s_if(
+                        e_binop(e_call("strtolower", vec![e_cast(CastType::String, e_var("value"))]), BinOp::StrictEq, e_str("user")),
+                        vec![s_expr(e_call("__elephc_web_trigger_error", vec![e_str("ini_set(): Session save handler \"user\" cannot be set by ini_set()"), e_const("E_WARNING")]))],
+                        vec![],
+                        Some(vec![session_value_warning("ini_set(): Session save handler \"", "value", "\" cannot be found")]),
+                    ),
                     s_return(e_bool(false)),
                 ],
                 vec![],
@@ -5410,6 +5507,7 @@ fn decl_fn_ini_set() -> Stmt {
             s_if(
                 e_binop(e_binop(e_var("option"), BinOp::StrictEq, e_str("session.cookie_lifetime")), BinOp::And, e_binop(e_cast(CastType::Int, e_var("value")), BinOp::Lt, e_int(0))),
                 vec![
+                    s_expr(e_call("__elephc_web_trigger_error", vec![e_str("ini_set(): CookieLifetime cannot be negative"), e_const("E_WARNING")])),
                     s_return(e_bool(false)),
                 ],
                 vec![],
@@ -5987,6 +6085,8 @@ fn decl_stmt_bootstrap_44() -> Stmt {
     s_if(
         e_binop(e_call("elephc_web_session_get_auto_start", vec![]), BinOp::StrictEq, e_int(1)),
         vec![
+            // A reused worker still holds the previous request's origin.
+            s_static_prop_assign("__ElephcSessionState", "startedAt", e_str("")),
             s_expr(e_call("__elephc_session_start_core", vec![e_int(0)])),
         ],
         vec![],
@@ -6204,6 +6304,7 @@ pub(crate) fn web_declarations_with_environment(
             // Function declarations are hoisted, so moving them past the session helpers is a
             // change of reading order only.
             decl_fn_elephc_session_trigger_error(),
+            decl_fn_elephc_session_active_message(),
             decl_fn_elephc_session_start_option_known(),
             decl_fn_session_start(),
             decl_fn_elephc_session_start_core(),
@@ -6439,6 +6540,7 @@ pub(crate) fn session_declarations(
             decl_class_elephcsessionstate(),
             decl_class_elephccallablesessionhandler(),
             decl_fn_elephc_session_trigger_error(),
+            decl_fn_elephc_session_active_message(),
             decl_fn_elephc_session_start_option_known(),
             decl_fn_session_start(),
             decl_fn_elephc_session_start_core(),

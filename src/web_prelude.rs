@@ -25,7 +25,7 @@ use std::path::Path;
 
 use crate::parser::ast::{BinOp, Expr, ExprKind, Program, Stmt, StmtKind};
 use crate::synthetic_class::{
-    e_binop, e_bool, e_call, e_closure_call, e_const, e_int, e_not, e_null,
+    e_binop, e_bool, e_call, e_closure_call, e_const, e_int, e_not, e_null, engine_call,
     e_var, s_assign, s_expr, s_if, s_try,
 };
 
@@ -250,7 +250,7 @@ fn uncaught_dispatch(dispatch_handler: bool) -> Vec<Stmt> {
         s_if(
             e_binop(e_var("__elephc_exc_handler"), BinOp::StrictNotEq, e_null()),
             vec![s_try(
-                vec![s_expr(e_closure_call("__elephc_exc_handler", vec![e_var("__elephc_exc")]))],
+                vec![s_expr(engine_call(e_closure_call("__elephc_exc_handler", vec![e_var("__elephc_exc")])))],
                 vec![(vec!["\\Throwable"], Some("__elephc_exc"), fail())],
                 None,
             )],

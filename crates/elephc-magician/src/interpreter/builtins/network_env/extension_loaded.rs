@@ -45,11 +45,11 @@ fn core_loaded_extensions() -> &'static [&'static str] {
                 if names.iter().any(|existing| existing.eq_ignore_ascii_case(name)) {
                     continue;
                 }
-                // `xml`/`xmlwriter` are loaded exactly when the HOST linked the xml bridge
-                // (`eval_extension_is_loaded_in`), which `get_loaded_extensions` appends itself.
-                // Their eval homes exist in every magician build, so the catalog walk would claim
-                // them unconditionally -- and list them twice once the bridge is linked.
-                if name.eq_ignore_ascii_case("xml") || name.eq_ignore_ascii_case("xmlwriter") {
+                // The host program decides these (`eval_extension_is_loaded_in`), and
+                // `get_loaded_extensions` appends them itself. Their eval homes exist in every
+                // magician build, so the catalog walk would claim them unconditionally -- and list
+                // them twice once the host has them.
+                if host_decides_extension(name) {
                     continue;
                 }
                 let implemented = module.is_engine_surface()
@@ -140,6 +140,9 @@ pub(in crate::interpreter) fn eval_extension_is_loaded_in(
     if eval_ftp_bridge_extension(name, context) {
         return true;
     }
+    if name.eq_ignore_ascii_case("fileinfo") {
+        return context.native_function("finfo_open").is_some();
+    }
     if eval_readline_bridge_extension(name, context) {
         return true;
     }
@@ -181,6 +184,18 @@ pub(in crate::interpreter) const EVAL_PRELUDE_SURFACES: &[(&str, &str)] = &[
     ("sysvshm", "msg_queue_exists"),
 ];
 
+/// The other extensions whose functions work in eval only when the host program linked or
+/// injected them, each with its own answer in [`eval_extension_is_loaded_in`].
+const HOST_DECIDED_EXTENSIONS: &[&str] = &[
+    "xml", "xmlwriter", "SimpleXML", "sodium", "tidy", "filter", "ftp", "readline", "session", "fileinfo",
+];
+
+/// Returns whether the host program, not the catalog, decides if eval has the extension.
+fn host_decides_extension(name: &str) -> bool {
+    HOST_DECIDED_EXTENSIONS.iter().any(|candidate| candidate.eq_ignore_ascii_case(name))
+        || eval_prelude_surface_probe(name).is_some()
+}
+
 /// Returns the probe function of a prelude-backed surface named `name` (case-insensitive).
 fn eval_prelude_surface_probe(name: &str) -> Option<&'static str> {
     EVAL_PRELUDE_SURFACES
@@ -196,7 +211,7 @@ fn eval_prelude_surface_probe(name: &str) -> Option<&'static str> {
 /// invariant `extension_is_loaded` enforces on the native side.
 ///
 /// `"curl"` is the ONE deliberate exception to this file's own "always false" rule for
-/// bridge-backed extensions (`PDO`/`hash`/`openssl` above): it answers
+/// bridge-backed extensions (`PDO`/`openssl` above): it answers
 /// `cfg!(feature = "curl")`, which is true exactly when `libelephc_magician.a` was built
 /// WITH curl's eval homes compiled in — which only happens (`src/linker/bridges.rs`) for a
 /// program that ALSO already links `elephc_curl` outside eval. So this can never disagree
@@ -229,7 +244,7 @@ mod curl_extension_tests {
 
     /// `extension_loaded('curl')` inside eval must track EXACTLY whether this build of
     /// `libelephc_magician.a` compiled curl's eval homes in — never a static "always
-    /// false" the way `PDO`/`hash`/`openssl` intentionally stay, and never a static
+    /// false" the way `PDO`/`openssl` intentionally stay, and never a static
     /// "always true" that would lie for the (default) curl-free build. Case-insensitive,
     /// matching every other name in `core_loaded_extensions()`.
     #[test]
@@ -239,12 +254,19 @@ mod curl_extension_tests {
         assert_eq!(eval_extension_is_loaded("Curl"), cfg!(feature = "curl"));
     }
 
-    /// The pre-existing bridge-backed extensions must still report `false` unconditionally
-    /// — `curl` is a deliberate, singular exception, not a template for widening this list.
+    /// An extension the host program decides stays out of the static set, whatever the catalog
+    /// covers: eval would otherwise claim `sodium` and then not find `sodium_crypto_generichash()`.
+    /// `hash` runs in every magician build and is claimed, as php always does.
     #[test]
     fn other_bridge_backed_extensions_still_report_false() {
         assert!(!eval_extension_is_loaded("PDO"));
-        assert!(!eval_extension_is_loaded("hash"));
+        assert!(eval_extension_is_loaded("hash"));
+        for name in HOST_DECIDED_EXTENSIONS {
+            assert!(!eval_extension_is_loaded(name), "{name}");
+        }
+        for (name, _) in EVAL_PRELUDE_SURFACES {
+            assert!(!eval_extension_is_loaded(name), "{name}");
+        }
         assert!(!eval_extension_is_loaded("openssl"));
     }
 

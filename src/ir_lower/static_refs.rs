@@ -47,8 +47,16 @@ pub(crate) fn reference_bound_statics(
                     used.insert(name.clone());
                 }
             }
-            StmtKind::Foreach { value_var, value_by_ref: true, .. } => {
+            StmtKind::Foreach { array, value_var, value_by_ref: true, .. } => {
                 used.insert(value_var.clone());
+                // The loop writes through its source, whole or one element of it.
+                let mut place = array;
+                while let ExprKind::ArrayAccess { array, .. } = &place.kind {
+                    place = array;
+                }
+                if let ExprKind::Variable(name) = &place.kind {
+                    used.insert(name.clone());
+                }
             }
             _ => {}
         },

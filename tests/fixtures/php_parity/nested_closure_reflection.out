@@ -1,0 +1,11 @@
+{closure:A::unused():4} A A
+destroyed
+held
+destroyed
+released
+{closure:A::used():5} A A
+destroyed
+{closure:{closure:A::nested():6}:6} A A
+destroyed
+destroyed
+{closure:{closure:A::nestedStatic():7}:7} none A

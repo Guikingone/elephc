@@ -258,6 +258,9 @@ static mut COOKIE_QUERY: Option<CString> = None;
 pub unsafe extern "C" fn elephc_web_input_limits(raw_max_vars: *const c_char) {
     set_max_input_vars(&text(raw_max_vars));
     if let Some(warning) = crate::request_state::take_body_warning() {
+        if crate::request_state::startup_errors_shown().is_some() {
+            crate::request_state::body_warning_precedes_powered_by();
+        }
         report_startup_warning(&warning);
     }
 }

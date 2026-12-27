@@ -3726,7 +3726,8 @@ fn web_body_size_limit_returns_413() {
 fn web_post_past_the_default_limit_runs_without_its_body() {
     let src = "<?php $sent = headers_sent($f, $l); echo '[', count($_POST), count($_FILES), ' ', \
                strlen(file_get_contents('php://input')), ' ', $_SERVER['CONTENT_LENGTH'], ' ', \
-               count($_GET), $sent ? ' sent' : ' open', $f, $l, ']';";
+               count($_GET), $sent ? ' sent' : ' open', $f, $l, ']'; \
+               if (isset($_GET['h'])) { header('X-Late: 1'); session_start(); }";
     let form = ("Content-Type", "application/x-www-form-urlencoded");
     let multipart = ("Content-Type", "multipart/form-data; boundary=B");
     let fields = format!("a={}&b=2", "x".repeat(9 * 1024 * 1024));
@@ -3751,6 +3752,7 @@ fn web_post_past_the_default_limit_runs_without_its_body() {
         let big_upload = http_request(&addr, "POST", "/?z=1", &[multipart], &upload);
         let small = http_request(&addr, "POST", "/?z=1", &[form], "a=1&b=2");
         let put = http_request(&addr, "PUT", "/", &[form], &fields);
+        let late = http_request(&addr, "POST", "/?h=1", &[form], &fields);
         let _ = child.kill();
         let _ = child.wait();
         for (response, length) in [(&big, fields.len()), (&big_upload, upload.len())] {
@@ -3763,6 +3765,16 @@ fn web_post_past_the_default_limit_runs_without_its_body() {
                 )),
                 "{isolation}: {response:?}"
             );
+        }
+        // php reports an ordinary body before it queues its own header, a multipart one after.
+        assert!(!big.contains("x-powered-by"), "{isolation}: {big:?}");
+        assert!(big_upload.contains("x-powered-by"), "{isolation}: {big_upload:?}");
+        // The output began in no file, so neither refusal names an origin.
+        for refused in [
+            "Cannot modify header information - headers already sent in <b>",
+            "Session cannot be started after headers have already been sent in <b>",
+        ] {
+            assert!(late.contains(refused), "{isolation}: {late:?}");
         }
         assert!(small.ends_with("[20 7 7 1 open0]"), "{isolation}: {small:?}");
         assert!(!small.contains("Warning"), "{isolation}: {small:?}");

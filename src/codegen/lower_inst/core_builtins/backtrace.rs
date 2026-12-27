@@ -262,6 +262,9 @@ fn publish_call_site(
         abi::emit_symbol_address(ctx.emitter, scratch, &record);
         let site = abi::php_site_symbol(&ctx.emitter.target);
         abi::emit_store_reg_to_symbol(ctx.emitter, scratch, &site, 0);
+    } else if inst.span.is_some_and(|span| span.is_engine_call()) && instruction_may_enter_php_frame(ctx, inst) {
+        ctx.alloc_site_line = None;
+        crate::codegen_support::runtime::emit_publish_engine_site(ctx.emitter);
     } else if from_source && allocates_outside_a_call(inst) {
         publish_allocation_site(ctx, inst);
     } else if !preserves_published_site(inst) {
@@ -1116,6 +1119,125 @@ fn parameter_storage_slot(ctx: &FunctionContext<'_>, name: &str) -> Option<Local
         .or_else(|| ctx.local_slot_by_name(name))
 }
 
+/// Appends the current value of the parameter `name` to the saved argument array.
+///
+/// Assigning a value of another storage type gives the name a new slot and empties the one it
+/// leaves (`$query = [];` on a `string $query`), so which slot is live depends on where the frame
+/// stopped: the one that holds a heap value at run time, else a scalar one, else the last.
+fn append_parameter_current_value(ctx: &mut FunctionContext<'_>, name: &str) -> Result<()> {
+    let Some(last) = parameter_storage_slot(ctx, name) else {
+        return Ok(());
+    };
+    let slots = parameter_binding_slots(ctx, name);
+    if slots.len() < 2 {
+        return append_parameter_slot(ctx, last, name);
+    }
+    let done = ctx.next_label("debug_backtrace_param_bound");
+    let mut fallback = last;
+    for slot in slots {
+        let ty = ctx.local_php_type(slot)?.codegen_repr();
+        if !matches!(ty, PhpType::Str | PhpType::Mixed | PhpType::Union(_)) && !ty.is_refcounted() {
+            fallback = slot;
+            continue;
+        }
+        let next = ctx.next_label("debug_backtrace_param_rebound");
+        ctx.load_local_borrowed_to_result(slot)?;
+        let word = if ty == PhpType::Str {
+            abi::string_result_regs(ctx.emitter).0
+        } else {
+            abi::int_result_reg(ctx.emitter)
+        };
+        emit_branch_if_zero(ctx, word, &next);
+        append_parameter_slot(ctx, slot, name)?;
+        abi::emit_jump(ctx.emitter, &done);
+        ctx.emitter.label(&next);
+    }
+    append_parameter_slot(ctx, fallback, name)?;
+    ctx.emitter.label(&done);
+    Ok(())
+}
+
+/// Returns every slot the by-value parameter `name` was bound to, oldest first.
+///
+/// Empty for a by-reference parameter, whose storage never moves. A parameter copied into its
+/// `#cow` shadow left its incoming slot for good, though that slot still holds the caller's value.
+fn parameter_binding_slots(ctx: &FunctionContext<'_>, name: &str) -> Vec<LocalSlotId> {
+    if ctx.function.params.iter().any(|param| param.name == name && param.by_ref) {
+        return Vec::new();
+    }
+    let shadow = format!("{name}#cow");
+    let shadowed = parameter_storage_slot(ctx, name) == ctx.local_slot_by_name(&shadow);
+    let mut incoming_seen = false;
+    let mut slots = Vec::new();
+    for local in &ctx.function.locals {
+        match local.name.as_deref() {
+            Some(local_name) if local_name == name => {
+                let incoming = !std::mem::replace(&mut incoming_seen, true);
+                if !(incoming && shadowed) {
+                    slots.push(local.id);
+                }
+            }
+            Some(local_name) if shadowed && local_name == shadow => slots.push(local.id),
+            _ => {}
+        }
+    }
+    slots
+}
+
+/// Boxes one parameter slot's value and appends it to the saved argument array.
+fn append_parameter_slot(
+    ctx: &mut FunctionContext<'_>,
+    slot: LocalSlotId,
+    name: &str,
+) -> Result<()> {
+    // Borrowed: the value is boxed into the trace below, which takes its own reference.
+    let ty = ctx.load_local_borrowed_to_result(slot)?;
+    let borrowed_box = matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_));
+    // A `?ptr<T>` parameter keeps its union, so address 0 is PHP null.
+    let box_ty = ctx.local_mixed_box_type(slot)?;
+    if super::backtrace_sensitive::is_sensitive(ctx, name) {
+        if super::backtrace_sensitive::wrapper_class_is_emitted(ctx) {
+            super::backtrace_sensitive::wrap_value(ctx, &box_ty)?;
+        } else {
+            // A program that never builds the wrapper class still must not list the value.
+            emit_sensitive_placeholder_box(ctx);
+        }
+        append_box_to_saved_array(ctx, true);
+        return Ok(());
+    }
+    if !borrowed_box {
+        emit_box_current_value_as_mixed(ctx.emitter, &box_ty);
+        append_box_to_saved_array(ctx, true);
+        return Ok(());
+    }
+    let by_ref = ctx.function.params.iter().any(|param| param.name == name && param.by_ref);
+    // A by-reference parameter widened to Mixed over a concrete ref-cell payload is boxed
+    // afresh by the load itself: append that cell and drop the loader's own reference.
+    match ctx.local_load_mixed_ownership(slot)? {
+        MixedLoadOwnership::Borrowed => emit_append_boxed_parameter_or_null(ctx, by_ref),
+        MixedLoadOwnership::Owned => append_box_to_saved_array(ctx, true),
+        MixedLoadOwnership::OwnedWhenRefCell(state_offset) => {
+            let borrowed = ctx.next_label("debug_backtrace_param_borrowed");
+            let appended = ctx.next_label("debug_backtrace_param_done");
+            let state_reg = abi::secondary_scratch_reg(ctx.emitter);
+            abi::load_at_offset(ctx.emitter, state_reg, state_offset);
+            match ctx.emitter.target.arch {
+                Arch::AArch64 => ctx.emitter.instruction(&format!("cbz {state_reg}, {borrowed}")), // a raw slot lends its own box
+                Arch::X86_64 => {
+                    ctx.emitter.instruction(&format!("test {state_reg}, {state_reg}")); // inspect the slot's run-time representation flag
+                    ctx.emitter.instruction(&format!("je {borrowed}")); // a raw slot lends its own box
+                }
+            }
+            append_box_to_saved_array(ctx, true);
+            abi::emit_jump(ctx.emitter, &appended);
+            ctx.emitter.label(&borrowed);
+            emit_append_boxed_parameter_or_null(ctx, by_ref);
+            ctx.emitter.label(&appended);
+        }
+    }
+    Ok(())
+}
+
 /// Builds a fresh indexed Mixed array from the current values of source-visible parameters.
 fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result<()> {
     let signature = ctx.function.signature.clone();
@@ -1141,54 +1263,7 @@ fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result
     allocate_mixed_array(ctx, parameters.len());
     abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
     for (name, _) in parameters {
-        let Some(slot) = parameter_storage_slot(ctx, &name) else {
-            continue;
-        };
-        // Borrowed: the value is boxed into the trace below, which takes its own reference.
-        let ty = ctx.load_local_borrowed_to_result(slot)?;
-        let borrowed_box = matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_));
-        // A `?ptr<T>` parameter keeps its union, so address 0 is PHP null.
-        let box_ty = ctx.local_mixed_box_type(slot)?;
-        if super::backtrace_sensitive::is_sensitive(ctx, &name) {
-            if super::backtrace_sensitive::wrapper_class_is_emitted(ctx) {
-                super::backtrace_sensitive::wrap_value(ctx, &box_ty)?;
-            } else {
-                // A program that never builds the wrapper class still must not list the value.
-                emit_sensitive_placeholder_box(ctx);
-            }
-            append_box_to_saved_array(ctx, true);
-            continue;
-        }
-        if !borrowed_box {
-            emit_box_current_value_as_mixed(ctx.emitter, &box_ty);
-            append_box_to_saved_array(ctx, true);
-            continue;
-        }
-        let by_ref = ctx.function.params.iter().any(|param| param.name == name && param.by_ref);
-        // A by-reference parameter widened to Mixed over a concrete ref-cell payload is boxed
-        // afresh by the load itself: append that cell and drop the loader's own reference.
-        match ctx.local_load_mixed_ownership(slot)? {
-            MixedLoadOwnership::Borrowed => emit_append_boxed_parameter_or_null(ctx, by_ref),
-            MixedLoadOwnership::Owned => append_box_to_saved_array(ctx, true),
-            MixedLoadOwnership::OwnedWhenRefCell(state_offset) => {
-                let borrowed = ctx.next_label("debug_backtrace_param_borrowed");
-                let appended = ctx.next_label("debug_backtrace_param_done");
-                let state_reg = abi::secondary_scratch_reg(ctx.emitter);
-                abi::load_at_offset(ctx.emitter, state_reg, state_offset);
-                match ctx.emitter.target.arch {
-                    Arch::AArch64 => ctx.emitter.instruction(&format!("cbz {state_reg}, {borrowed}")), // a raw slot lends its own box
-                    Arch::X86_64 => {
-                        ctx.emitter.instruction(&format!("test {state_reg}, {state_reg}")); // inspect the slot's run-time representation flag
-                        ctx.emitter.instruction(&format!("je {borrowed}")); // a raw slot lends its own box
-                    }
-                }
-                append_box_to_saved_array(ctx, true);
-                abi::emit_jump(ctx.emitter, &appended);
-                ctx.emitter.label(&borrowed);
-                emit_append_boxed_parameter_or_null(ctx, by_ref);
-                ctx.emitter.label(&appended);
-            }
-        }
+        append_parameter_current_value(ctx, &name)?;
     }
     // php lists a variadic's surplus arguments as ordinary entries after the fixed ones, so a
     // frame `f($a, ...$tail)` called `f(1, $x, $y)` reports `[1, $x, $y]`. Leaving them out also

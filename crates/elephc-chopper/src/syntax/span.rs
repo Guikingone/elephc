@@ -21,6 +21,9 @@
 /// produced. That matters because spans are used as MAP KEYS, not just as coordinates.
 pub const SYNTHETIC_LINE_BASE: u32 = 1_000_000;
 
+/// The line of every [`Span::engine_call`], past any synthetic line.
+const ENGINE_CALL_LINE: u32 = u32::MAX;
+
 /// Counts synthetic lines handed out this process. A compile is one process, so a given
 /// program always gets the same numbering.
 static NEXT_SYNTHETIC_LINE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -364,6 +367,19 @@ impl Span {
             end_line: line,
             end_col: 1,
         }
+    }
+
+    /// A synthetic span for a call the engine itself makes (an exception handler, a shutdown
+    /// function): the callee's frame has no file and no line, `[internal function]` in a trace.
+    /// The column is unique, so the span still singles out one node.
+    pub fn engine_call() -> Self {
+        let unique = Self::synthetic().line;
+        Self { line: ENGINE_CALL_LINE, col: unique, end_line: ENGINE_CALL_LINE, end_col: 1 }
+    }
+
+    /// Is this the span of a call the engine itself makes?
+    pub fn is_engine_call(self) -> bool {
+        self.line == ENGINE_CALL_LINE
     }
 
     /// Does this span point at a place in the program's own source?

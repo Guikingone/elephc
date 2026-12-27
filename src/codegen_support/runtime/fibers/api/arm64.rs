@@ -41,10 +41,12 @@ pub(super) fn emit_throw_state_error(emitter: &mut Emitter) {
     emitter.instruction("mov x19, x0");                                         // x19 = message bytes pointer (callee-saved across __rt_heap_alloc)
     emitter.instruction("mov x20, x1");                                         // x20 = message length (callee-saved across __rt_heap_alloc)
 
-    emitter.instruction("mov x0, #24");                                         // FiberError object size (8 class_id + 16 message property)
-    emitter.instruction("bl __rt_heap_alloc");                                  // x0 = freshly allocated payload pointer (heap header at -8)
-
-    emitter.instruction("mov x9, #4");                                          // heap kind 4 = object instance
+    // Every Throwable reader reaches the line, the trace and the previous link: allocate them all.
+    crate::codegen_support::throwable_layout::emit_allocate(
+        emitter,
+        crate::codegen_support::throwable_layout::PAYLOAD_SIZE,
+    );
+    emitter.instruction("mov x9, #6");                                          // heap kind 6 = Throwable
     emitter.instruction("str x9, [x0, #-8]");                                   // stamp the kind in the uniform heap header
     emitter.instruction("bl __rt_object_handle_acquire");                       // bind the new object to its PHP object handle
     abi::emit_load_symbol_to_reg(emitter, "x9", "_fiber_error_class_id", 0);    // x9 = runtime class id of FiberError
@@ -52,6 +54,7 @@ pub(super) fn emit_throw_state_error(emitter: &mut Emitter) {
 
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x19");                                   // message property low half = bytes pointer (matches Exception's message slot layout)
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x20");                                  // message property high half = byte length
+    crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(emitter, "x0");
 
     abi::emit_store_reg_to_symbol(emitter, "x0", "_exc_value", 0);              // _exc_value = the freshly built FiberError, matching the standard `throw` runtime contract
     emitter.instruction("bl __rt_throw_current");                               // unwind into the active try/catch chain (no return)

@@ -261,6 +261,13 @@ fn emit_uncaught_exception_handler_aarch64(emitter: &mut Emitter) {
     emitter.instruction("cbnz x19, 1f");                                        // dispatch through the PHP handler when one is active
     emitter.instruction("b __rt_report_uncaught_exception");                    // preserve the ordinary fatal report through a linkable branch
     emitter.label("1");
+    super::emit_unwind_to_main(emitter);
+    abi::emit_store_zero_to_symbol(emitter, "_concat_off", 0);
+    // A destructor of an abandoned local may have replaced or removed the handler.
+    abi::emit_load_symbol_to_reg(emitter, "x19", "_php_exception_handler_callable", 0);
+    emitter.instruction("cbnz x19, 3f");                                        // the handler php would find now
+    emitter.instruction("b __rt_report_uncaught_exception");                    // none is left: the ordinary report
+    emitter.label("3");
     abi::emit_store_zero_to_symbol(emitter, "_php_exception_handler_callable", 0);
     abi::emit_load_symbol_to_reg(emitter, "x22", "_php_exception_handler_value", 0);
     abi::emit_store_zero_to_symbol(emitter, "_php_exception_handler_value", 0);
@@ -292,6 +299,7 @@ fn emit_uncaught_exception_handler_aarch64(emitter: &mut Emitter) {
     // before the invoker is loaded: an AArch64 symbol access clobbers x9.
     abi::emit_load_symbol_to_reg(emitter, "x23", "_exc_value", 0);
     abi::emit_store_zero_to_symbol(emitter, "_exc_value", 0);
+    super::emit_publish_engine_site(emitter);
     emitter.instruction(&format!("ldr x9, [x19, #{CALLABLE_DESC_INVOKER_OFFSET}]")); // load the handler's uniform invoker entry
     emitter.instruction("cbnz x9, 2f");                                         // continue only with a valid uniform invoker
     abi::emit_store_reg_to_symbol(emitter, "x23", "_exc_value", 0);
@@ -320,7 +328,7 @@ fn emit_uncaught_exception_handler_aarch64(emitter: &mut Emitter) {
     // php-src keeps calling the shutdown functions after the handler, even when the exception
     // escaped one of them: force the run in progress to drain the rest.
     abi::emit_shutdown_functions_call(emitter, true);
-    emitter.instruction("bl __rt_shutdown_call_destructors");                   // php destructs every live object once the terminal handler returned
+    emitter.instruction("bl __rt_shutdown_destruct");                           // php destructs every live object once the terminal handler returned
     emitter.instruction("bl __rt_ob_flush_all");                                // flush output produced by the terminal handler
     abi::emit_exit(emitter, 0);
 }
@@ -332,6 +340,12 @@ fn emit_uncaught_exception_handler_x86_64(emitter: &mut Emitter) {
     abi::emit_load_symbol_to_reg(emitter, "r12", "_php_exception_handler_callable", 0);
     emitter.instruction("test r12, r12");                                       // is a PHP exception handler registered?
     emitter.instruction("jz __rt_report_uncaught_exception");                   // no, preserve the ordinary uncaught fatal report
+    super::emit_unwind_to_main(emitter);
+    abi::emit_store_zero_to_symbol(emitter, "_concat_off", 0);
+    // A destructor of an abandoned local may have replaced or removed the handler.
+    abi::emit_load_symbol_to_reg(emitter, "r12", "_php_exception_handler_callable", 0);
+    emitter.instruction("test r12, r12");                                       // the handler php would find now
+    emitter.instruction("jz __rt_report_uncaught_exception");                   // none is left: the ordinary report
     abi::emit_store_zero_to_symbol(emitter, "_php_exception_handler_callable", 0);
     abi::emit_load_symbol_to_reg(emitter, "r13", "_php_exception_handler_value", 0);
     abi::emit_store_zero_to_symbol(emitter, "_php_exception_handler_value", 0);
@@ -359,6 +373,7 @@ fn emit_uncaught_exception_handler_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rax, r15");                                        // drop the raw array's construction owner
     emitter.instruction("call __rt_decref_any");                                // the boxed container now owns the array
 
+    super::emit_publish_engine_site(emitter);
     emitter.instruction(&format!("mov r10, QWORD PTR [r12 + {CALLABLE_DESC_INVOKER_OFFSET}]")); // load the handler's uniform invoker entry
     emitter.instruction("test r10, r10");                                       // reject malformed descriptors without an invoker
     emitter.instruction("jz __rt_report_uncaught_exception");                   // fall back to the safe fatal report
@@ -389,7 +404,7 @@ fn emit_uncaught_exception_handler_x86_64(emitter: &mut Emitter) {
     // php-src keeps calling the shutdown functions after the handler, even when the exception
     // escaped one of them: force the run in progress to drain the rest.
     abi::emit_shutdown_functions_call(emitter, true);
-    emitter.instruction("call __rt_shutdown_call_destructors");                 // php destructs every live object once the terminal handler returned
+    emitter.instruction("call __rt_shutdown_destruct");                         // php destructs every live object once the terminal handler returned
     emitter.instruction("call __rt_ob_flush_all");                              // flush output produced by the terminal handler
     abi::emit_exit(emitter, 0);
 }

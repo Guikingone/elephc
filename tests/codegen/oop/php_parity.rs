@@ -766,3 +766,66 @@ fn test_php_parity_typed_properties_sharing_a_boxed_reference() {
         include_str!("../../fixtures/php_parity/typed_properties_sharing_a_boxed_reference.out"),
     );
 }
+
+/// `foreach (... as &$v)` over a static local, whole or one element, writes into the static.
+#[test]
+fn test_php_parity_by_reference_foreach_over_a_static() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/by_reference_foreach_over_a_static.php"),
+        include_str!("../../fixtures/php_parity/by_reference_foreach_over_a_static.out"),
+    );
+}
+
+/// Appends and destructuring into `$object->$name`, with the object, name and value read in php's order.
+#[test]
+fn test_php_parity_runtime_named_property_targets() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/runtime_named_property_targets.php"),
+        include_str!("../../fixtures/php_parity/runtime_named_property_targets.out"),
+    );
+}
+
+/// The exception handler and shutdown functions run from the engine, once the locals of the abandoned frames are destroyed.
+#[test]
+fn test_php_parity_engine_callbacks_run_on_an_unwound_stack() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/engine_callbacks_run_on_an_unwound_stack.php"),
+        include_str!("../../fixtures/php_parity/engine_callbacks_run_on_an_unwound_stack.out"),
+    );
+}
+
+/// `exit()` destroys locals, runs the shutdown functions, then destroys the script's variables backwards and the rest by handle.
+#[test]
+fn test_php_parity_exit_destroys_in_php_order() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/exit_destroys_in_php_order.php"),
+        include_str!("../../fixtures/php_parity/exit_destroys_in_php_order.out"),
+    );
+}
+
+/// `exit()` in a destructor of the final destruction ends it.
+#[test]
+fn test_php_parity_exit_in_a_final_destructor() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/exit_in_a_final_destructor.php"),
+        include_str!("../../fixtures/php_parity/exit_in_a_final_destructor.out"),
+    );
+}
+
+/// A closure names the class it was written in through any nesting, and holds its `$this` even when its body does not read it.
+#[test]
+fn test_php_parity_nested_closure_reflection() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/nested_closure_reflection.php"),
+        include_str!("../../fixtures/php_parity/nested_closure_reflection.out"),
+    );
+}
+
+/// A trace lists the value a parameter holds when it is taken, whatever type was assigned to it before or after.
+#[test]
+fn test_php_parity_trace_arguments_of_rebound_parameters() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/trace_arguments_of_rebound_parameters.php"),
+        include_str!("../../fixtures/php_parity/trace_arguments_of_rebound_parameters.out"),
+    );
+}

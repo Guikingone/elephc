@@ -2335,6 +2335,8 @@ fn emit_main_function(
     }
     if web {
         frame::emit_web_exit_landing(&mut ctx);
+    } else {
+        frame::emit_main_shutdown_order(&mut ctx);
     }
     emit_endfn_marker(ctx.emitter, function.display_name());
     if web {

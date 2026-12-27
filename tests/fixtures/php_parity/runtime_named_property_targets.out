@@ -1,0 +1,51 @@
+stdClass Object
+(
+    [x1] => Array
+        (
+            [0] => 1
+            [1] => 2
+        )
+
+)
+Array
+(
+    [0] => 9
+)
+stdClass Object
+(
+    [x1b] => 1
+    [z] => 2
+    [x1] => 9
+    [y] => 2
+)
+Lists Object
+(
+    [list] => Array
+        (
+            [0] => 1
+            [1] => 2
+            [2] => x
+            [3] => x
+        )
+
+    [m] => Array
+        (
+            [0] => x
+            [1] => x
+        )
+
+    [p:Lists:private] => Array
+        (
+            [0] => x
+            [1] => x
+        )
+
+)
+2
+nv1
+Array
+(
+    [0] => 5
+    [1] => 7
+    [2] => 8
+)

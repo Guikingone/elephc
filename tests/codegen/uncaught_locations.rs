@@ -111,3 +111,81 @@ fn test_uncaught_exception_still_runs_the_destructors() {
         "destructors must follow the report: {err:?}"
     );
 }
+
+/// An exception leaving a generator names the frames it was created under, though the generator's
+/// stack is gone when the report is written, and the abandoned locals are destroyed before it.
+#[test]
+fn test_uncaught_exception_from_a_generator_keeps_its_frames() {
+    let out = compile_and_run_expect_failure(
+        r#"<?php
+class D { function __construct(public string $n) {} function __destruct() { echo "~{$this->n}\n"; } }
+function g() { $d = new D('gen'); yield 1; throw new Exception('in gen'); }
+function a() { $l = new D('a'); foreach (g() as $v) { echo $v, "\n"; } }
+a();
+"#,
+    );
+    let out = strip_script_paths(&out);
+    assert!(
+        out.contains(
+            "1\n~gen\n~a\n\nFatal error: Uncaught Exception: in gen in F:3\nStack trace:\n#0 F(4): g()\n#1 F(5): a()\n#2 {main}\n  thrown in F on line 3"
+        ),
+        "unexpected report: {out:?}"
+    );
+}
+
+/// A destructor that throws while the abandoned locals are destroyed joins the reported chain.
+#[test]
+fn test_uncaught_exception_chains_the_one_a_destructor_throws() {
+    let out = compile_and_run_expect_failure(
+        r#"<?php
+class D { function __destruct() { throw new LogicException('in destructor'); } }
+function b() {
+    $d = new D;
+    throw new Exception('x');
+}
+b();
+"#,
+    );
+    let out = strip_script_paths(&out);
+    assert!(
+        out.contains(
+            "Fatal error: Uncaught Exception: x in F:5\nStack trace:\n#0 F(7): b()\n#1 {main}\n\nNext LogicException: in destructor in F:2\nStack trace:\n#0 F(7): D->__destruct()\n#1 {main}\n  thrown in F on line 2"
+        ),
+        "unexpected report: {out:?}"
+    );
+}
+
+/// `exit()` in a generator iterated by a fiber destroys the generator's locals, the fiber's, then
+/// those of the frame that started the fiber, before the shutdown functions run.
+#[test]
+fn test_exit_in_nested_coroutines_unwinds_every_resumer() {
+    let out = compile_and_run(
+        r#"<?php
+class D { function __construct(public string $n) {} function __destruct() { echo "~{$this->n}\n"; } }
+$f = new Fiber(function () { $d = new D('body'); $g = (function () { $e = new D('inner'); yield 1; exit("bye\n"); })(); foreach ($g as $v) { echo $v, "\n"; } });
+function a($f) { $l = new D('resumer'); $f->start(); }
+register_shutdown_function(function () { echo "shutdown\n"; });
+a($f);
+"#,
+    );
+    assert_eq!(out, "1\nbye\n~inner\n~body\n~resumer\nshutdown\n");
+}
+
+/// A `FiberError` is a whole Throwable: its line and previous link were read past its allocation.
+#[test]
+fn test_fiber_error_has_a_line_and_no_previous() {
+    let out = compile_and_run(
+        r#"<?php
+$f = new Fiber(function () { Fiber::suspend(1); });
+$f->start();
+try {
+    $f->start();
+} catch (FiberError $e) { echo $e->getMessage(), '|', $e->getLine(), '|', $e->getPrevious() === null ? 'none' : 'some', "\n"; }
+try { $f->getReturn(); } catch (FiberError $e) { echo $e->getMessage(), '|', $e->getLine(), "\n"; }
+"#,
+    );
+    assert_eq!(
+        out,
+        "Cannot start a fiber that has already been started|5|none\nCannot get fiber return value: The fiber has not returned|7\n"
+    );
+}

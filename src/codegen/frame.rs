@@ -425,7 +425,22 @@ fn reads_a_throwable_trace(module: &Module, inst: &crate::ir::Instruction) -> bo
 /// reader to materialize (print index -1), and a print-only reader would write `#-1 ...` lines
 /// to stdout instead.
 pub(super) fn module_materializes_backtrace(module: &Module) -> bool {
-    module.materialized_backtrace(|| module.uses_php_backtrace() || module_reads_a_throwable_trace(module))
+    module.materialized_backtrace(|| {
+        module.uses_php_backtrace()
+            || module_reads_a_throwable_trace(module)
+            || (module_throws(module) && module_reports_from_recorded_traces(module))
+    })
+}
+
+/// Returns whether an uncaught exception of this module can be reported after its frames are gone:
+/// it left a generator or a fiber, whose stack ended with it, or php destroys the abandoned locals
+/// first and one of their destructors can throw in turn.
+fn module_reports_from_recorded_traces(module: &Module) -> bool {
+    module_has_destructors(module)
+        || module.scan_user_bodies("module_reports_from_recorded_traces").any(|function| {
+            function.flags.is_generator
+                || function.instructions.iter().any(|inst| inst.op == Op::FiberRuntimeCall)
+        })
 }
 
 /// Returns whether an emitted body can observe per-request GC timing metrics.
@@ -668,6 +683,89 @@ pub(super) fn emit_main_prologue(ctx: &mut FunctionContext<'_>) {
     emit_registered_instr_enter(ctx);
     let entry_label = ctx.emitter.entry_symbol();
     emit_exception_activation_push(ctx, entry_label);
+    emit_publish_trace_renderer(ctx);
+    if module_has_destructors(ctx.module) {
+        // `exit()` and an uncaught exception end the script from another frame, and still destroy
+        // the script's variables in php's order: the runtime calls back into this frame.
+        ctx.emitter.comment("publish the script's shutdown destruction for the abrupt exits");
+        let scratch = abi::temp_int_reg(ctx.emitter.target);
+        abi::emit_symbol_address(ctx.emitter, scratch, MAIN_SHUTDOWN_ORDER_LABEL);
+        abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_main_shutdown_order", 0);
+        let frame = abi::frame_pointer_reg(ctx.emitter);
+        abi::emit_store_reg_to_symbol(ctx.emitter, frame, "_main_frame", 0);
+    }
+}
+
+/// Publishes the function that renders a recorded trace, for the uncaught-exception report, in a
+/// module whose Throwables record one.
+fn emit_publish_trace_renderer(ctx: &mut FunctionContext<'_>) {
+    let renderer = crate::throwable_string_prelude::TRACE_STRING_FN;
+    if !module_materializes_backtrace(ctx.module)
+        || !ctx.module.functions.iter().any(|function| function.name == renderer)
+    {
+        return;
+    }
+    ctx.emitter.comment("publish the renderer of recorded exception traces");
+    let scratch = abi::temp_int_reg(ctx.emitter.target);
+    abi::emit_symbol_address(ctx.emitter, scratch, &crate::names::function_symbol(renderer));
+    abi::emit_store_reg_to_symbol(ctx.emitter, scratch, "_throwable_trace_string_fn", 0);
+}
+
+/// The routine that destroys the script's variables in php's shutdown order from another frame.
+const MAIN_SHUTDOWN_ORDER_LABEL: &str = "_elephc_main_shutdown_order";
+
+/// Returns whether any class of the module declares or inherits a destructor.
+fn module_has_destructors(module: &Module) -> bool {
+    module.class_infos.values().any(|info| info.methods.contains_key("__destruct"))
+}
+
+/// Emits [`MAIN_SHUTDOWN_ORDER_LABEL`], which takes the script's frame and destroys its variables
+/// as [`emit_main_epilogue`] does. Called once, by `__rt_shutdown_destruct`.
+pub(super) fn emit_main_shutdown_order(ctx: &mut FunctionContext<'_>) {
+    if !module_has_destructors(ctx.module) {
+        return;
+    }
+    ctx.emitter.blank();
+    ctx.emitter.comment("shutdown destruction of the script's variables, from an abrupt exit");
+    ctx.emitter.label_global(MAIN_SHUTDOWN_ORDER_LABEL);
+    emit_on_borrowed_frame(ctx, emit_shutdown_destructor_order);
+}
+
+/// Emits a routine body that runs `body` on the PHP frame its first argument points at, on its
+/// own stack, and returns.
+fn emit_on_borrowed_frame(ctx: &mut FunctionContext<'_>, body: impl FnOnce(&mut FunctionContext<'_>)) {
+    // The callback borrows the abandoned frame's x29; x28 is the walker's, not that frame's base.
+    let frame_slot_base = ctx.emitter.frame_slot_base.take();
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            ctx.emitter.instruction("sub sp, sp, #32");                         // reserve an aligned callback frame
+            ctx.emitter.instruction("stp x29, x30, [sp, #16]");                 // preserve the callback frame chain and return address
+            ctx.emitter.instruction("str x19, [sp, #8]");                       // preserve the scratch stack-base register
+            ctx.emitter.instruction("mov x19, sp");                             // remember the callback stack before cleanup switches frames
+            ctx.emitter.instruction("mov x29, x0");                             // select the abandoned PHP frame passed by the unwinder
+            body(ctx);
+            ctx.emitter.instruction("mov sp, x19");                             // restore the callback stack after frame-relative cleanup
+            ctx.emitter.instruction("ldr x19, [sp, #8]");                       // restore the caller's scratch stack-base register
+            ctx.emitter.instruction("ldp x29, x30, [sp, #16]");                 // restore the callback frame chain and return address
+            ctx.emitter.instruction("add sp, sp, #32");                         // release the aligned callback frame
+            ctx.emitter.instruction("ret");                                     // return to the exception frame walker
+        }
+        Arch::X86_64 => {
+            ctx.emitter.instruction("push rbp");                                // preserve the callback caller's frame pointer
+            ctx.emitter.instruction("mov rbp, rsp");                            // establish the callback frame pointer
+            ctx.emitter.instruction("push r12");                                // preserve the stack-base register used across cleanup calls
+            ctx.emitter.instruction("sub rsp, 8");                              // keep the callback stack aligned for nested cleanup calls
+            ctx.emitter.instruction("mov r12, rbp");                            // remember the callback frame before selecting the PHP frame
+            ctx.emitter.instruction("mov rbp, rdi");                            // select the abandoned PHP frame passed by the unwinder
+            body(ctx);
+            ctx.emitter.instruction("mov rbp, r12");                            // restore the callback frame after PHP-local cleanup
+            ctx.emitter.instruction("lea rsp, [rbp - 8]");                      // discard cleanup-call stack temporaries and padding
+            ctx.emitter.instruction("pop r12");                                 // restore the caller's preserved stack-base register
+            ctx.emitter.instruction("pop rbp");                                 // restore the caller's frame pointer
+            ctx.emitter.instruction("ret");                                     // return to the exception frame walker
+        }
+    }
+    ctx.emitter.frame_slot_base = frame_slot_base;
 }
 
 /// Emits a callable function prologue using an already-resolved entry label.
@@ -948,38 +1046,7 @@ pub(super) fn emit_exception_cleanup_callback(
     }
     ctx.emitter.label_global(&callback);
     ctx.unwinding_cleanup = true;
-    // The callback borrows the abandoned frame's x29; x28 is the walker's, not that frame's base.
-    let frame_slot_base = ctx.emitter.frame_slot_base.take();
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            ctx.emitter.instruction("sub sp, sp, #32");                         // reserve an aligned callback frame
-            ctx.emitter.instruction("stp x29, x30, [sp, #16]");                 // preserve the callback frame chain and return address
-            ctx.emitter.instruction("str x19, [sp, #8]");                       // preserve the scratch stack-base register
-            ctx.emitter.instruction("mov x19, sp");                             // remember the callback stack before cleanup switches frames
-            ctx.emitter.instruction("mov x29, x0");                             // select the abandoned PHP frame passed by the unwinder
-            emit_function_local_epilogue_cleanup(ctx, None, None);
-            ctx.emitter.instruction("mov sp, x19");                             // restore the callback stack after frame-relative cleanup
-            ctx.emitter.instruction("ldr x19, [sp, #8]");                       // restore the caller's scratch stack-base register
-            ctx.emitter.instruction("ldp x29, x30, [sp, #16]");                 // restore the callback frame chain and return address
-            ctx.emitter.instruction("add sp, sp, #32");                         // release the aligned callback frame
-            ctx.emitter.instruction("ret");                                     // return to the exception frame walker
-        }
-        Arch::X86_64 => {
-            ctx.emitter.instruction("push rbp");                                // preserve the callback caller's frame pointer
-            ctx.emitter.instruction("mov rbp, rsp");                            // establish the callback frame pointer
-            ctx.emitter.instruction("push r12");                                // preserve the stack-base register used across cleanup calls
-            ctx.emitter.instruction("sub rsp, 8");                              // keep the callback stack aligned for nested cleanup calls
-            ctx.emitter.instruction("mov r12, rbp");                            // remember the callback frame before selecting the PHP frame
-            ctx.emitter.instruction("mov rbp, rdi");                            // select the abandoned PHP frame passed by the unwinder
-            emit_function_local_epilogue_cleanup(ctx, None, None);
-            ctx.emitter.instruction("mov rbp, r12");                            // restore the callback frame after PHP-local cleanup
-            ctx.emitter.instruction("lea rsp, [rbp - 8]");                      // discard cleanup-call stack temporaries and padding
-            ctx.emitter.instruction("pop r12");                                 // restore the caller's preserved stack-base register
-            ctx.emitter.instruction("pop rbp");                                 // restore the caller's frame pointer
-            ctx.emitter.instruction("ret");                                     // return to the exception frame walker
-        }
-    }
-    ctx.emitter.frame_slot_base = frame_slot_base;
+    emit_on_borrowed_frame(ctx, |ctx| emit_function_local_epilogue_cleanup(ctx, None, None));
     ctx.unwinding_cleanup = false;
 }
 
@@ -1270,8 +1337,13 @@ fn emit_main_static_local_cleanup(ctx: &mut FunctionContext<'_>) {
 /// second step. A global cell that a `global` statement shares is a php reference and is not
 /// visited by the first step either.
 fn emit_shutdown_destructor_order(ctx: &mut FunctionContext<'_>) {
-    if !ctx.module.class_infos.values().any(|info| info.methods.contains_key("__destruct")) {
+    if !module_has_destructors(ctx.module) {
         return;
+    }
+    if !ctx.web {
+        // A destructor that throws or calls `exit()` ends php's destruction: the exit paths it
+        // reaches must not run the remaining destructors.
+        abi::emit_store_imm_to_symbol(ctx.emitter, "_shutdown_destructing", 0, 1);
     }
     ctx.emitter.comment("shutdown: destroy sole-owner variables newest first, then every destructor by handle");
     let mut locals = main_cleanup_locals(ctx)
@@ -1566,6 +1638,7 @@ pub(super) fn emit_web_handler_prologue(ctx: &mut FunctionContext<'_>) {
     emit_registered_instr_enter(ctx);
     super::source_units::emit_state_install(ctx);
     emit_exception_activation_push(ctx, WEB_HANDLER_SYMBOL);
+    emit_publish_trace_renderer(ctx);
     emit_web_exit_handler_push(ctx);
     emit_web_fatal_arm(ctx);
 }

@@ -913,10 +913,9 @@ fn literal_constant_is_defined(ctx: &FunctionContext<'_>, constant_name: &str) -
 /// that does not exist. That exception is deliberate and carries its argument on the predicate.
 ///
 /// Bridge-linked extensions stay on top of this through `crate::codegen::linked_extensions()` —
-/// see [`extension_is_loaded`]. That path is NOT filtered by fact 1 yet: `openssl` (4 of php's 64
-/// functions), `hash` (9/20), `mysqli` (84/106), `gd` (83/106), `zlib` (4/30), `posix` (2/41) and
-/// `curl` (34/35 — only `curl_file_create` is missing) still report loaded when their bridge is
-/// linked, which is the same over-claim in a different place. It is left as measured, named work
+/// see [`extension_is_loaded`]. That path is NOT filtered by fact 1 yet: an extension elephc covers in
+/// part (`openssl`, `gd`, `zlib`, `posix`) still reports loaded when its bridge is linked, which
+/// is the same over-claim in a different place. It is left as measured, named work
 /// rather than changed here because each is pinned by its own end-to-end test that specifies the
 /// link-set reading.
 pub(in crate::codegen::lower_inst) fn always_loaded_extension_names(

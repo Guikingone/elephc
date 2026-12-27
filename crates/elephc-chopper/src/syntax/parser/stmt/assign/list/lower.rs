@@ -215,7 +215,7 @@ fn lower_assignment_target(target: Expr, value: Expr, span: Span) -> Option<Stmt
     // A deeper element (`$a['k'][$j]`, `$o->p['a']['b']`) is the plain assignment's
     // `NestedArrayAssign`, exactly as `$a['k'][$j] = $v;` parses.
     if let ExprKind::ArrayAccess { array, .. } = &target.kind {
-        if matches!(array.kind, ExprKind::ArrayAccess { .. }) {
+        if matches!(array.kind, ExprKind::ArrayAccess { .. } | ExprKind::DynamicPropertyAccess { .. }) {
             return Some(Stmt::new(StmtKind::NestedArrayAssign { target, value }, span));
         }
     }
@@ -248,6 +248,9 @@ fn lower_assignment_target(target: Expr, value: Expr, span: Span) -> Option<Stmt
             property,
             value,
         },
+        ExprKind::DynamicPropertyAccess { object, property } => {
+            super::super::postfix::dynamic_property_store(*object, *property, value, span)
+        }
         ExprKind::StaticPropertyAccess { receiver, property } => StmtKind::StaticPropertyAssign {
             receiver,
             property,
@@ -271,6 +274,9 @@ fn lower_append_target(base: Expr, value: Expr, span: Span) -> Option<Stmt> {
         return super::super::postfix::lower_nested_append_assignment(base, value, span).ok();
     }
     let kind = match base.kind {
+        ExprKind::DynamicPropertyAccess { object, property } => {
+            return Some(super::super::postfix::dynamic_property_append(*object, *property, value, span));
+        }
         ExprKind::Variable(array) => StmtKind::ArrayPush { array, value },
         ExprKind::PropertyAccess { object, property } => {
             StmtKind::PropertyArrayPush {

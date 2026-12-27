@@ -949,7 +949,8 @@ return call_user_func("inet_ntop", call_user_func_array("inet_pton", ["ip" => "2
 /// `--features curl` it both appears in the list and satisfies `in_array`, so this test
 /// reads the expected shape from `cfg!(feature = "curl")` rather than hard-coding one.
 /// The count includes every module whose catalog function list is php's whole list and which
-/// eval implements in full (`ctype`, `mbstring`, `fileinfo`, `gmp` and `tokenizer` among them).
+/// eval implements in full (`ctype`, `hash`, `mbstring`, `gmp` and `tokenizer` among them), without the ones the host
+/// program decides (`fileinfo`, `filter`, `sodium`).
 #[test]
 fn execute_program_dispatches_get_loaded_extensions_builtin() {
     let curl_present = cfg!(feature = "curl");

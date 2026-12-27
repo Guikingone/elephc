@@ -3,6 +3,8 @@
 //!
 //! Called from:
 //! - `crate::codegen_support::runtime::emitters::emit_runtime()` (definitions).
+//! - `exit()`, the uncaught-exception report and the exception-handler dispatcher, through
+//!   `__rt_shutdown_destruct`.
 //! - `crate::codegen::frame::emit_main_epilogue`, which runs them before any global or local is
 //!   released.
 //!
@@ -30,6 +32,7 @@ use crate::codegen_support::platform::Arch;
 
 /// Emits both shutdown helpers for the active target.
 pub(crate) fn emit_shutdown_destructors(emitter: &mut Emitter) {
+    emit_shutdown_destruct(emitter);
     match emitter.target.arch {
         Arch::AArch64 => {
             emit_release_sole_object_aarch64(emitter);
@@ -40,6 +43,34 @@ pub(crate) fn emit_shutdown_destructors(emitter: &mut Emitter) {
             emit_call_destructors_x86_64(emitter);
         }
     }
+}
+
+/// Emits `__rt_shutdown_destruct`, the whole sequence for a script that ends from another frame
+/// than its own (`exit()`, an uncaught exception): the script's published routine once, which
+/// ends with the second step, or that step alone when nothing was published. A destructor that
+/// throws or exits ends php's destruction, so a second entry returns at once.
+fn emit_shutdown_destruct(emitter: &mut Emitter) {
+    let routine = abi::temp_int_reg(emitter.target);
+    let frame = abi::int_arg_reg_name(emitter.target, 0);
+    emitter.blank();
+    emitter.comment("--- runtime: shutdown_destruct ---");
+    emitter.label_global("__rt_shutdown_destruct");
+    abi::emit_frame_prologue(emitter, 16);
+    abi::emit_load_symbol_to_reg(emitter, frame, "_shutdown_destructing", 0);
+    abi::emit_branch_if_zero_wide(emitter, frame, "__rt_shutdown_destruct_begin");
+    abi::emit_jump(emitter, "__rt_shutdown_destruct_done");
+    emitter.label("__rt_shutdown_destruct_begin");
+    abi::emit_store_imm_to_symbol(emitter, "_shutdown_destructing", 0, 1);
+    abi::emit_load_symbol_to_reg(emitter, frame, "_main_frame", 0);
+    abi::emit_load_symbol_to_reg(emitter, routine, "_main_shutdown_order", 0);
+    abi::emit_branch_if_zero_wide(emitter, routine, "__rt_shutdown_destruct_handles");
+    abi::emit_call_reg(emitter, routine);
+    abi::emit_jump(emitter, "__rt_shutdown_destruct_done");
+    emitter.label("__rt_shutdown_destruct_handles");
+    abi::emit_call_label(emitter, "__rt_shutdown_call_destructors");
+    emitter.label("__rt_shutdown_destruct_done");
+    abi::emit_frame_restore(emitter, 16);
+    abi::emit_return(emitter);
 }
 
 /// `x0` = address of the variable slot, `x1` = 1 when the slot holds a boxed Mixed.
@@ -79,6 +110,9 @@ fn emit_release_sole_object_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x14, [x13]");                                      // count this release so the epilogue repeats the walk
     emitter.instruction("add x14, x14, #1");                                    // one more variable released
     emitter.instruction("str x14, [x13]");                                      // keep the count
+    emitter.instruction("mov x15, x9");                                         // the site publication borrows x9 and x10
+    crate::codegen_support::runtime::exceptions::emit_publish_engine_site(emitter);
+    emitter.instruction("mov x9, x15");                                         // the value the slot held
     emitter.instruction("str xzr, [x0]");                                       // empty the variable before its destructor can read it
     emitter.instruction("mov x0, x9");                                          // release the value the slot held
     emitter.instruction("cbz x1, __rt_shutdown_sole_decref_object");            // an object slot releases the object
@@ -121,6 +155,7 @@ fn emit_release_sole_object_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jne __rt_shutdown_sole_ret");                          // not an object block
     abi::emit_symbol_address(emitter, "r11", "_shutdown_released");
     emitter.instruction("add QWORD PTR [r11], 1");                              // count this release so the epilogue repeats the walk
+    crate::codegen_support::runtime::exceptions::emit_publish_engine_site(emitter);
     emitter.instruction("mov QWORD PTR [rdi], 0");                              // empty the variable before its destructor can read it
     emitter.instruction("mov rax, r9");                                         // release the value the slot held
     emitter.instruction("test rsi, rsi");                                       // box or object?
@@ -175,6 +210,7 @@ fn emit_call_destructors_aarch64(emitter: &mut Emitter) {
     emitter.instruction("cbz x0, __rt_shutdown_destructors_step_next");         // nothing to run
     emitter.instruction("mov x9, #1");                                          // a destructor runs in this pass
     emitter.instruction("str x9, [sp, #8]");                                    // objects it creates may still be pending: repeat the pass
+    crate::codegen_support::runtime::exceptions::emit_publish_engine_site(emitter);
     emitter.instruction("ldr x0, [sp, #16]");                                   // the object
     emitter.instruction("bl __rt_call_object_destructor");                      // run __destruct and mark it called
     emitter.instruction("ldr x0, [sp, #16]");                                   // the object, still alive
@@ -260,6 +296,7 @@ fn emit_call_destructors_x86_64(emitter: &mut Emitter) {
     emitter.instruction("test rax, rax");                                       // a destructor exists?
     emitter.instruction("jz __rt_shutdown_destructors_step_next");              // nothing to run
     emitter.instruction("mov QWORD PTR [rbp - 16], 1");                         // objects the destructor creates may still be pending: repeat the pass
+    crate::codegen_support::runtime::exceptions::emit_publish_engine_site(emitter);
     emitter.instruction("mov rdi, QWORD PTR [rbp - 24]");                       // the object
     emitter.instruction("call __rt_call_object_destructor");                    // run __destruct and mark it called
     emitter.instruction("mov rdi, QWORD PTR [rbp - 24]");                       // the object, still alive
@@ -289,4 +326,27 @@ fn emit_call_destructors_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_shutdown_no_destructor");
     emitter.instruction("xor eax, eax");                                        // no destructor
     emitter.instruction("ret");                                                 // return
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codegen_support::platform::Target;
+
+    /// Every target tests and sets the once flag before it picks the script's routine or the walk
+    /// by handle, so a destructor that exits cannot start the destruction again.
+    #[test]
+    fn shutdown_destruct_starts_once_on_every_target() {
+        for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            emit_shutdown_destruct(&mut emitter);
+            let asm = emitter.output();
+            let flag = asm.find("_shutdown_destructing").expect("reads the once flag");
+            let begin = asm.find("__rt_shutdown_destruct_begin:").expect("first entry");
+            let routine = asm.find("_main_shutdown_order").expect("reads the script's routine");
+            assert!(flag < begin && begin < routine, "{name}\n{asm}");
+            assert!(asm[begin..routine].contains("_shutdown_destructing"), "{name}: sets the flag");
+            assert!(asm.contains("__rt_shutdown_call_destructors"), "{name}: walks the handles");
+        }
+    }
 }

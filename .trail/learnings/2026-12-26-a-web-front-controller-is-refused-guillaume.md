@@ -35,6 +35,18 @@ The master process calls libcurl's global initialization at startup, as php does
 In the code: `__rt_hash_set_reference_boxed` in `src/codegen_support/runtime/arrays/hash_set.rs`; the same rule for persistent wrappers in `hash_set/persistent_references.rs` and `objects/mixed_array_set.rs`. Regression fixture: `tests/fixtures/php_parity/reference_bound_over_an_element_reference.php`.
 A reference has one payload layout for all its holders. A typed property that is the only holder keeps its raw layout; one bound to a variable that another property also joins, that is bound in a loop, or that is a boxed by-reference parameter gets a boxed slot, and the parameter bound to it is boxed too, caller included (constructors as well).
 In the code: `src/types/checker/shared_property_references.rs`, `ref_param_widening.rs`, `bind_property_to_local_cell` in `src/ir_lower/context.rs`.
+- `exit()` and the uncaught report unwind to `{main}` through one routine. Inside a generator or a fiber it unwinds that body first, then the frames that resumed it, on the stack that is running.
+- The coroutine gets an extra reference that is never given back: one of the resumer's locals may own it, and releasing it would unmap the running stack.
+- The uncaught report prints the trace a Throwable recorded at creation when it has one. Only then can the abandoned locals be destroyed first, which is what lets an exception thrown by their destructors join the reported chain.
+- A module that throws and has a destructor, a generator or a fiber records traces. The others keep the live walk and pay nothing.
+
+In the code: `exceptions/main_activation.rs`, `exceptions/recorded_trace.rs`, `frame.rs::module_reports_from_recorded_traces`.
+- The exception handler and shutdown functions are called by the engine: no call site (`[internal function]`) and a stack that starts at `{main}`. The abandoned frames are unwound before them.
+- `exit()` and an uncaught exception call back into main's frame to destroy the script's variables in php's order: last declared first when nothing else owns them, then the remaining objects by handle. An `exit()` or a throw in one of those destructors stops the rest.
+- A destructor call saves and restores the published call site, since nested objects are destroyed from the same place.
+- Every non-static closure written in a method holds `$this`, even when its body does not read it: php reflects it and it keeps the object alive.
+
+In the code: `emit_main_shutdown_order`, `emit_publish_engine_site`, `call_destructor.rs`, `ir_lower/expr/closures.rs`.
 
 ## Tried and ruled out
 Reading the worker's exit code: 255 with no text says nothing, the refused include wrote its message to an output that was then dropped.
@@ -44,6 +56,9 @@ Turning off the macOS fork safety check, by environment or by a marker in the bi
 - Counting every parameter as a name the caller reads: too strict, nobody reads a by-value parameter after the include.
 Fixing only the persistent-wrapper paths changed nothing: an array literal's `&$v` element is a hash entry of its own reference kind (tag 11), not a wrapper.
 Letting the variable adopt the property's cell: in a loop each turn moved the variable to a new object's cell, so earlier objects stopped sharing it.
+- Walking the live frames after the unwinding: they are gone, and a generator's stack ended with its exception anyway.
+- Rendering the report before the unwinding in every program: an exception thrown by a destructor then never appears.
+- Unwinding before the report is rendered in a program whose exceptions record nothing: the frames of its trace are lost.
 
 ## Watch out
 `emit_load_symbol_to_reg` clobbers x9 on aarch64: a route kept in x9 across it sent CLI memory fatals to stderr.
@@ -61,3 +76,7 @@ In the code: `PhpType::php_iterable`, `build_method_sig`, `ancestor_return_stora
 In the code: `rewrite_body` in scoped_include_units.rs, `deprecated_enum_cases` in initializer_reads.rs, `for_class_as`, `array_referenced_locals`.
 The defect stayed hidden while `ReflectionReference::fromArrayElement` answered null. Once it worked, Symfony's VarCloner took this path on every profiled form page and overwrote live objects, which then crashed far away in the object-to-array cast.
 A variable's cell carries no typed-reference guard. Attaching the property's guard needs a matching detach when the property lets go of the reference, otherwise legal later writes would be refused.
+- An empty recorded trace counts as none, because a site that recorded nothing leaves the same value.
+- A Throwable built by a runtime helper must allocate the whole payload. FiberError allocated only its message, and its line and previous link were read from the next heap block.
+- A parameter assigned another storage type leaves several slots under one name. A trace must choose the live one at run time.
+- An ordinary oversized POST is reported before `X-Powered-By` is queued, a multipart one after. Output that starts in no file leaves the origin out of every "headers already sent" message.

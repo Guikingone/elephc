@@ -7,6 +7,8 @@
 //!
 //! Key details:
 //! - Exception matching and unwinding must keep handler-stack, call-frame cleanup, and class metadata invariants aligned.
+//! - php reports a destructor of an abandoned frame's local at the line that called that frame, so
+//!   the walker publishes each PHP activation's own call site around its callback.
 //! - Each abandoned activation is detached before its non-escaping callback can release user objects.
 
 use crate::codegen_support::{abi, emit::Emitter};
@@ -21,16 +23,19 @@ pub fn emit_exception_cleanup_frames(emitter: &mut Emitter) {
         return;
     }
 
+    let site = abi::php_site_symbol(&emitter.target);
     emitter.blank();
     emitter.comment("--- runtime: exception_cleanup_frames ---");
     emitter.label_global("__rt_exception_cleanup_frames");
 
     // -- save callee-saved state used by the cleanup walk --
-    emitter.instruction("sub sp, sp, #48");                                     // reserve stack space for x19/x20 plus frame linkage
+    emitter.instruction("sub sp, sp, #64");                                     // reserve a site record, x19/x20, the linkage and the saved site
     emitter.instruction("stp x29, x30, [sp, #32]");                             // save frame pointer and return address for the cleanup walker
     emitter.instruction("stp x19, x20, [sp, #16]");                             // preserve callee-saved registers that track the walk state
     emitter.instruction("add x29, sp, #32");                                    // install the cleanup walker's frame pointer
     emitter.instruction("mov x19, x0");                                         // x19 = activation record that should remain on top after unwinding
+    abi::emit_load_symbol_to_reg(emitter, "x9", &site, 0);
+    emitter.instruction("str x9, [sp, #48]");                                   // keep the call site published before the unwinding
     abi::emit_load_symbol_to_reg(emitter, "x20", "_exc_call_frame_top", 0);
 
     // -- walk and clean every activation above the target stop frame --
@@ -40,8 +45,20 @@ pub fn emit_exception_cleanup_frames(emitter: &mut Emitter) {
     emitter.instruction("cbz x20, __rt_exception_cleanup_frames_done");         // stop defensively if the stack unexpectedly bottoms out
     emitter.instruction("ldr x11, [x20]");                                      // unlink the activation before a cleanup callback can reenter PHP unwinding
     abi::emit_store_reg_to_symbol(emitter, "x11", "_exc_call_frame_top", 0);
-    emitter.instruction("ldr x10, [x20, #8]");                                  // load the cleanup callback pointer for this activation
     emitter.instruction("ldr x11, [x20, #16]");                                 // load the saved frame pointer for this activation
+    // -- publish the call site of a PHP frame: its record holds {line, file} --
+    emitter.instruction("cmp x11, x20");                                        // an ownership guard stores its own address there
+    emitter.instruction("b.eq __rt_exception_cleanup_frames_site");             // it has no call site
+    emitter.instruction("ldr x9, [x20, #24]");                                  // the frame reader of a PHP function
+    emitter.instruction("cbz x9, __rt_exception_cleanup_frames_site");          // other activations publish none
+    emitter.instruction("ldp x12, x13, [x20, #32]");                            // the line and the file it was called from
+    emitter.instruction("stp x13, x12, [sp]");                                  // lay them out as a published site
+    emitter.instruction("mov x12, sp");                                         // the site record lives in this frame
+    abi::emit_store_reg_to_symbol(emitter, "x12", &site, 0);
+    emitter.label("__rt_exception_cleanup_frames_site");
+    // The site store may clobber the scratch registers that carry the callback.
+    emitter.instruction("ldr x10, [x20, #8]");                                  // the cleanup callback
+    emitter.instruction("ldr x11, [x20, #16]");                                 // the unwound frame pointer
     emitter.instruction("ldr x20, [x20]");                                      // detach this abandoned activation before cleanup invokes user destructors
     abi::emit_store_reg_to_symbol(emitter, "x20", "_exc_call_frame_top", 0);
     emitter.instruction("cbz x10, __rt_exception_cleanup_frames_next");         // skip callbacks for activations that have no cleanup work
@@ -54,9 +71,11 @@ pub fn emit_exception_cleanup_frames(emitter: &mut Emitter) {
     // -- publish the surviving activation record as the new top --
     emitter.label("__rt_exception_cleanup_frames_done");
     abi::emit_store_reg_to_symbol(emitter, "x19", "_exc_call_frame_top", 0);
+    emitter.instruction("ldr x10, [sp, #48]");                                  // the call site published before the unwinding
+    abi::emit_store_reg_to_symbol(emitter, "x10", &site, 0);
     emitter.instruction("ldp x19, x20, [sp, #16]");                             // restore the callee-saved walk-state registers
     emitter.instruction("ldp x29, x30, [sp, #32]");                             // restore the caller frame pointer and return address
-    emitter.instruction("add sp, sp, #48");                                     // release the cleanup walker's stack frame
+    emitter.instruction("add sp, sp, #64");                                     // release the cleanup walker's stack frame
     emitter.instruction("ret");                                                 // return to the throw helper after unwound-frame cleanup
 }
 
@@ -66,6 +85,7 @@ pub fn emit_exception_cleanup_frames(emitter: &mut Emitter) {
 /// linked list via `r13`, invokes cleanup callbacks with the unwound frame pointer in `rdi`,
 /// and restores callee-saved registers `r12`/`r13` before returning.
 fn emit_exception_cleanup_frames_linux_x86_64(emitter: &mut Emitter) {
+    let site = abi::php_site_symbol(&emitter.target);
     emitter.blank();
     emitter.comment("--- runtime: exception_cleanup_frames ---");
     emitter.label_global("__rt_exception_cleanup_frames");
@@ -74,6 +94,9 @@ fn emit_exception_cleanup_frames_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rbp, rsp");                                        // establish a stable frame base for the x86_64 cleanup walker
     emitter.instruction("push r12");                                            // preserve the target activation record across cleanup callback invocations
     emitter.instruction("push r13");                                            // preserve the current activation cursor across cleanup callback invocations
+    emitter.instruction("sub rsp, 32");                                         // reserve a site record and the saved site, keeping the alignment
+    abi::emit_load_symbol_to_reg(emitter, "r10", &site, 0);
+    emitter.instruction("mov QWORD PTR [rsp + 16], r10");                       // keep the call site published before the unwinding
     emitter.instruction("mov r12, rdi");                                        // r12 = activation record that should remain on top after unwinding
     abi::emit_load_symbol_to_reg(emitter, "r13", "_exc_call_frame_top", 0);
 
@@ -84,6 +107,18 @@ fn emit_exception_cleanup_frames_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("je __rt_exception_cleanup_frames_done");               // stop defensively when no more activation records remain
     emitter.instruction("mov r11, QWORD PTR [r13]");                            // unlink the activation before reentrant cleanup can inspect the chain
     abi::emit_store_reg_to_symbol(emitter, "r11", "_exc_call_frame_top", 0);
+    // -- publish the call site of a PHP frame: its record holds {line, file} --
+    emitter.instruction("cmp QWORD PTR [r13 + 16], r13");                       // an ownership guard stores its own address there
+    emitter.instruction("je __rt_exception_cleanup_frames_site");               // it has no call site
+    emitter.instruction("cmp QWORD PTR [r13 + 24], 0");                         // does the activation have a frame reader?
+    emitter.instruction("je __rt_exception_cleanup_frames_site");               // only a PHP function publishes its caller
+    emitter.instruction("mov r10, QWORD PTR [r13 + 40]");                       // the file it was called from
+    emitter.instruction("mov QWORD PTR [rsp], r10");                            // first word of a published site
+    emitter.instruction("mov r10, QWORD PTR [r13 + 32]");                       // the line it was called from
+    emitter.instruction("mov QWORD PTR [rsp + 8], r10");                        // second word of a published site
+    emitter.instruction("mov r10, rsp");                                        // the site record lives in this frame
+    abi::emit_store_reg_to_symbol(emitter, "r10", &site, 0);
+    emitter.label("__rt_exception_cleanup_frames_site");
     emitter.instruction("mov r10, QWORD PTR [r13 + 8]");                        // load the cleanup callback pointer for the current unwound activation
     emitter.instruction("mov r11, QWORD PTR [r13 + 16]");                       // load the saved frame pointer for the current unwound activation
     emitter.instruction("mov r13, QWORD PTR [r13]");                            // detach this abandoned activation before cleanup invokes user destructors
@@ -98,6 +133,9 @@ fn emit_exception_cleanup_frames_linux_x86_64(emitter: &mut Emitter) {
 
     emitter.label("__rt_exception_cleanup_frames_done");
     abi::emit_store_reg_to_symbol(emitter, "r12", "_exc_call_frame_top", 0);
+    emitter.instruction("mov r10, QWORD PTR [rsp + 16]");                       // the call site published before the unwinding
+    abi::emit_store_reg_to_symbol(emitter, "r10", &site, 0);
+    emitter.instruction("add rsp, 32");                                         // release the site storage
     emitter.instruction("pop r13");                                             // restore the saved cleanup-walk cursor register before returning
     emitter.instruction("pop r12");                                             // restore the saved survivor activation register before returning
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer before returning to the throw helper
@@ -127,6 +165,10 @@ mod tests {
                 let call = asm.find(call).unwrap();
                 assert!(detach < call, "{name}, PIC={pic}");
                 assert!(asm[detach..call].contains("_exc_call_frame_top"), "{name}, PIC={pic}");
+                // The callback runs under the call site of the frame it destroys.
+                let published = asm.find("__rt_exception_cleanup_frames_site:").unwrap();
+                assert!(published < call, "{name}, PIC={pic}");
+                assert!(asm[..published].matches("php_site").count() >= 2, "{name}, PIC={pic}");
             }
         }
     }

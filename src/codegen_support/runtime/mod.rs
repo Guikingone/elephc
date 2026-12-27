@@ -28,6 +28,7 @@ pub(crate) mod diagnostics;
 mod filter_regex;
 mod error_handlers;
 mod handler_state;
+mod diag_html_escape;
 mod warning_dispatch;
 pub(crate) use warning_dispatch::{
     emit_silenced_reporting_mask, replace_reporting_mask, REPORTING_TEXT_INVALIDATED,
@@ -102,6 +103,7 @@ pub(crate) fn curl_abi_slots() -> &'static [(&'static str, &'static str)] {
 /// `codegen::lower_inst::exceptions` that report their own synthesized errors without ever
 /// reaching `__rt_report_uncaught_exception`.
 pub(crate) use exceptions::UNCAUGHT_EXIT_STATUS;
+pub(crate) use exceptions::{emit_publish_engine_site, emit_unwind_to_main};
 pub(crate) use exceptions::emit_creation_line_load;
 pub(crate) use exceptions::emit_internal_reader_mark;
 /// Invokes unary cleanup while accumulating destructor exceptions in the caller's frame slot.

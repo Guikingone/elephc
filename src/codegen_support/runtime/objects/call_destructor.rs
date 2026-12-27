@@ -135,10 +135,17 @@ fn emit_call_object_destructor_aarch64(emitter: &mut Emitter) {
     emitter.instruction("movz w12, #0x8000, lsl #16");                          // w12 = 0x80000000, the destruction-in-progress flag bit
     emitter.instruction("orr w9, w9, w12");                                     // mark destruction in progress so a balanced self-ref cannot re-enter the free path
     emitter.instruction("str w9, [x0, #-12]");                                  // persist the guard flag in the refcount field
-    emitter.instruction("stp x29, x30, [sp, #-16]!");                           // save frame pointer and return address before the user call
+    emitter.instruction("stp x29, x30, [sp, #-32]!");                           // save frame pointer and return address before the user call
     emitter.instruction("mov x29, sp");                                         // establish the helper frame
+    // The objects this one owns are destroyed next, from the same place: the calls the
+    // destructor makes must not become their call site.
+    let site = abi::php_site_symbol(&emitter.target);
+    abi::emit_load_symbol_to_reg(emitter, "x11", &site, 0);
+    emitter.instruction("str x11, [sp, #16]");                                  // keep the call site of this destruction
     emitter.instruction("blr x10");                                             // invoke <class>::__destruct with x0 = $this (borrowed)
-    emitter.instruction("ldp x29, x30, [sp], #16");                             // restore frame pointer and return address
+    emitter.instruction("ldr x11, [sp, #16]");                                  // the call site of this destruction
+    abi::emit_store_reg_to_symbol(emitter, "x11", &site, 0);
+    emitter.instruction("ldp x29, x30, [sp], #32");                             // restore frame pointer and return address
 
     emitter.label("__rt_call_object_destructor_ret");
     emitter.instruction("ret");                                                 // return to __rt_object_free_deep to release the storage
@@ -208,7 +215,16 @@ fn emit_call_object_destructor_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov DWORD PTR [rdi - 12], eax");                       // persist the guard flag in the refcount field
     emitter.instruction("push rbp");                                            // align the stack and save the caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish the helper frame
+    // The objects this one owns are destroyed next, from the same place: the calls the
+    // destructor makes must not become their call site.
+    let site = abi::php_site_symbol(&emitter.target);
+    abi::emit_load_symbol_to_reg(emitter, "r11", &site, 0);
+    emitter.instruction("push r11");                                            // keep the call site of this destruction
+    emitter.instruction("sub rsp, 8");                                          // keep the stack aligned for the call
     emitter.instruction("call r10");                                            // invoke <class>::__destruct with rdi = $this (borrowed)
+    emitter.instruction("add rsp, 8");                                          // drop the alignment padding
+    emitter.instruction("pop r11");                                             // the call site of this destruction
+    abi::emit_store_reg_to_symbol(emitter, "r11", &site, 0);
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer
 
     emitter.label("__rt_call_object_destructor_ret");
