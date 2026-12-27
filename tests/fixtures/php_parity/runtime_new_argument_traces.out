@@ -1,0 +1,570 @@
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, null given, called in F on line 10 3
+   F:10 G->__construct 1
+   F:13 one 2
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, null given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, null given, called in F on line 12 3
+   F:12 G->__construct 2
+   F:13 nam 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 10 3
+   F:10 G->__construct 1
+   F:13 one 2
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 12 3
+   F:12 G->__construct 2
+   F:13 nam 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 10 3
+   F:10 G->__construct 1
+   F:13 one 2
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 12 3
+   F:12 G->__construct 2
+   F:13 nam 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, float given, called in F on line 10 3
+   F:10 G->__construct 1
+   F:13 one 2
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, float given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, float given, called in F on line 12 3
+   F:12 G->__construct 2
+   F:13 nam 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, float given, called in F on line 10 3
+   F:10 G->__construct 1
+   F:13 one 2
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, float given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, float given, called in F on line 12 3
+   F:12 G->__construct 2
+   F:13 nam 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, array given, called in F on line 10 3
+   F:10 G->__construct 1
+   F:13 one 2
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, array given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, array given, called in F on line 12 3
+   F:12 G->__construct 2
+   F:13 nam 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, true given, called in F on line 10 3
+   F:10 G->__construct 1
+   F:13 one 2
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, true given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, true given, called in F on line 12 3
+   F:12 G->__construct 2
+   F:13 nam 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, stdClass given, called in F on line 10 3
+   F:10 G->__construct 1
+   F:13 one 2
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, stdClass given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, stdClass given, called in F on line 12 3
+   F:12 G->__construct 2
+   F:13 nam 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 10 3
+   F:10 G->__construct 1
+   F:13 one 2
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 12 3
+   F:12 G->__construct 2
+   F:13 nam 3
+G {"v":1}
+TypeError G::__construct(): Argument #2 ($x) must be of type int, DateTime given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+TypeError G::__construct(): Argument #1 ($d) must be of type DateTime, string given, called in F on line 11 3
+   F:11 G->__construct 2
+   F:13 two 3
+G {"v":1}
+TypeError H::__construct(): Argument #1 ($d) must be of type array, null given, called in F on line 10 4
+   F:10 H->__construct 1
+   F:13 one 2
+TypeError H::__construct(): Argument #1 ($d) must be of type array, null given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, null given, called in F on line 12 4
+   F:12 H->__construct 2
+   F:13 nam 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 10 4
+   F:10 H->__construct 1
+   F:13 one 2
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 12 4
+   F:12 H->__construct 2
+   F:13 nam 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 10 4
+   F:10 H->__construct 1
+   F:13 one 2
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 12 4
+   F:12 H->__construct 2
+   F:13 nam 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, float given, called in F on line 10 4
+   F:10 H->__construct 1
+   F:13 one 2
+TypeError H::__construct(): Argument #1 ($d) must be of type array, float given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, float given, called in F on line 12 4
+   F:12 H->__construct 2
+   F:13 nam 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, float given, called in F on line 10 4
+   F:10 H->__construct 1
+   F:13 one 2
+TypeError H::__construct(): Argument #1 ($d) must be of type array, float given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, float given, called in F on line 12 4
+   F:12 H->__construct 2
+   F:13 nam 3
+H {"v":[[1],null]}
+TypeError H::__construct(): Argument #2 ($x) must be of type ?string, array given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+H {"v":[[1],"1"]}
+TypeError H::__construct(): Argument #1 ($d) must be of type array, true given, called in F on line 10 4
+   F:10 H->__construct 1
+   F:13 one 2
+TypeError H::__construct(): Argument #1 ($d) must be of type array, true given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, true given, called in F on line 12 4
+   F:12 H->__construct 2
+   F:13 nam 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, stdClass given, called in F on line 10 4
+   F:10 H->__construct 1
+   F:13 one 2
+TypeError H::__construct(): Argument #1 ($d) must be of type array, stdClass given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, stdClass given, called in F on line 12 4
+   F:12 H->__construct 2
+   F:13 nam 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 10 4
+   F:10 H->__construct 1
+   F:13 one 2
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 12 4
+   F:12 H->__construct 2
+   F:13 nam 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, DateTime given, called in F on line 10 4
+   F:10 H->__construct 1
+   F:13 one 2
+TypeError H::__construct(): Argument #1 ($d) must be of type array, DateTime given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, string given, called in F on line 11 4
+   F:11 H->__construct 2
+   F:13 two 3
+TypeError H::__construct(): Argument #1 ($d) must be of type array, DateTime given, called in F on line 12 4
+   F:12 H->__construct 2
+   F:13 nam 3
+TypeError I::__construct(): Argument #1 ($d) must be of type string, null given, called in F on line 10 5
+   F:10 I->__construct 1
+   F:13 one 2
+TypeError I::__construct(): Argument #1 ($d) must be of type string, null given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, null given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+I {"v":["zz",[]]}
+TypeError I::__construct(): Argument #2 must be of type int, string given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, string given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+I {"v":["12",[]]}
+I {"v":["12",[12]]}
+I {"v":["strlen",[12]]}
+I {"v":["4",[]]}
+I {"v":["4",[4]]}
+I {"v":["strlen",[4]]}
+I {"v":["4.5",[]]}
+I {"v":["4.5",[4]]}
+I {"v":["strlen",[4]]}
+TypeError I::__construct(): Argument #1 ($d) must be of type string, array given, called in F on line 10 5
+   F:10 I->__construct 1
+   F:13 one 2
+TypeError I::__construct(): Argument #1 ($d) must be of type string, array given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, array given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+I {"v":["1",[]]}
+I {"v":["1",[1]]}
+I {"v":["strlen",[1]]}
+TypeError I::__construct(): Argument #1 ($d) must be of type string, stdClass given, called in F on line 10 5
+   F:10 I->__construct 1
+   F:13 one 2
+TypeError I::__construct(): Argument #1 ($d) must be of type string, stdClass given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, stdClass given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+I {"v":["strlen",[]]}
+TypeError I::__construct(): Argument #2 must be of type int, string given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, string given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #1 ($d) must be of type string, DateTime given, called in F on line 10 5
+   F:10 I->__construct 1
+   F:13 one 2
+TypeError I::__construct(): Argument #1 ($d) must be of type string, DateTime given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, DateTime given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, null given, called in F on line 10 6
+   F:10 J->__construct 1
+   F:13 one 2
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, null given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+TypeError J::__construct(): Argument #2 ($x) must be of type bool, null given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, null given, called in F on line 12 6
+   F:12 J->__construct 2
+   F:13 nam 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, string given, called in F on line 10 6
+   F:10 J->__construct 1
+   F:13 one 2
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, string given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+J {"v":[true,1.5]}
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, string given, called in F on line 12 6
+   F:12 J->__construct 2
+   F:13 nam 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, string given, called in F on line 10 6
+   F:10 J->__construct 1
+   F:13 one 2
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, string given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+J {"v":[true,1.5]}
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, string given, called in F on line 12 6
+   F:12 J->__construct 2
+   F:13 nam 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, float given, called in F on line 10 6
+   F:10 J->__construct 1
+   F:13 one 2
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, float given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+J {"v":[true,1.5]}
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, float given, called in F on line 12 6
+   F:12 J->__construct 2
+   F:13 nam 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, float given, called in F on line 10 6
+   F:10 J->__construct 1
+   F:13 one 2
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, float given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+J {"v":[true,1.5]}
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, float given, called in F on line 12 6
+   F:12 J->__construct 2
+   F:13 nam 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, array given, called in F on line 10 6
+   F:10 J->__construct 1
+   F:13 one 2
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, array given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+TypeError J::__construct(): Argument #2 ($x) must be of type bool, array given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, array given, called in F on line 12 6
+   F:12 J->__construct 2
+   F:13 nam 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, true given, called in F on line 10 6
+   F:10 J->__construct 1
+   F:13 one 2
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, true given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+J {"v":[true,1.5]}
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, true given, called in F on line 12 6
+   F:12 J->__construct 2
+   F:13 nam 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, stdClass given, called in F on line 10 6
+   F:10 J->__construct 1
+   F:13 one 2
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, stdClass given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+TypeError J::__construct(): Argument #2 ($x) must be of type bool, stdClass given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, stdClass given, called in F on line 12 6
+   F:12 J->__construct 2
+   F:13 nam 3
+J {"v":[false,1.5]}
+J {"v":[true,1.5]}
+J {"v":[true,1.5]}
+J {"v":[true,1.5]}
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, DateTime given, called in F on line 10 6
+   F:10 J->__construct 1
+   F:13 one 2
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, DateTime given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+TypeError J::__construct(): Argument #2 ($x) must be of type bool, DateTime given, called in F on line 11 6
+   F:11 J->__construct 2
+   F:13 two 3
+TypeError J::__construct(): Argument #1 ($d) must be of type callable, DateTime given, called in F on line 12 6
+   F:12 J->__construct 2
+   F:13 nam 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, null given, called in F on line 10 7
+   F:10 K->__construct 1
+   F:13 one 2
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, null given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, null given, called in F on line 12 7
+   F:12 K->__construct 2
+   F:13 nam 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 10 7
+   F:10 K->__construct 1
+   F:13 one 2
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 12 7
+   F:12 K->__construct 2
+   F:13 nam 3
+K {"v":[12,null]}
+TypeError K::__construct(): Argument #2 ($x) must be of type ?G, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #2 ($x) must be of type ?G, int given, called in F on line 12 7
+   F:12 K->__construct 2
+   F:13 nam 3
+K {"v":[4,null]}
+TypeError K::__construct(): Argument #2 ($x) must be of type ?G, float given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #2 ($x) must be of type ?G, int given, called in F on line 12 7
+   F:12 K->__construct 2
+   F:13 nam 3
+K {"v":[4.5,null]}
+TypeError K::__construct(): Argument #2 ($x) must be of type ?G, float given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #2 ($x) must be of type ?G, int given, called in F on line 12 7
+   F:12 K->__construct 2
+   F:13 nam 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, array given, called in F on line 10 7
+   F:10 K->__construct 1
+   F:13 one 2
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, array given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, array given, called in F on line 12 7
+   F:12 K->__construct 2
+   F:13 nam 3
+K {"v":[1,null]}
+TypeError K::__construct(): Argument #2 ($x) must be of type ?G, true given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #2 ($x) must be of type ?G, int given, called in F on line 12 7
+   F:12 K->__construct 2
+   F:13 nam 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, stdClass given, called in F on line 10 7
+   F:10 K->__construct 1
+   F:13 one 2
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, stdClass given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, stdClass given, called in F on line 12 7
+   F:12 K->__construct 2
+   F:13 nam 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 10 7
+   F:10 K->__construct 1
+   F:13 one 2
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 12 7
+   F:12 K->__construct 2
+   F:13 nam 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, DateTime given, called in F on line 10 7
+   F:10 K->__construct 1
+   F:13 one 2
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, DateTime given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, string given, called in F on line 11 7
+   F:11 K->__construct 2
+   F:13 two 3
+TypeError K::__construct(): Argument #1 ($d) must be of type int|float, DateTime given, called in F on line 12 7
+   F:12 K->__construct 2
+   F:13 nam 3
+TypeError I::__construct(): Argument #1 ($d) must be of type string, null given, called in F on line 10 5
+   F:10 I->__construct 1
+   F:13 one 2
+TypeError I::__construct(): Argument #1 ($d) must be of type string, null given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, null given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+L {"v":["zz",[]]}
+TypeError I::__construct(): Argument #2 must be of type int, string given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, string given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+L {"v":["12",[]]}
+L {"v":["12",[12]]}
+L {"v":["strlen",[12]]}
+L {"v":["4",[]]}
+L {"v":["4",[4]]}
+L {"v":["strlen",[4]]}
+L {"v":["4.5",[]]}
+L {"v":["4.5",[4]]}
+L {"v":["strlen",[4]]}
+TypeError I::__construct(): Argument #1 ($d) must be of type string, array given, called in F on line 10 5
+   F:10 I->__construct 1
+   F:13 one 2
+TypeError I::__construct(): Argument #1 ($d) must be of type string, array given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, array given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+L {"v":["1",[]]}
+L {"v":["1",[1]]}
+L {"v":["strlen",[1]]}
+TypeError I::__construct(): Argument #1 ($d) must be of type string, stdClass given, called in F on line 10 5
+   F:10 I->__construct 1
+   F:13 one 2
+TypeError I::__construct(): Argument #1 ($d) must be of type string, stdClass given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, stdClass given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+L {"v":["strlen",[]]}
+TypeError I::__construct(): Argument #2 must be of type int, string given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, string given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #1 ($d) must be of type string, DateTime given, called in F on line 10 5
+   F:10 I->__construct 1
+   F:13 one 2
+TypeError I::__construct(): Argument #1 ($d) must be of type string, DateTime given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3
+TypeError I::__construct(): Argument #2 must be of type int, DateTime given, called in F on line 11 5
+   F:11 I->__construct 2
+   F:13 two 3

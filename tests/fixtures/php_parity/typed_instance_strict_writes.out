@@ -1,0 +1,118 @@
+a0 3
+b0 Cannot assign int to property P::$b of type T|string|null
+c0 3
+d0 Cannot assign int to property P::$d of type ?Closure
+e0 3
+f0 3
+g0 3
+h0 3
+Q0 3
+Q n0 3
+R0 3
+R n0 3
+Rn0 3
+a1 Cannot assign string to property P::$a of type T|int|null
+b1 "7"
+c1 Cannot assign string to property P::$c of type int|false
+d1 Cannot assign string to property P::$d of type ?Closure
+e1 Cannot assign string to property P::$e of type Closure|int
+f1 Cannot assign string to property P::$f of type array|int
+g1 Cannot assign string to property P::$g of type ?float
+h1 Cannot assign string to property P::$h of type Traversable|array|int
+Q1 Cannot assign string to property Q::$n of type ?int
+Q n1 Cannot assign string to property Q::$n of type ?int
+R1 Cannot assign string to property R::$n of type ?int
+R n1 Cannot assign string to property R::$n of type ?int
+Rn1 Cannot assign string to property R::$n of type ?int
+a2 Cannot assign float to property P::$a of type T|int|null
+b2 Cannot assign float to property P::$b of type T|string|null
+c2 Cannot assign float to property P::$c of type int|false
+d2 Cannot assign float to property P::$d of type ?Closure
+e2 Cannot assign float to property P::$e of type Closure|int
+f2 Cannot assign float to property P::$f of type array|int
+g2 2.5
+h2 Cannot assign float to property P::$h of type Traversable|array|int
+Q2 Cannot assign float to property Q::$n of type ?int
+Q n2 Cannot assign float to property Q::$n of type ?int
+R2 Cannot assign float to property R::$n of type ?int
+R n2 Cannot assign float to property R::$n of type ?int
+Rn2 Cannot assign float to property R::$n of type ?int
+a3 Cannot assign true to property P::$a of type T|int|null
+b3 Cannot assign true to property P::$b of type T|string|null
+c3 Cannot assign true to property P::$c of type int|false
+d3 Cannot assign true to property P::$d of type ?Closure
+e3 Cannot assign true to property P::$e of type Closure|int
+f3 Cannot assign true to property P::$f of type array|int
+g3 Cannot assign true to property P::$g of type ?float
+h3 Cannot assign true to property P::$h of type Traversable|array|int
+Q3 Cannot assign true to property Q::$n of type ?int
+Q n3 Cannot assign true to property Q::$n of type ?int
+R3 Cannot assign true to property R::$n of type ?int
+R n3 Cannot assign true to property R::$n of type ?int
+Rn3 Cannot assign true to property R::$n of type ?int
+a4 Cannot assign false to property P::$a of type T|int|null
+b4 Cannot assign false to property P::$b of type T|string|null
+c4 false
+d4 Cannot assign false to property P::$d of type ?Closure
+e4 Cannot assign false to property P::$e of type Closure|int
+f4 Cannot assign false to property P::$f of type array|int
+g4 Cannot assign false to property P::$g of type ?float
+h4 Cannot assign false to property P::$h of type Traversable|array|int
+Q4 Cannot assign false to property Q::$n of type ?int
+Q n4 Cannot assign false to property Q::$n of type ?int
+R4 Cannot assign false to property R::$n of type ?int
+R n4 Cannot assign false to property R::$n of type ?int
+Rn4 Cannot assign false to property R::$n of type ?int
+a5 null
+b5 null
+c5 Cannot assign null to property P::$c of type int|false
+d5 null
+e5 Cannot assign null to property P::$e of type Closure|int
+f5 Cannot assign null to property P::$f of type array|int
+g5 null
+h5 Cannot assign null to property P::$h of type Traversable|array|int
+Q5 null
+Q n5 null
+R5 null
+R n5 null
+Rn5 null
+a6 Cannot assign array to property P::$a of type T|int|null
+b6 Cannot assign array to property P::$b of type T|string|null
+c6 Cannot assign array to property P::$c of type int|false
+d6 Cannot assign array to property P::$d of type ?Closure
+e6 Cannot assign array to property P::$e of type Closure|int
+f6 [1]
+g6 Cannot assign array to property P::$g of type ?float
+h6 [1]
+Q6 Cannot assign array to property Q::$n of type ?int
+Q n6 Cannot assign array to property Q::$n of type ?int
+R6 Cannot assign array to property R::$n of type ?int
+R n6 Cannot assign array to property R::$n of type ?int
+Rn6 Cannot assign array to property R::$n of type ?int
+a7 T
+b7 T
+c7 Cannot assign T to property P::$c of type int|false
+d7 Cannot assign T to property P::$d of type ?Closure
+e7 Cannot assign T to property P::$e of type Closure|int
+f7 Cannot assign T to property P::$f of type array|int
+g7 Cannot assign T to property P::$g of type ?float
+h7 Cannot assign T to property P::$h of type Traversable|array|int
+Q7 Cannot assign T to property Q::$n of type ?int
+Q n7 Cannot assign T to property Q::$n of type ?int
+R7 Cannot assign T to property R::$n of type ?int
+R n7 Cannot assign T to property R::$n of type ?int
+Rn7 Cannot assign T to property R::$n of type ?int
+a8 Cannot assign Closure to property P::$a of type T|int|null
+b8 Cannot assign Closure to property P::$b of type T|string|null
+c8 Cannot assign Closure to property P::$c of type int|false
+d8 Closure
+e8 Closure
+f8 Cannot assign Closure to property P::$f of type array|int
+g8 Cannot assign Closure to property P::$g of type ?float
+h8 Cannot assign Closure to property P::$h of type Traversable|array|int
+Q8 Cannot assign Closure to property Q::$n of type ?int
+Q n8 Cannot assign Closure to property Q::$n of type ?int
+R8 Cannot assign Closure to property R::$n of type ?int
+R n8 Cannot assign Closure to property R::$n of type ?int
+Rn8 Cannot assign Closure to property R::$n of type ?int
+nullnull

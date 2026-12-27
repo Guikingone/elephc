@@ -6,10 +6,14 @@
 //!
 //! Key details:
 //! - Ordinary unique hashes avoid an extra lookup.
+//! - A plain write through an element marker reaches the cell every copy shares, so it needs no
+//!   split; the typed property holding that cell may refuse it, which must leave the owner alone.
 //! - Shape12 writes leave the marker and hash unchanged, so their existing writer can run before COW.
 
 use crate::codegen_support::{abi, emit::Emitter, platform::Arch, sentinels::NULL_SENTINEL};
-use crate::codegen_support::callable_invoker_args::{INVOKER_ARG_REF_CELL_TAG, INVOKER_ARG_TAGGED_SCALAR_SOURCE};
+use crate::codegen_support::callable_invoker_args::{
+    ARRAY_GLOBAL_REF_CELL_TAG, INVOKER_ARG_REF_CELL_TAG, INVOKER_ARG_TAGGED_SCALAR_SOURCE,
+};
 use super::hash_layout::PINS_OFFSET;
 
 /// Routes a shared hash's shape12 marker to its validating writer before cloning any storage.
@@ -34,11 +38,29 @@ pub(super) fn emit_shared_tagged_reference_selection(emitter: &mut Emitter) {
             emitter.instruction("ldr x14, [x4, #24]");                          // keep the marker box in the existing tagged writer's input register
             emitter.instruction(&format!("cbz x14, {done}"));                   // empty Mixed slots do not expose caller storage
             emitter.instruction("ldr x9, [x14]");                               // inspect the private descriptor marker tag
+            emitter.instruction(&format!("sub x10, x9, #{ARRAY_GLOBAL_REF_CELL_TAG}")); // the owning marker tags are consecutive
+            emitter.instruction("cmp x10, #1");                                 // does the entry hold an element reference marker?
+            emitter.instruction("b.ls __rt_hash_set_layout_element");           // its cell can be written before the split
             emitter.instruction(&format!("cmp x9, #{INVOKER_ARG_REF_CELL_TAG}")); // ordinary boxes do not alias a caller slot
             emitter.instruction(&format!("b.ne {done}"));                       // leave their ownership with the ordinary setter
             emitter.instruction("ldr x9, [x14, #16]");                          // inspect the physical representation of the aliased slot
             emitter.instruction(&format!("cmp x9, #{INVOKER_ARG_TAGGED_SCALAR_SOURCE}")); // only inline nullable integers use the new refusal path
             emitter.instruction("b.eq __rt_hash_set_invoker_reference_tagged"); // validate and write the cell before any hash-owner transfer
+            emitter.instruction(&format!("b {done}"));                          // other descriptor markers keep the ordinary path
+            // -- a plain value goes through an element marker: no copy needs separating --
+            emitter.label("__rt_hash_set_layout_element");
+            emitter.instruction("ldr x9, [x14, #16]");                          // load the storage tag of the referenced cell
+            emitter.instruction("cmp x9, #7");                                  // only a boxed cell is written through
+            emitter.instruction(&format!("b.ne {done}"));                       // an unboxed cell keeps the ordinary path
+            emitter.instruction("ldr x9, [sp, #40]");                           // load the incoming value tag
+            emitter.instruction("cmp x9, #7");                                  // only a boxed incoming value can itself be a reference
+            emitter.instruction("b.ne __rt_hash_set_update_store_through");     // write a plain value into the shared cell
+            emitter.instruction("ldr x9, [sp, #24]");                           // load the incoming box
+            emitter.instruction("cbz x9, __rt_hash_set_update_store_through");  // a null box is a plain value
+            emitter.instruction("ldr x9, [x9]");                                // inspect the incoming box's tag
+            emitter.instruction(&format!("sub x9, x9, #{INVOKER_ARG_REF_CELL_TAG}")); // the three reference markers have consecutive tags
+            emitter.instruction("cmp x9, #2");                                  // is the incoming value a reference itself?
+            emitter.instruction("b.hi __rt_hash_set_update_store_through");     // `=&` rebinds only the separated copy
             emitter.label(done);
             emitter.instruction("ldr x0, [sp]");                                // restore the original table for normal COW and null normalization
             emitter.instruction("ldr x9, [sp, #56]");                           // restore the selected-payload mode after lookup scratch use
@@ -61,10 +83,28 @@ pub(super) fn emit_shared_tagged_reference_selection(emitter: &mut Emitter) {
             emitter.instruction("mov r14, QWORD PTR [r8 + 24]");                // keep the marker box in the existing tagged writer's input register
             emitter.instruction("test r14, r14");                               // empty Mixed slots do not expose caller storage
             emitter.instruction(&format!("jz {done}"));                         // leave their ownership with the ordinary setter
+            emitter.instruction("mov r10, QWORD PTR [r14]");                    // inspect the private marker tag
+            emitter.instruction(&format!("sub r10, {ARRAY_GLOBAL_REF_CELL_TAG}")); // the owning marker tags are consecutive
+            emitter.instruction("cmp r10, 1");                                  // does the entry hold an element reference marker?
+            emitter.instruction("jbe __rt_hash_set_layout_element_x");          // its cell can be written before the split
             emitter.instruction(&format!("cmp QWORD PTR [r14], {INVOKER_ARG_REF_CELL_TAG}")); // ordinary boxes do not alias a caller slot
             emitter.instruction(&format!("jne {done}"));                        // only a descriptor marker can select its caller storage
             emitter.instruction(&format!("cmp QWORD PTR [r14 + 16], {INVOKER_ARG_TAGGED_SCALAR_SOURCE}")); // recognize inline nullable-integer storage
             emitter.instruction("je __rt_hash_set_invoker_reference_tagged_x"); // validate and write the cell before any hash-owner transfer
+            emitter.instruction(&format!("jmp {done}"));                        // other descriptor markers keep the ordinary path
+            // -- a plain value goes through an element marker: no copy needs separating --
+            emitter.label("__rt_hash_set_layout_element_x");
+            emitter.instruction("cmp QWORD PTR [r14 + 16], 7");                 // only a boxed cell is written through
+            emitter.instruction(&format!("jne {done}"));                        // an unboxed cell keeps the ordinary path
+            emitter.instruction("cmp QWORD PTR [rbp - 48], 7");                 // only a boxed incoming value can itself be a reference
+            emitter.instruction("jne __rt_hash_set_update_store_through_x");    // write a plain value into the shared cell
+            emitter.instruction("mov r10, QWORD PTR [rbp - 32]");               // load the incoming box
+            emitter.instruction("test r10, r10");                               // a null box is a plain value
+            emitter.instruction("jz __rt_hash_set_update_store_through_x");     // write it into the shared cell
+            emitter.instruction("mov r10, QWORD PTR [r10]");                    // inspect the incoming box's tag
+            emitter.instruction(&format!("sub r10, {INVOKER_ARG_REF_CELL_TAG}")); // the three reference markers have consecutive tags
+            emitter.instruction("cmp r10, 2");                                  // is the incoming value a reference itself?
+            emitter.instruction("ja __rt_hash_set_update_store_through_x");     // `=&` rebinds only the separated copy
             emitter.label(done);
             emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                // restore the original table for normal COW and null normalization
             emitter.instruction("mov r10, QWORD PTR [rbp - 64]");               // restore the selected-payload mode after lookup scratch use

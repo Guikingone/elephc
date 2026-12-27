@@ -1,0 +1,121 @@
+s0 "1,2"
+s0c "1,2"
+s1 "1,zz"
+s1c "1,zz"
+s2 V::s(): Argument #1 must be of type string, Sq given, called in F on line 5 4
+s2c V::s(): Argument #1 must be of type string, Sq given, called in F on line 9 4
+s3 V::s(): Argument #1 must be of type string, Sq given, called in F on line 5 4
+s3c V::s(): Argument #1 must be of type string, Sq given, called in F on line 9 4
+s4 V::s(): Argument #1 must be of type string, array given, called in F on line 5 4
+s4c V::s(): Argument #1 must be of type string, array given, called in F on line 9 4
+s5 "strlen,nope"
+s5c "strlen,nope"
+s6 "1,2,5,4"
+s6c "1,2,5,4"
+s7 "1,7"
+s7c "1,7"
+s8 "1,2.5"
+s8c "1,2.5"
+s9 V::s(): Argument #2 must be of type string, null given, called in F on line 5 4
+s9c V::s(): Argument #2 must be of type string, null given, called in F on line 9 4
+i0 [1,{"x":2}]
+i0c [1,{"x":2}]
+i1 V::i(): Argument #2 must be of type int, string given, called in F on line 5 4
+i1c V::i(): Argument #2 must be of type int, string given, called in F on line 9 4
+i2 V::i(): Argument #1 ($a) must be of type int, Sq given, called in F on line 5 4
+i2c V::i(): Argument #1 ($a) must be of type int, Sq given, called in F on line 9 4
+i3 V::i(): Argument #1 ($a) must be of type int, Sq given, called in F on line 5 4
+i3c V::i(): Argument #1 ($a) must be of type int, Sq given, called in F on line 9 4
+i4 V::i(): Argument #1 ($a) must be of type int, array given, called in F on line 5 4
+i4c V::i(): Argument #1 ($a) must be of type int, array given, called in F on line 9 4
+i5 V::i(): Argument #1 ($a) must be of type int, string given, called in F on line 5 4
+i5c V::i(): Argument #1 ($a) must be of type int, string given, called in F on line 9 4
+i6 [1,[2,5,4]]
+i6c [1,[2,5,4]]
+i7 [1,{"j":7}]
+i7c [1,{"j":7}]
+i8 [1,{"j":2}]
+i8c [1,{"j":2}]
+i9 V::i(): Argument #2 must be of type int, null given, called in F on line 5 4
+i9c V::i(): Argument #2 must be of type int, null given, called in F on line 9 4
+o0 V::o(): Argument #1 must be of type Shape, int given, called in F on line 5 4
+o0c V::o(): Argument #1 must be of type Shape, int given, called in F on line 9 4
+o1 V::o(): Argument #1 must be of type Shape, int given, called in F on line 5 4
+o1c V::o(): Argument #1 must be of type Shape, int given, called in F on line 9 4
+o2 2
+o2c 2
+o3 V::o(): Argument #2 must be of type Shape, int given, called in F on line 5 4
+o3c V::o(): Argument #2 must be of type Shape, int given, called in F on line 9 4
+o4 V::o(): Argument #1 must be of type Shape, array given, called in F on line 5 4
+o4c V::o(): Argument #1 must be of type Shape, array given, called in F on line 9 4
+o5 V::o(): Argument #1 must be of type Shape, string given, called in F on line 5 4
+o5c V::o(): Argument #1 must be of type Shape, string given, called in F on line 9 4
+o6 V::o(): Argument #1 must be of type Shape, int given, called in F on line 5 4
+o6c V::o(): Argument #1 must be of type Shape, int given, called in F on line 9 4
+o7 V::o(): Argument #1 must be of type Shape, int given, called in F on line 5 4
+o7c V::o(): Argument #1 must be of type Shape, int given, called in F on line 9 4
+o8 V::o(): Argument #1 must be of type Shape, int given, called in F on line 5 4
+o8c V::o(): Argument #1 must be of type Shape, int given, called in F on line 9 4
+o9 V::o(): Argument #1 must be of type Shape, int given, called in F on line 5 4
+o9c V::o(): Argument #1 must be of type Shape, int given, called in F on line 9 4
+a0 V::a(): Argument #1 must be of type array, int given, called in F on line 5 4
+a0c V::a(): Argument #1 must be of type array, int given, called in F on line 9 4
+a1 V::a(): Argument #1 must be of type array, int given, called in F on line 5 4
+a1c V::a(): Argument #1 must be of type array, int given, called in F on line 9 4
+a2 V::a(): Argument #1 must be of type array, Sq given, called in F on line 5 4
+a2c V::a(): Argument #1 must be of type array, Sq given, called in F on line 9 4
+a3 V::a(): Argument #1 must be of type array, Sq given, called in F on line 5 4
+a3c V::a(): Argument #1 must be of type array, Sq given, called in F on line 9 4
+a4 2
+a4c 2
+a5 V::a(): Argument #1 must be of type array, string given, called in F on line 5 4
+a5c V::a(): Argument #1 must be of type array, string given, called in F on line 9 4
+a6 V::a(): Argument #1 must be of type array, int given, called in F on line 5 4
+a6c V::a(): Argument #1 must be of type array, int given, called in F on line 9 4
+a7 V::a(): Argument #1 must be of type array, int given, called in F on line 5 4
+a7c V::a(): Argument #1 must be of type array, int given, called in F on line 9 4
+a8 V::a(): Argument #1 must be of type array, int given, called in F on line 5 4
+a8c V::a(): Argument #1 must be of type array, int given, called in F on line 9 4
+a9 V::a(): Argument #1 must be of type array, int given, called in F on line 5 4
+a9c V::a(): Argument #1 must be of type array, int given, called in F on line 9 4
+c0 V::c(): Argument #1 must be of type callable, int given, called in F on line 5 4
+c0c V::c(): Argument #1 must be of type callable, int given, called in F on line 9 4
+c1 V::c(): Argument #1 must be of type callable, int given, called in F on line 5 4
+c1c V::c(): Argument #1 must be of type callable, int given, called in F on line 9 4
+c2 V::c(): Argument #1 must be of type callable, Sq given, called in F on line 5 4
+c2c V::c(): Argument #1 must be of type callable, Sq given, called in F on line 9 4
+c3 V::c(): Argument #1 must be of type callable, Sq given, called in F on line 5 4
+c3c V::c(): Argument #1 must be of type callable, Sq given, called in F on line 9 4
+c4 V::c(): Argument #1 must be of type callable, array given, called in F on line 5 4
+c4c V::c(): Argument #1 must be of type callable, array given, called in F on line 9 4
+c5 V::c(): Argument #2 must be of type callable, string given, called in F on line 5 4
+c5c V::c(): Argument #2 must be of type callable, string given, called in F on line 9 4
+c6 V::c(): Argument #1 must be of type callable, int given, called in F on line 5 4
+c6c V::c(): Argument #1 must be of type callable, int given, called in F on line 9 4
+c7 V::c(): Argument #1 must be of type callable, int given, called in F on line 5 4
+c7c V::c(): Argument #1 must be of type callable, int given, called in F on line 9 4
+c8 V::c(): Argument #1 must be of type callable, int given, called in F on line 5 4
+c8c V::c(): Argument #1 must be of type callable, int given, called in F on line 9 4
+c9 V::c(): Argument #1 must be of type callable, int given, called in F on line 5 4
+c9c V::c(): Argument #1 must be of type callable, int given, called in F on line 9 4
+u0 {"0":1,"x":2}
+u0c {"0":1,"x":2}
+u1 {"0":1,"y":"zz"}
+u1c {"0":1,"y":"zz"}
+u2 V::u(): Argument #1 must be of type string|int, Sq given, called in F on line 5 4
+u2c V::u(): Argument #1 must be of type string|int, Sq given, called in F on line 9 4
+u3 V::u(): Argument #1 must be of type string|int, Sq given, called in F on line 5 4
+u3c V::u(): Argument #1 must be of type string|int, Sq given, called in F on line 9 4
+u4 V::u(): Argument #1 must be of type string|int, array given, called in F on line 5 4
+u4c V::u(): Argument #1 must be of type string|int, array given, called in F on line 9 4
+u5 {"0":"strlen","z":"nope"}
+u5c {"0":"strlen","z":"nope"}
+u6 [1,2,"5",4]
+u6c [1,2,"5",4]
+u7 {"0":1,"j":"7"}
+u7c {"0":1,"j":"7"}
+u8 {"0":1,"j":2}
+u8c {"0":1,"j":2}
+u9 V::u(): Argument #2 must be of type string|int, null given, called in F on line 5 4
+u9c V::u(): Argument #2 must be of type string|int, null given, called in F on line 9 4
+0

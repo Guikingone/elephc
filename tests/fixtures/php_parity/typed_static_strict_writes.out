@@ -1,0 +1,550 @@
+oa0 Cannot assign int to property S::$oa of type ?A
+ni0 3
+ns0 Cannot assign int to property S::$ns of type ?string
+na0 Cannot assign int to property S::$na of type ?array
+is0 3
+a0 Cannot assign int to property S::$a of type A
+i0 Cannot assign int to property S::$i of type ?I
+c0 Cannot assign int to property S::$c of type ?Closure
+d0 Cannot assign int to property S::$d of type Closure
+it0 Cannot assign int to property S::$it of type Traversable|array
+o0 Cannot assign int to property S::$o of type ?object
+f0 3
+oa1 Cannot assign string to property S::$oa of type ?A
+ni1 Cannot assign string to property S::$ni of type ?int
+ns1 "7"
+na1 Cannot assign string to property S::$na of type ?array
+is1 "7"
+a1 Cannot assign string to property S::$a of type A
+i1 Cannot assign string to property S::$i of type ?I
+c1 Cannot assign string to property S::$c of type ?Closure
+d1 Cannot assign string to property S::$d of type Closure
+it1 Cannot assign string to property S::$it of type Traversable|array
+o1 Cannot assign string to property S::$o of type ?object
+f1 Cannot assign string to property S::$f of type int|false
+oa2 Cannot assign string to property S::$oa of type ?A
+ni2 Cannot assign string to property S::$ni of type ?int
+ns2 "abc"
+na2 Cannot assign string to property S::$na of type ?array
+is2 "abc"
+a2 Cannot assign string to property S::$a of type A
+i2 Cannot assign string to property S::$i of type ?I
+c2 Cannot assign string to property S::$c of type ?Closure
+d2 Cannot assign string to property S::$d of type Closure
+it2 Cannot assign string to property S::$it of type Traversable|array
+o2 Cannot assign string to property S::$o of type ?object
+f2 Cannot assign string to property S::$f of type int|false
+oa3 Cannot assign float to property S::$oa of type ?A
+ni3 Cannot assign float to property S::$ni of type ?int
+ns3 Cannot assign float to property S::$ns of type ?string
+na3 Cannot assign float to property S::$na of type ?array
+is3 Cannot assign float to property S::$is of type string|int
+a3 Cannot assign float to property S::$a of type A
+i3 Cannot assign float to property S::$i of type ?I
+c3 Cannot assign float to property S::$c of type ?Closure
+d3 Cannot assign float to property S::$d of type Closure
+it3 Cannot assign float to property S::$it of type Traversable|array
+o3 Cannot assign float to property S::$o of type ?object
+f3 Cannot assign float to property S::$f of type int|false
+oa4 Cannot assign true to property S::$oa of type ?A
+ni4 Cannot assign true to property S::$ni of type ?int
+ns4 Cannot assign true to property S::$ns of type ?string
+na4 Cannot assign true to property S::$na of type ?array
+is4 Cannot assign true to property S::$is of type string|int
+a4 Cannot assign true to property S::$a of type A
+i4 Cannot assign true to property S::$i of type ?I
+c4 Cannot assign true to property S::$c of type ?Closure
+d4 Cannot assign true to property S::$d of type Closure
+it4 Cannot assign true to property S::$it of type Traversable|array
+o4 Cannot assign true to property S::$o of type ?object
+f4 Cannot assign true to property S::$f of type int|false
+oa5 Cannot assign false to property S::$oa of type ?A
+ni5 Cannot assign false to property S::$ni of type ?int
+ns5 Cannot assign false to property S::$ns of type ?string
+na5 Cannot assign false to property S::$na of type ?array
+is5 Cannot assign false to property S::$is of type string|int
+a5 Cannot assign false to property S::$a of type A
+i5 Cannot assign false to property S::$i of type ?I
+c5 Cannot assign false to property S::$c of type ?Closure
+d5 Cannot assign false to property S::$d of type Closure
+it5 Cannot assign false to property S::$it of type Traversable|array
+o5 Cannot assign false to property S::$o of type ?object
+f5 false
+oa6 null
+ni6 null
+ns6 null
+na6 null
+is6 Cannot assign null to property S::$is of type string|int
+a6 Cannot assign null to property S::$a of type A
+i6 null
+c6 null
+d6 Cannot assign null to property S::$d of type Closure
+it6 Cannot assign null to property S::$it of type Traversable|array
+o6 null
+f6 Cannot assign null to property S::$f of type int|false
+oa7 Cannot assign array to property S::$oa of type ?A
+ni7 Cannot assign array to property S::$ni of type ?int
+ns7 Cannot assign array to property S::$ns of type ?string
+na7 [1]
+is7 Cannot assign array to property S::$is of type string|int
+a7 Cannot assign array to property S::$a of type A
+i7 Cannot assign array to property S::$i of type ?I
+c7 Cannot assign array to property S::$c of type ?Closure
+d7 Cannot assign array to property S::$d of type Closure
+it7 [1]
+o7 Cannot assign array to property S::$o of type ?object
+f7 Cannot assign array to property S::$f of type int|false
+oa8 Cannot assign B to property S::$oa of type ?A
+ni8 Cannot assign B to property S::$ni of type ?int
+ns8 Cannot assign B to property S::$ns of type ?string
+na8 Cannot assign B to property S::$na of type ?array
+is8 Cannot assign B to property S::$is of type string|int
+a8 Cannot assign B to property S::$a of type A
+i8 Cannot assign B to property S::$i of type ?I
+c8 Cannot assign B to property S::$c of type ?Closure
+d8 Cannot assign B to property S::$d of type Closure
+it8 Cannot assign B to property S::$it of type Traversable|array
+o8 B
+f8 Cannot assign B to property S::$f of type int|false
+oa9 A
+ni9 Cannot assign A to property S::$ni of type ?int
+ns9 Cannot assign A to property S::$ns of type ?string
+na9 Cannot assign A to property S::$na of type ?array
+is9 Cannot assign A to property S::$is of type string|int
+a9 A
+i9 A
+c9 Cannot assign A to property S::$c of type ?Closure
+d9 Cannot assign A to property S::$d of type Closure
+it9 Cannot assign A to property S::$it of type Traversable|array
+o9 A
+f9 Cannot assign A to property S::$f of type int|false
+oa10 Cannot assign Closure to property S::$oa of type ?A
+ni10 Cannot assign Closure to property S::$ni of type ?int
+ns10 Cannot assign Closure to property S::$ns of type ?string
+na10 Cannot assign Closure to property S::$na of type ?array
+is10 Cannot assign Closure to property S::$is of type string|int
+a10 Cannot assign Closure to property S::$a of type A
+i10 Cannot assign Closure to property S::$i of type ?I
+c10 Closure
+d10 Closure
+it10 Cannot assign Closure to property S::$it of type Traversable|array
+o10 Closure
+f10 Cannot assign Closure to property S::$f of type int|false
+dyn oa0 Cannot assign int to property S::$oa of type ?A
+dyn oa1 Cannot assign string to property S::$oa of type ?A
+dyn oa2 Cannot assign string to property S::$oa of type ?A
+dyn oa3 Cannot assign float to property S::$oa of type ?A
+dyn oa4 Cannot assign true to property S::$oa of type ?A
+dyn oa5 Cannot assign false to property S::$oa of type ?A
+dyn oa6 null
+dyn oa7 Cannot assign array to property S::$oa of type ?A
+dyn oa8 Cannot assign B to property S::$oa of type ?A
+dyn oa9 A
+dyn oa10 Cannot assign Closure to property S::$oa of type ?A
+dyn ni0 3
+dyn ni1 Cannot assign string to property S::$ni of type ?int
+dyn ni2 Cannot assign string to property S::$ni of type ?int
+dyn ni3 Cannot assign float to property S::$ni of type ?int
+dyn ni4 Cannot assign true to property S::$ni of type ?int
+dyn ni5 Cannot assign false to property S::$ni of type ?int
+dyn ni6 null
+dyn ni7 Cannot assign array to property S::$ni of type ?int
+dyn ni8 Cannot assign B to property S::$ni of type ?int
+dyn ni9 Cannot assign A to property S::$ni of type ?int
+dyn ni10 Cannot assign Closure to property S::$ni of type ?int
+dyn ns0 Cannot assign int to property S::$ns of type ?string
+dyn ns1 "7"
+dyn ns2 "abc"
+dyn ns3 Cannot assign float to property S::$ns of type ?string
+dyn ns4 Cannot assign true to property S::$ns of type ?string
+dyn ns5 Cannot assign false to property S::$ns of type ?string
+dyn ns6 null
+dyn ns7 Cannot assign array to property S::$ns of type ?string
+dyn ns8 Cannot assign B to property S::$ns of type ?string
+dyn ns9 Cannot assign A to property S::$ns of type ?string
+dyn ns10 Cannot assign Closure to property S::$ns of type ?string
+dyn na0 Cannot assign int to property S::$na of type ?array
+dyn na1 Cannot assign string to property S::$na of type ?array
+dyn na2 Cannot assign string to property S::$na of type ?array
+dyn na3 Cannot assign float to property S::$na of type ?array
+dyn na4 Cannot assign true to property S::$na of type ?array
+dyn na5 Cannot assign false to property S::$na of type ?array
+dyn na6 null
+dyn na7 [1]
+dyn na8 Cannot assign B to property S::$na of type ?array
+dyn na9 Cannot assign A to property S::$na of type ?array
+dyn na10 Cannot assign Closure to property S::$na of type ?array
+dyn is0 3
+dyn is1 "7"
+dyn is2 "abc"
+dyn is3 Cannot assign float to property S::$is of type string|int
+dyn is4 Cannot assign true to property S::$is of type string|int
+dyn is5 Cannot assign false to property S::$is of type string|int
+dyn is6 Cannot assign null to property S::$is of type string|int
+dyn is7 Cannot assign array to property S::$is of type string|int
+dyn is8 Cannot assign B to property S::$is of type string|int
+dyn is9 Cannot assign A to property S::$is of type string|int
+dyn is10 Cannot assign Closure to property S::$is of type string|int
+dyn a0 Cannot assign int to property S::$a of type A
+dyn a1 Cannot assign string to property S::$a of type A
+dyn a2 Cannot assign string to property S::$a of type A
+dyn a3 Cannot assign float to property S::$a of type A
+dyn a4 Cannot assign true to property S::$a of type A
+dyn a5 Cannot assign false to property S::$a of type A
+dyn a6 Cannot assign null to property S::$a of type A
+dyn a7 Cannot assign array to property S::$a of type A
+dyn a8 Cannot assign B to property S::$a of type A
+dyn a9 A
+dyn a10 Cannot assign Closure to property S::$a of type A
+dyn i0 Cannot assign int to property S::$i of type ?I
+dyn i1 Cannot assign string to property S::$i of type ?I
+dyn i2 Cannot assign string to property S::$i of type ?I
+dyn i3 Cannot assign float to property S::$i of type ?I
+dyn i4 Cannot assign true to property S::$i of type ?I
+dyn i5 Cannot assign false to property S::$i of type ?I
+dyn i6 null
+dyn i7 Cannot assign array to property S::$i of type ?I
+dyn i8 Cannot assign B to property S::$i of type ?I
+dyn i9 A
+dyn i10 Cannot assign Closure to property S::$i of type ?I
+dyn n0 3
+dyn n1 Cannot assign string to property S::$n of type int
+dyn n2 Cannot assign string to property S::$n of type int
+dyn n3 Cannot assign float to property S::$n of type int
+dyn n4 Cannot assign true to property S::$n of type int
+dyn n5 Cannot assign false to property S::$n of type int
+dyn n6 Cannot assign null to property S::$n of type int
+dyn n7 Cannot assign array to property S::$n of type int
+dyn n8 Cannot assign B to property S::$n of type int
+dyn n9 Cannot assign A to property S::$n of type int
+dyn n10 Cannot assign Closure to property S::$n of type int
+dyn st0 Cannot assign int to property S::$st of type string
+dyn st1 "7"
+dyn st2 "abc"
+dyn st3 Cannot assign float to property S::$st of type string
+dyn st4 Cannot assign true to property S::$st of type string
+dyn st5 Cannot assign false to property S::$st of type string
+dyn st6 Cannot assign null to property S::$st of type string
+dyn st7 Cannot assign array to property S::$st of type string
+dyn st8 Cannot assign B to property S::$st of type string
+dyn st9 Cannot assign A to property S::$st of type string
+dyn st10 Cannot assign Closure to property S::$st of type string
+dyn ar0 Cannot assign int to property S::$ar of type array
+dyn ar1 Cannot assign string to property S::$ar of type array
+dyn ar2 Cannot assign string to property S::$ar of type array
+dyn ar3 Cannot assign float to property S::$ar of type array
+dyn ar4 Cannot assign true to property S::$ar of type array
+dyn ar5 Cannot assign false to property S::$ar of type array
+dyn ar6 Cannot assign null to property S::$ar of type array
+dyn ar7 [1]
+dyn ar8 Cannot assign B to property S::$ar of type array
+dyn ar9 Cannot assign A to property S::$ar of type array
+dyn ar10 Cannot assign Closure to property S::$ar of type array
+dyn c0 Cannot assign int to property S::$c of type ?Closure
+dyn c1 Cannot assign string to property S::$c of type ?Closure
+dyn c2 Cannot assign string to property S::$c of type ?Closure
+dyn c3 Cannot assign float to property S::$c of type ?Closure
+dyn c4 Cannot assign true to property S::$c of type ?Closure
+dyn c5 Cannot assign false to property S::$c of type ?Closure
+dyn c6 null
+dyn c7 Cannot assign array to property S::$c of type ?Closure
+dyn c8 Cannot assign B to property S::$c of type ?Closure
+dyn c9 Cannot assign A to property S::$c of type ?Closure
+dyn c10 Closure
+dyn d0 Cannot assign int to property S::$d of type Closure
+dyn d1 Cannot assign string to property S::$d of type Closure
+dyn d2 Cannot assign string to property S::$d of type Closure
+dyn d3 Cannot assign float to property S::$d of type Closure
+dyn d4 Cannot assign true to property S::$d of type Closure
+dyn d5 Cannot assign false to property S::$d of type Closure
+dyn d6 Cannot assign null to property S::$d of type Closure
+dyn d7 Cannot assign array to property S::$d of type Closure
+dyn d8 Cannot assign B to property S::$d of type Closure
+dyn d9 Cannot assign A to property S::$d of type Closure
+dyn d10 Closure
+dyn it0 Cannot assign int to property S::$it of type Traversable|array
+dyn it1 Cannot assign string to property S::$it of type Traversable|array
+dyn it2 Cannot assign string to property S::$it of type Traversable|array
+dyn it3 Cannot assign float to property S::$it of type Traversable|array
+dyn it4 Cannot assign true to property S::$it of type Traversable|array
+dyn it5 Cannot assign false to property S::$it of type Traversable|array
+dyn it6 Cannot assign null to property S::$it of type Traversable|array
+dyn it7 [1]
+dyn it8 Cannot assign B to property S::$it of type Traversable|array
+dyn it9 Cannot assign A to property S::$it of type Traversable|array
+dyn it10 Cannot assign Closure to property S::$it of type Traversable|array
+dyn o0 Cannot assign int to property S::$o of type ?object
+dyn o1 Cannot assign string to property S::$o of type ?object
+dyn o2 Cannot assign string to property S::$o of type ?object
+dyn o3 Cannot assign float to property S::$o of type ?object
+dyn o4 Cannot assign true to property S::$o of type ?object
+dyn o5 Cannot assign false to property S::$o of type ?object
+dyn o6 null
+dyn o7 Cannot assign array to property S::$o of type ?object
+dyn o8 B
+dyn o9 A
+dyn o10 Closure
+dyn f0 3
+dyn f1 Cannot assign string to property S::$f of type int|false
+dyn f2 Cannot assign string to property S::$f of type int|false
+dyn f3 Cannot assign float to property S::$f of type int|false
+dyn f4 Cannot assign true to property S::$f of type int|false
+dyn f5 false
+dyn f6 Cannot assign null to property S::$f of type int|false
+dyn f7 Cannot assign array to property S::$f of type int|false
+dyn f8 Cannot assign B to property S::$f of type int|false
+dyn f9 Cannot assign A to property S::$f of type int|false
+dyn f10 Cannot assign Closure to property S::$f of type int|false
+dyn fl0 3
+dyn fl1 Cannot assign string to property S::$fl of type float
+dyn fl2 Cannot assign string to property S::$fl of type float
+dyn fl3 2.5
+dyn fl4 Cannot assign true to property S::$fl of type float
+dyn fl5 Cannot assign false to property S::$fl of type float
+dyn fl6 Cannot assign null to property S::$fl of type float
+dyn fl7 Cannot assign array to property S::$fl of type float
+dyn fl8 Cannot assign B to property S::$fl of type float
+dyn fl9 Cannot assign A to property S::$fl of type float
+dyn fl10 Cannot assign Closure to property S::$fl of type float
+dyn b0 Cannot assign int to property S::$b of type bool
+dyn b1 Cannot assign string to property S::$b of type bool
+dyn b2 Cannot assign string to property S::$b of type bool
+dyn b3 Cannot assign float to property S::$b of type bool
+dyn b4 true
+dyn b5 false
+dyn b6 Cannot assign null to property S::$b of type bool
+dyn b7 Cannot assign array to property S::$b of type bool
+dyn b8 Cannot assign B to property S::$b of type bool
+dyn b9 Cannot assign A to property S::$b of type bool
+dyn b10 Cannot assign Closure to property S::$b of type bool
+dyn m0 3
+dyn m1 "7"
+dyn m2 "abc"
+dyn m3 2.5
+dyn m4 true
+dyn m5 false
+dyn m6 null
+dyn m7 [1]
+dyn m8 B
+dyn m9 A
+dyn m10 Closure
+dyn u0 3
+dyn u1 "7"
+dyn u2 "abc"
+dyn u3 2.5
+dyn u4 true
+dyn u5 false
+dyn u6 null
+dyn u7 [1]
+dyn u8 B
+dyn u9 A
+dyn u10 Closure
+ref oa0 Cannot assign int to reference held by property S::$oa of type ?A
+ref oa1 Cannot assign string to reference held by property S::$oa of type ?A
+ref oa2 Cannot assign string to reference held by property S::$oa of type ?A
+ref oa3 Cannot assign float to reference held by property S::$oa of type ?A
+ref oa4 Cannot assign true to reference held by property S::$oa of type ?A
+ref oa5 Cannot assign false to reference held by property S::$oa of type ?A
+ref oa6 null
+ref oa7 Cannot assign array to reference held by property S::$oa of type ?A
+ref oa8 Cannot assign B to reference held by property S::$oa of type ?A
+ref oa9 A
+ref oa10 Cannot assign Closure to reference held by property S::$oa of type ?A
+ref ni0 3
+ref ni1 Cannot assign string to reference held by property S::$ni of type ?int
+ref ni2 Cannot assign string to reference held by property S::$ni of type ?int
+ref ni3 Cannot assign float to reference held by property S::$ni of type ?int
+ref ni4 Cannot assign true to reference held by property S::$ni of type ?int
+ref ni5 Cannot assign false to reference held by property S::$ni of type ?int
+ref ni6 null
+ref ni7 Cannot assign array to reference held by property S::$ni of type ?int
+ref ni8 Cannot assign B to reference held by property S::$ni of type ?int
+ref ni9 Cannot assign A to reference held by property S::$ni of type ?int
+ref ni10 Cannot assign Closure to reference held by property S::$ni of type ?int
+ref ns0 Cannot assign int to reference held by property S::$ns of type ?string
+ref ns1 "7"
+ref ns2 "abc"
+ref ns3 Cannot assign float to reference held by property S::$ns of type ?string
+ref ns4 Cannot assign true to reference held by property S::$ns of type ?string
+ref ns5 Cannot assign false to reference held by property S::$ns of type ?string
+ref ns6 null
+ref ns7 Cannot assign array to reference held by property S::$ns of type ?string
+ref ns8 Cannot assign B to reference held by property S::$ns of type ?string
+ref ns9 Cannot assign A to reference held by property S::$ns of type ?string
+ref ns10 Cannot assign Closure to reference held by property S::$ns of type ?string
+ref na0 Cannot assign int to reference held by property S::$na of type ?array
+ref na1 Cannot assign string to reference held by property S::$na of type ?array
+ref na2 Cannot assign string to reference held by property S::$na of type ?array
+ref na3 Cannot assign float to reference held by property S::$na of type ?array
+ref na4 Cannot assign true to reference held by property S::$na of type ?array
+ref na5 Cannot assign false to reference held by property S::$na of type ?array
+ref na6 null
+ref na7 [1]
+ref na8 Cannot assign B to reference held by property S::$na of type ?array
+ref na9 Cannot assign A to reference held by property S::$na of type ?array
+ref na10 Cannot assign Closure to reference held by property S::$na of type ?array
+ref is0 3
+ref is1 "7"
+ref is2 "abc"
+ref is3 Cannot assign float to reference held by property S::$is of type string|int
+ref is4 Cannot assign true to reference held by property S::$is of type string|int
+ref is5 Cannot assign false to reference held by property S::$is of type string|int
+ref is6 Cannot assign null to reference held by property S::$is of type string|int
+ref is7 Cannot assign array to reference held by property S::$is of type string|int
+ref is8 Cannot assign B to reference held by property S::$is of type string|int
+ref is9 Cannot assign A to reference held by property S::$is of type string|int
+ref is10 Cannot assign Closure to reference held by property S::$is of type string|int
+ref a0 Cannot assign int to reference held by property S::$a of type A
+ref a1 Cannot assign string to reference held by property S::$a of type A
+ref a2 Cannot assign string to reference held by property S::$a of type A
+ref a3 Cannot assign float to reference held by property S::$a of type A
+ref a4 Cannot assign true to reference held by property S::$a of type A
+ref a5 Cannot assign false to reference held by property S::$a of type A
+ref a6 Cannot assign null to reference held by property S::$a of type A
+ref a7 Cannot assign array to reference held by property S::$a of type A
+ref a8 Cannot assign B to reference held by property S::$a of type A
+ref a9 A
+ref a10 Cannot assign Closure to reference held by property S::$a of type A
+ref i0 Cannot assign int to reference held by property S::$i of type ?I
+ref i1 Cannot assign string to reference held by property S::$i of type ?I
+ref i2 Cannot assign string to reference held by property S::$i of type ?I
+ref i3 Cannot assign float to reference held by property S::$i of type ?I
+ref i4 Cannot assign true to reference held by property S::$i of type ?I
+ref i5 Cannot assign false to reference held by property S::$i of type ?I
+ref i6 null
+ref i7 Cannot assign array to reference held by property S::$i of type ?I
+ref i8 Cannot assign B to reference held by property S::$i of type ?I
+ref i9 A
+ref i10 Cannot assign Closure to reference held by property S::$i of type ?I
+ref n0 3
+ref n1 Cannot assign string to reference held by property S::$n of type int
+ref n2 Cannot assign string to reference held by property S::$n of type int
+ref n3 Cannot assign float to reference held by property S::$n of type int
+ref n4 Cannot assign true to reference held by property S::$n of type int
+ref n5 Cannot assign false to reference held by property S::$n of type int
+ref n6 Cannot assign null to reference held by property S::$n of type int
+ref n7 Cannot assign array to reference held by property S::$n of type int
+ref n8 Cannot assign B to reference held by property S::$n of type int
+ref n9 Cannot assign A to reference held by property S::$n of type int
+ref n10 Cannot assign Closure to reference held by property S::$n of type int
+ref st0 Cannot assign int to reference held by property S::$st of type string
+ref st1 "7"
+ref st2 "abc"
+ref st3 Cannot assign float to reference held by property S::$st of type string
+ref st4 Cannot assign true to reference held by property S::$st of type string
+ref st5 Cannot assign false to reference held by property S::$st of type string
+ref st6 Cannot assign null to reference held by property S::$st of type string
+ref st7 Cannot assign array to reference held by property S::$st of type string
+ref st8 Cannot assign B to reference held by property S::$st of type string
+ref st9 Cannot assign A to reference held by property S::$st of type string
+ref st10 Cannot assign Closure to reference held by property S::$st of type string
+ref ar0 Cannot assign int to reference held by property S::$ar of type array
+ref ar1 Cannot assign string to reference held by property S::$ar of type array
+ref ar2 Cannot assign string to reference held by property S::$ar of type array
+ref ar3 Cannot assign float to reference held by property S::$ar of type array
+ref ar4 Cannot assign true to reference held by property S::$ar of type array
+ref ar5 Cannot assign false to reference held by property S::$ar of type array
+ref ar6 Cannot assign null to reference held by property S::$ar of type array
+ref ar7 [1]
+ref ar8 Cannot assign B to reference held by property S::$ar of type array
+ref ar9 Cannot assign A to reference held by property S::$ar of type array
+ref ar10 Cannot assign Closure to reference held by property S::$ar of type array
+ref c0 Cannot assign int to reference held by property S::$c of type ?Closure
+ref c1 Cannot assign string to reference held by property S::$c of type ?Closure
+ref c2 Cannot assign string to reference held by property S::$c of type ?Closure
+ref c3 Cannot assign float to reference held by property S::$c of type ?Closure
+ref c4 Cannot assign true to reference held by property S::$c of type ?Closure
+ref c5 Cannot assign false to reference held by property S::$c of type ?Closure
+ref c6 null
+ref c7 Cannot assign array to reference held by property S::$c of type ?Closure
+ref c8 Cannot assign B to reference held by property S::$c of type ?Closure
+ref c9 Cannot assign A to reference held by property S::$c of type ?Closure
+ref c10 Closure
+ref d0 Cannot assign int to reference held by property S::$d of type Closure
+ref d1 Cannot assign string to reference held by property S::$d of type Closure
+ref d2 Cannot assign string to reference held by property S::$d of type Closure
+ref d3 Cannot assign float to reference held by property S::$d of type Closure
+ref d4 Cannot assign true to reference held by property S::$d of type Closure
+ref d5 Cannot assign false to reference held by property S::$d of type Closure
+ref d6 Cannot assign null to reference held by property S::$d of type Closure
+ref d7 Cannot assign array to reference held by property S::$d of type Closure
+ref d8 Cannot assign B to reference held by property S::$d of type Closure
+ref d9 Cannot assign A to reference held by property S::$d of type Closure
+ref d10 Closure
+ref it0 Cannot assign int to reference held by property S::$it of type Traversable|array
+ref it1 Cannot assign string to reference held by property S::$it of type Traversable|array
+ref it2 Cannot assign string to reference held by property S::$it of type Traversable|array
+ref it3 Cannot assign float to reference held by property S::$it of type Traversable|array
+ref it4 Cannot assign true to reference held by property S::$it of type Traversable|array
+ref it5 Cannot assign false to reference held by property S::$it of type Traversable|array
+ref it6 Cannot assign null to reference held by property S::$it of type Traversable|array
+ref it7 [1]
+ref it8 Cannot assign B to reference held by property S::$it of type Traversable|array
+ref it9 Cannot assign A to reference held by property S::$it of type Traversable|array
+ref it10 Cannot assign Closure to reference held by property S::$it of type Traversable|array
+ref o0 Cannot assign int to reference held by property S::$o of type ?object
+ref o1 Cannot assign string to reference held by property S::$o of type ?object
+ref o2 Cannot assign string to reference held by property S::$o of type ?object
+ref o3 Cannot assign float to reference held by property S::$o of type ?object
+ref o4 Cannot assign true to reference held by property S::$o of type ?object
+ref o5 Cannot assign false to reference held by property S::$o of type ?object
+ref o6 null
+ref o7 Cannot assign array to reference held by property S::$o of type ?object
+ref o8 B
+ref o9 A
+ref o10 Closure
+ref f0 3
+ref f1 Cannot assign string to reference held by property S::$f of type int|false
+ref f2 Cannot assign string to reference held by property S::$f of type int|false
+ref f3 Cannot assign float to reference held by property S::$f of type int|false
+ref f4 Cannot assign true to reference held by property S::$f of type int|false
+ref f5 false
+ref f6 Cannot assign null to reference held by property S::$f of type int|false
+ref f7 Cannot assign array to reference held by property S::$f of type int|false
+ref f8 Cannot assign B to reference held by property S::$f of type int|false
+ref f9 Cannot assign A to reference held by property S::$f of type int|false
+ref f10 Cannot assign Closure to reference held by property S::$f of type int|false
+ref fl0 3
+ref fl1 Cannot assign string to reference held by property S::$fl of type float
+ref fl2 Cannot assign string to reference held by property S::$fl of type float
+ref fl3 2.5
+ref fl4 Cannot assign true to reference held by property S::$fl of type float
+ref fl5 Cannot assign false to reference held by property S::$fl of type float
+ref fl6 Cannot assign null to reference held by property S::$fl of type float
+ref fl7 Cannot assign array to reference held by property S::$fl of type float
+ref fl8 Cannot assign B to reference held by property S::$fl of type float
+ref fl9 Cannot assign A to reference held by property S::$fl of type float
+ref fl10 Cannot assign Closure to reference held by property S::$fl of type float
+ref b0 Cannot assign int to reference held by property S::$b of type bool
+ref b1 Cannot assign string to reference held by property S::$b of type bool
+ref b2 Cannot assign string to reference held by property S::$b of type bool
+ref b3 Cannot assign float to reference held by property S::$b of type bool
+ref b4 true
+ref b5 false
+ref b6 Cannot assign null to reference held by property S::$b of type bool
+ref b7 Cannot assign array to reference held by property S::$b of type bool
+ref b8 Cannot assign B to reference held by property S::$b of type bool
+ref b9 Cannot assign A to reference held by property S::$b of type bool
+ref b10 Cannot assign Closure to reference held by property S::$b of type bool
+ref m0 3
+ref m1 "7"
+ref m2 "abc"
+ref m3 2.5
+ref m4 true
+ref m5 false
+ref m6 null
+ref m7 [1]
+ref m8 B
+ref m9 A
+ref m10 Closure
+ref u0 3
+ref u1 "7"
+ref u2 "abc"
+ref u3 2.5
+ref u4 true
+ref u5 false
+ref u6 null
+ref u7 [1]
+ref u8 B
+ref u9 A
+ref u10 Closure

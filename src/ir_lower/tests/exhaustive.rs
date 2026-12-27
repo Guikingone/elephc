@@ -71,7 +71,7 @@ fn dummy_check_result() -> CheckResult {
     let mut functions = HashMap::default();
     functions.insert(
         "f".to_string(),
-        FunctionSig { decl_line: 0,
+        FunctionSig { decl_site: Default::default(),
             params: vec![("x".to_string(), PhpType::Int)],
             param_type_exprs: vec![None],
             param_attributes: Vec::new(),
@@ -206,7 +206,7 @@ fn dummy_check_result() -> CheckResult {
 
 /// Constructs minimal class metadata with one instance and one static method.
 fn class_info(_class_name: &str) -> ClassInfo {
-    let method_sig = FunctionSig { decl_line: 0,
+    let method_sig = FunctionSig { decl_site: Default::default(),
         params: Vec::new(),
         param_type_exprs: Vec::new(),
         param_attributes: Vec::new(),

@@ -25,7 +25,7 @@ use super::super::super::{Checker, GuardedLocalStorage};
 /// later assignments may rebind it to any payload type, and neither side may be killed or
 /// retyped independently of the other. This mirrors what `$target = &$source` records,
 /// because both spellings create the same managed reference cell.
-fn record_reference_element_source(checker: &mut Checker, value: &Expr) {
+fn record_reference_element_source(checker: &mut Checker, value: &Expr, env: &mut TypeEnv) {
     let (ExprKind::Reference(inner) | ExprKind::ArrayReference(inner)) = &value.kind else {
         return;
     };
@@ -37,22 +37,24 @@ fn record_reference_element_source(checker: &mut Checker, value: &Expr) {
     if checker.active_ref_params.insert(name.clone()) {
         checker.element_reference_sources.insert(name.clone());
     }
+    checker.note_element_shared_local(name, env);
 }
 
-/// Types the value of `$array[$index] = $value` the way `&$source` is typed in its statement form.
+/// Types the value of `$array[$index] = $value`; an element sharing a local's cell is `mixed`.
 ///
-/// The parser's `ArrayReference` marker stands for the element sharing the source's cell, which
-/// the array literal reads as `mixed` storage. An element assignment keeps the source's own
-/// checked type, as the `Reference` spelling does: lowering holds the boxed cell, and the
-/// checked value type is what a later read of the element is proven against.
+/// `$array[$index] = &$source` leaves both names on one boxed cell, which later stores through
+/// either side (or through any copy of the array) can give a value of another type.
 fn element_value_type(
     checker: &mut Checker,
     value: &Expr,
     env: &mut TypeEnv,
 ) -> Result<PhpType, CompileError> {
     match &value.kind {
-        ExprKind::ArrayReference(inner) if matches!(inner.kind, ExprKind::Variable(_)) => {
-            checker.infer_type_with_assignment_effects(inner, env)
+        ExprKind::Reference(inner) | ExprKind::ArrayReference(inner)
+            if matches!(inner.kind, ExprKind::Variable(_)) =>
+        {
+            checker.infer_type_with_assignment_effects(inner, env)?;
+            Ok(PhpType::Mixed)
         }
         _ => checker.infer_type_with_assignment_effects(value, env),
     }
@@ -85,7 +87,7 @@ pub(super) fn check_array_assign(
         let idx_ty = checker.infer_type_with_assignment_effects(index, env)?;
         let val_ty = element_value_type(checker, value, env)?;
         checker.record_element_value_view(value, &val_ty, env);
-        record_reference_element_source(checker, value);
+        record_reference_element_source(checker, value, env);
         let val_ty = checker.element_storage_type(value, val_ty);
         let key_ty = normalized_array_key_type(index, idx_ty);
         let created = if key_ty == PhpType::Int {
@@ -102,7 +104,7 @@ pub(super) fn check_array_assign(
     let idx_ty = checker.infer_type_with_assignment_effects(index, env)?;
     let val_ty = element_value_type(checker, value, env)?;
     checker.record_element_value_view(value, &val_ty, env);
-    record_reference_element_source(checker, value);
+    record_reference_element_source(checker, value, env);
     super::locals::update_callable_assignment_metadata(checker, array, value, &val_ty, env)?;
     // The write selects its container after index/RHS effects, which may rebind it.
     let storage = checker.guarded_local_storage_type(&Expr::var(array), env).cloned()
@@ -290,6 +292,7 @@ pub(super) fn check_array_assign(
             ));
         }
     }
+    if record_scalar_receiver_write(checker, array, &arr_ty, env) { return Ok(()); }
     finish_array_write_view(checker, array, &arr_ty, had_nullable_read, storage.as_ref(), env);
     Ok(())
 }
@@ -621,6 +624,8 @@ fn widen_nested_root_storage(checker: &mut Checker, target: &Expr, env: &mut Typ
                         name.clone(),
                         PhpType::Array(Box::new(PhpType::Mixed)),
                     );
+                } else if let Some(receiver) = env.get(name).cloned() {
+                    record_scalar_receiver_write(checker, name, &receiver, env);
                 }
                 return;
             }
@@ -682,9 +687,9 @@ pub(super) fn check_array_push(
     let had_nullable_read = nullable.is_some();
     let arr_ty = nullable.unwrap_or(current);
     if matches!(arr_ty, PhpType::Array(_) | PhpType::AssocArray { .. }) || arr_ty.is_php_array() { env.insert(array.to_string(), arr_ty.clone()); }
-    // Nested appends retain their catchable runtime Error through the generated temporary.
+    // An append to a string raises php's catchable Error when it runs and leaves the string alone.
     if arr_ty == PhpType::Str && !array.starts_with(NESTED_APPEND_TEMP_PREFIX) {
-        return Err(CompileError::new(span, "[] operator not supported for strings"));
+        return Ok(());
     }
     // The element type is the value's STORAGE, not its narrowed PHP type: a push moves whatever
     // the slot holds, and the array's element type is what decides how the payload is read back
@@ -737,6 +742,7 @@ pub(super) fn check_array_push(
             ));
         }
     }
+    if record_scalar_receiver_write(checker, array, &arr_ty, env) { return Ok(()); }
     finish_array_write_view(checker, array, &arr_ty, had_nullable_read, storage.as_ref(), env);
     Ok(())
 }
@@ -868,6 +874,20 @@ fn reject_declared_element_widening(
             val_ty, array, declared
         ),
     ))
+}
+
+/// Types a local whose element write found a scalar: `null` and `false` become an array there,
+/// a number or `true` throws and keeps its value, so afterwards the local is `mixed`.
+/// Returns whether the receiver was such a scalar.
+fn record_scalar_receiver_write(checker: &mut Checker, array: &str, receiver: &PhpType, env: &mut TypeEnv) -> bool {
+    if !crate::types::checker::loop_storage::is_scalar_write_receiver(receiver)
+        || crate::globals_array::is_alias(array)
+    {
+        return false;
+    }
+    checker.record_local_storage_effect(array, &PhpType::Mixed);
+    env.insert(array.to_string(), PhpType::Mixed);
+    true
 }
 
 /// Removes only null from a concrete array or the shared PHP array contract before a write.

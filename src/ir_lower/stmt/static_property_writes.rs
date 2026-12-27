@@ -98,6 +98,13 @@ pub(super) fn lower_static_property_assign(
         .map(|slot_ty| {
             let source = ctx.retype_packed_address_for_pointer_sink(source, &slot_ty, Some(span));
             if declared {
+                // A runtime-shaped value stays BOXED for the store's own guard, which names the
+                // property in php's TypeError; unboxing it here raised a generic one.
+                if matches!(slot_ty.codegen_repr(), PhpType::Callable | PhpType::Iterable)
+                    && ctx.builder.value_php_type(source.value).codegen_repr() == PhpType::Mixed
+                {
+                    return source;
+                }
                 let source = guard_static_property_object(ctx, receiver, property, source, &slot_ty, span);
                 super::typed_foreach::coerce_property_assign_value(ctx, source, &slot_ty, span)
             } else {
@@ -300,6 +307,7 @@ fn slot_store_retains_independent_value(slot_ty: &PhpType, value_ty: &PhpType) -
                 | PhpType::Float
                 | PhpType::Object(_)
                 | PhpType::Iterable
+                | PhpType::Callable
                 | PhpType::TaggedScalar
         );
     boxes_into_mixed || narrows_out_of_mixed || converts_into_array_slot(&value_ty, &slot_ty)
@@ -952,6 +960,20 @@ pub(super) fn lower_dynamic_static_property_write(
     }
 
     let source = lower_expr(ctx, value);
+    // Which declaration judges the value is a run-time fact: one of another shape reaches the
+    // selected slot's guard boxed, which converts it or throws php's TypeError.
+    let value_ty = ctx.builder.value_php_type(source.value);
+    let judged = value_ty.codegen_repr() != PhpType::Mixed
+        && static_receiver_class_name(ctx, receiver)
+            .and_then(|class_name| ctx.classes.get(class_name.as_str()))
+            .is_some_and(|class_info| {
+                class_info.static_properties.iter().any(|(_, slot_ty)| *slot_ty != value_ty)
+            });
+    let source = if judged {
+        ctx.box_value_as_mixed(source, PhpType::Mixed, Some(span))
+    } else {
+        source
+    };
     // The slot is chosen at run time, so the store takes its own reference only when it does for
     // EVERY candidate slot; otherwise the value moves in and a borrowed source is acquired first,
     // exactly like the named write.
@@ -1040,9 +1062,10 @@ fn store_dynamic_static_property(
 ) {
     let class_name = dynamic_static_property_label(ctx, receiver);
     let data = ctx.intern_string(&class_name);
+    let strict = ctx.builder.emit_const_bool(crate::source::current_strict_types());
     ctx.emit_void(
         Op::StoreDynamicStaticProperty,
-        vec![name, value],
+        vec![name, value, strict],
         Some(Immediate::Data(data)),
         Op::StoreDynamicStaticProperty.default_effects(),
         Some(span),

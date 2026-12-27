@@ -1107,6 +1107,36 @@ fn lower_unset_gradual_property_element(
     }
     branch_to(ctx, merge);
     ctx.builder.position_at_end(array_block);
+    // A property holding neither an object nor an array has no element to remove: php ignores
+    // `null`, deprecates `false` and throws for the other scalars, and never writes it back.
+    let is_array = ctx.emit_value(
+        Op::TypePredicate,
+        vec![property_value.value],
+        Some(Immediate::TypePredicate(crate::ir::PhpTypePredicate::Array)),
+        PhpType::Bool,
+        Op::TypePredicate.default_effects(),
+        Some(expr.span),
+    );
+    let remove_block = ctx
+        .builder
+        .create_named_block("unset.generic_property_element.remove", Vec::new());
+    let scalar_block = ctx
+        .builder
+        .create_named_block("unset.generic_property_element.scalar", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: is_array.value,
+        then_target: remove_block,
+        then_args: Vec::new(),
+        else_target: scalar_block,
+        else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(scalar_block);
+    mixed_dimension::lower_scalar(ctx, property_value, expr.span);
+    if ctx.value_is_owning_temporary(property_value) {
+        crate::ir_lower::ownership::release_if_owned(ctx, property_value, Some(expr.span));
+    }
+    branch_to(ctx, merge);
+    ctx.builder.position_at_end(remove_block);
     let assoc_ty = PhpType::AssocArray {
         key: Box::new(PhpType::Mixed),
         value: Box::new(PhpType::Mixed),
@@ -1762,6 +1792,14 @@ pub(super) fn property_unset_action(
     if is_builtin_stdclass_name(&class_name) {
         return Some(UnsetPropertyAction::RemoveDynamic);
     }
+    // A method of the class that declares a private slot unsets that slot, even when the
+    // receiver's own class redeclares the name.
+    let class_name = match crate::types::resolve_property_name(
+        ctx.classes, &class_name, property, ctx.current_class.as_deref(),
+    ) {
+        crate::types::PropertyNameResolution::ScopePrivate { scope, .. } => scope,
+        _ => class_name,
+    };
     let class_info = ctx.classes.get(class_name.as_str())?;
     if crate::types::builtin_classes::native_property_method(&class_name, property,
         elephc_builtin_contract::ObjectProperty::Unset, ctx.classes).is_some()

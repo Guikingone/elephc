@@ -620,7 +620,9 @@ pub(super) fn emit_table_tail(
             ctx.emitter.instruction("ldr x10, [x10, x11, lsl #3]");             // the class's thunk (0 = none)
             ctx.emitter.instruction(&format!("cbz x10, {no_thunk}"));           // nothing to run
             ctx.emitter.instruction("ldr x0, [sp]");                            // this = the new object
+            push_published_site(ctx);
             ctx.emitter.instruction("blr x10");                                 // assign the allocating defaults
+            pop_published_site(ctx);
         }
         Arch::X86_64 => {
             ctx.emitter.instruction("mov r9, QWORD PTR [rsp + 16]");            // the record
@@ -633,7 +635,9 @@ pub(super) fn emit_table_tail(
             ctx.emitter.instruction("test r10, r10");                           // is there one?
             ctx.emitter.instruction(&format!("jz {no_thunk}"));                 // nothing to run
             ctx.emitter.instruction("mov rdi, QWORD PTR [rsp]");                // this = the new object
+            push_published_site(ctx);
             ctx.emitter.instruction("call r10");                                // assign the allocating defaults
+            pop_published_site(ctx);
         }
     }
     ctx.emitter.label(&no_thunk);
@@ -648,7 +652,9 @@ pub(super) fn emit_table_tail(
             ctx.emitter.instruction("ldr x9, [sp, #16]");                       // the record
             ctx.emitter.instruction("ldr x1, [x9, #32]");                       // class id
             ctx.emitter.instruction("ldr x0, [sp]");                            // the allocated object
+            push_published_site(ctx);
             abi::emit_call_label(ctx.emitter, "__rt_hidden_private_property_inits");
+            pop_published_site(ctx);
         }
         Arch::X86_64 => {
             ctx.emitter.instruction("mov r9, QWORD PTR [rsp + 16]");            // the record
@@ -658,7 +664,9 @@ pub(super) fn emit_table_tail(
             ctx.emitter.instruction("mov r9, QWORD PTR [rsp + 16]");            // the record
             ctx.emitter.instruction("mov rsi, QWORD PTR [r9 + 32]");            // class id
             ctx.emitter.instruction("mov rdi, QWORD PTR [rsp]");                // the allocated object
+            push_published_site(ctx);
             abi::emit_call_label(ctx.emitter, "__rt_hidden_private_property_inits");
+            pop_published_site(ctx);
         }
     }
     ctx.emitter.label(&no_hidden_private);
@@ -730,6 +738,23 @@ pub(super) fn emit_table_tail(
     ctx.emitter.label(&enum_label);
     emit_instantiation_refusal(ctx, "Cannot instantiate enum ");
     Ok(())
+}
+
+/// Keeps the `new`'s published site on the temporary stack across a default thunk, whose own
+/// instructions publish the property lines: a constructor refusal then named the class.
+fn push_published_site(ctx: &mut FunctionContext<'_>) {
+    let kept = abi::symbol_scratch_reg(ctx.emitter);
+    let site = abi::php_site_symbol(&ctx.emitter.target);
+    abi::emit_load_symbol_to_reg(ctx.emitter, kept, &site, 0);
+    abi::emit_push_reg(ctx.emitter, kept);
+}
+
+/// Publishes again the site [`push_published_site`] kept.
+fn pop_published_site(ctx: &mut FunctionContext<'_>) {
+    let kept = abi::secondary_scratch_reg(ctx.emitter);
+    let site = abi::php_site_symbol(&ctx.emitter.target);
+    abi::emit_pop_reg(ctx.emitter, kept);
+    abi::emit_store_reg_to_symbol(ctx.emitter, kept, &site, 0);
 }
 
 /// Throws `<prefix><class name of the staged record>` as a catchable `Error`.

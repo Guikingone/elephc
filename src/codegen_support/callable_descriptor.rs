@@ -81,6 +81,8 @@ pub(crate) const CALLABLE_DESC_INVOCATION_OFFSET: usize = 48;
 /// Byte offset, inside the invocation record, of the callee's backtrace description
 /// (`{function, class, call type}` string pairs, as `__rt_backtrace_frame_hash` reads them), or 0.
 pub(crate) const CALLABLE_INVOCATION_FRAME_INFO_OFFSET: usize = 64;
+/// Offset in the frame description of the name an argument error gives the callee, and its length.
+pub(crate) const CALLABLE_FRAME_INFO_DIAGNOSTIC_NAME_OFFSET: usize = 48;
 #[allow(dead_code)]
 pub(crate) const CALLABLE_DESC_INVOKER_OFFSET: usize = 56;
 pub(crate) const CALLABLE_DESC_STATIC_SIZE: usize = 64;
@@ -132,6 +134,9 @@ pub(crate) struct CallableDescriptorInvocation {
     /// Symbol of the closure family's scope table (`__rt_closure_scope_variant` reads it from
     /// the eighth word of the record), for a closure that has per-scope entries.
     pub(crate) scope_family: Option<String>,
+    /// The class a closure was declared in and the call type its stack frame prints; a method's
+    /// PHP name already carries its class.
+    pub(crate) closure_class: Option<(String, &'static str)>,
 }
 
 /// Full static callable descriptor input before data-section serialization.
@@ -155,6 +160,7 @@ impl CallableDescriptorInvocation {
             method_name: None,
             aux_name: None,
             scope_family: None,
+            closure_class: None,
         }
     }
 
@@ -166,6 +172,7 @@ impl CallableDescriptorInvocation {
             method_name: None,
             aux_name: None,
             scope_family: None,
+            closure_class: None,
         }
     }
 
@@ -181,6 +188,7 @@ impl CallableDescriptorInvocation {
             method_name: Some(method_name.into()),
             aux_name: None,
             scope_family: None,
+            closure_class: None,
         }
     }
 }
@@ -607,6 +615,12 @@ fn signature_record(data: &mut DataSection, sig: &FunctionSig) -> String {
     let declared_flags = optional_symbol(flag_table(data, &public_declared_flags));
     let param_type_specs = optional_symbol(param_type_spec_table(data, sig, &public_indices));
 
+    // The site's file word points at a `(path, length)` pair; zero stands for the entry file.
+    let decl_file = sig.decl_site.file.as_deref().map(|file| {
+        let (path, len) = data.add_string(file.as_bytes());
+        data.add_words(vec![DataWord::Symbol(path), DataWord::U64(len as u64)])
+    });
+
     data.add_words(vec![
         DataWord::U64(visible_param_count as u64),
         DataWord::U64(required_count as u64),
@@ -622,8 +636,8 @@ fn signature_record(data: &mut DataSection, sig: &FunctionSig) -> String {
         declared_flags,
         param_type_specs,
         DataWord::U64(u64::from(public_ref_flags.iter().any(|flag| *flag))),
-        DataWord::U64(0),
-        DataWord::U64(u64::from(sig.decl_line)),
+        optional_symbol(decl_file),
+        DataWord::U64(u64::from(sig.decl_site.line)),
     ])
 }
 
@@ -688,7 +702,7 @@ fn invocation_record(
     invocation: &CallableDescriptorInvocation,
     php_name: Option<&str>,
 ) -> String {
-    let frame_info = optional_symbol(php_name.map(|name| frame_info_record(data, invocation.shape, name)));
+    let frame_info = optional_symbol(php_name.map(|name| frame_info_record(data, invocation, name)));
     let (receiver_word, receiver_len) = optional_string_word(data, invocation.receiver_name.as_deref());
     let (method_word, method_len) = optional_string_word(data, invocation.method_name.as_deref());
     let (aux_word, aux_len) = optional_string_word(data, invocation.aux_name.as_deref());
@@ -712,20 +726,29 @@ fn invocation_record(
 ///
 /// A closure's label may itself contain `::` (`{closure:C::m():3}`), so only a separator before
 /// the label splits the class off.
-fn frame_info_record(data: &mut DataSection, shape: CallableDescriptorShape, name: &str) -> String {
+fn frame_info_record(data: &mut DataSection, invocation: &CallableDescriptorInvocation, name: &str) -> String {
     let name = name.trim_start_matches('\\');
     let head = name.find('{').unwrap_or(name.len());
-    let (class, function) = match name[..head].rfind("::") {
-        Some(at) => (Some(&name[..at]), &name[at + 2..]),
-        None => (None, name),
+    let (class, function) = match (&invocation.closure_class, name[..head].rfind("::")) {
+        (Some((class, _)), _) => (Some(class.as_str()), name),
+        (None, Some(at)) => (Some(&name[..at]), &name[at + 2..]),
+        (None, None) => (None, name),
     };
-    let call_type = if matches!(shape, CallableDescriptorShape::StaticMethod) { "::" } else { "->" };
+    let call_type = match (&invocation.closure_class, invocation.shape) {
+        (Some((_, call_type)), _) => call_type,
+        (None, CallableDescriptorShape::StaticMethod) => "::",
+        _ => "->",
+    };
     let (function_label, function_len) = data.add_string(function.as_bytes());
     let mut words = vec![DataWord::Symbol(function_label), DataWord::U64(function_len as u64)];
     for text in [class, class.map(|_| call_type)] {
         let (word, len) = optional_string_word(data, text);
         words.extend([word, DataWord::U64(len)]);
     }
+    // What an argument error calls the callee (`C::m`, `C::{closure:C::m():3}`).
+    let diagnostic = invocation.closure_class.as_ref().map(|(class, _)| format!("{class}::{name}"));
+    let (label, len) = data.add_string(diagnostic.as_deref().unwrap_or(name).as_bytes());
+    words.extend([DataWord::Symbol(label), DataWord::U64(len as u64)]);
     data.add_words(words)
 }
 
@@ -923,7 +946,7 @@ mod tests {
     #[test]
     fn test_descriptor_serializes_signature_environment_and_invocation_records() {
         let mut data = DataSection::new();
-        let sig = FunctionSig { decl_line: 0,
+        let sig = FunctionSig { decl_site: Default::default(),
             params: vec![
                 ("value".to_string(), PhpType::Int),
                 ("label".to_string(), PhpType::Str),
@@ -978,7 +1001,7 @@ mod tests {
     #[test]
     fn test_descriptor_serializes_optional_invoker_slot() {
         let mut data = DataSection::new();
-        let sig = FunctionSig { decl_line: 0,
+        let sig = FunctionSig { decl_site: Default::default(),
             params: vec![("value".to_string(), PhpType::Int)],
             param_type_exprs: vec![None],
             param_attributes: Vec::new(),
@@ -1015,7 +1038,7 @@ mod tests {
     #[test]
     fn descriptor_signature_hides_introspection_parameters() {
         let mut data = DataSection::new();
-        let sig = FunctionSig { decl_line: 0,
+        let sig = FunctionSig { decl_site: Default::default(),
             params: vec![
                 ("value".to_string(), PhpType::Int),
                 (

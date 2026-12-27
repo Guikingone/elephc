@@ -15,6 +15,7 @@
 
 use crate::codegen::runtime_callable_invoker::{INVOKER_ARG_ARRAY_OFFSET, INVOKER_DESCRIPTOR_OFFSET};
 use crate::codegen_support::abi;
+use crate::codegen_support::arrays::emit_array_value_type_stamp;
 use crate::codegen_support::callable_descriptor::{
     CALLABLE_DESC_INVOCATION_OFFSET, CALLABLE_DESC_SIGNATURE_OFFSET, CALLABLE_INVOCATION_FRAME_INFO_OFFSET,
     CALLABLE_SIG_DECL_SITE_OFFSET,
@@ -24,6 +25,7 @@ use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
 use crate::codegen_support::sentinels::THROWABLE_CREATION_LINE_OFFSET;
 use crate::codegen_support::throwable_layout::FILE_OFFSET;
+use crate::types::PhpType;
 
 /// Raises the persisted message in the string-result registers as a `TypeError` of the callee the
 /// current invoker frame is about to enter.
@@ -168,19 +170,24 @@ fn emit_raise_x86_64(emitter: &mut Emitter) {
 }
 
 /// ARM64 frame reader: `x0` is the record; returns the owned boxed frame hash in `x0`. The
-/// arguments are the list the invoker's boxed container holds, retained for the frame.
+/// arguments are the values of the invoker's boxed container, in order: a spread or named call
+/// passes a hash, and a list may hold unboxed elements, so they are copied to a list of boxes.
 fn emit_reader_aarch64(emitter: &mut Emitter, entry_file: &str) {
     emitter.instruction("stp x29, x30, [sp, #-32]!");                           // preserve frame linkage
     emitter.instruction("mov x29, sp");                                         // establish the reader frame
     emitter.instruction("str x0, [sp, #16]");                                   // keep the record
     emitter.instruction("ldr x9, [x0, #16]");                                   // the suspended invoker frame
     emitter.instruction(&format!("ldur x0, [x9, #-{INVOKER_ARG_ARRAY_OFFSET}]")); // its boxed argument array
-    emitter.instruction("ldr x10, [x0]");                                       // the container's runtime tag
     emitter.instruction("ldr x0, [x0, #8]");                                    // the container itself
-    emitter.instruction("cmp x10, #4");                                         // is it a list of positional arguments?
-    emitter.instruction("csel x0, x0, xzr, eq");                                // named arguments: the frame has no `args`
+    emitter.instruction("str x0, [sp, #24]");                                   // keep it across the allocation
+    emitter.instruction("mov x0, #4");                                          // initial capacity
+    emitter.instruction("mov x1, #8");                                          // eight-byte boxed Mixed elements
+    emitter.instruction("bl __rt_array_new");                                   // the frame's own argument list
+    emit_array_value_type_stamp(emitter, "x0", &PhpType::Mixed);
+    emitter.instruction("ldr x1, [sp, #24]");                                   // the argument container
+    emitter.instruction("mov x2, #0");                                          // from its first value
+    emitter.instruction("bl __rt_backtrace_append_tail");                       // box and append every argument
     emitter.instruction("str x0, [sp, #24]");                                   // the frame's `args`
-    emitter.instruction("bl __rt_incref");                                      // the frame owns a reference of its own
     emitter.instruction("ldr x10, [sp, #16]");                                  // reload the record
     emitter.instruction("ldr x9, [x10, #16]");                                  // the suspended invoker frame
     emitter.instruction(&format!("ldur x9, [x9, #-{INVOKER_DESCRIPTOR_OFFSET}]")); // the callee's descriptor
@@ -205,12 +212,17 @@ fn emit_reader_x86_64(emitter: &mut Emitter, entry_file: &str) {
     emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                        // keep the record
     emitter.instruction("mov r9, QWORD PTR [rdi + 16]");                        // the suspended invoker frame
     emitter.instruction(&format!("mov rax, QWORD PTR [r9 - {INVOKER_ARG_ARRAY_OFFSET}]")); // its boxed argument array
-    emitter.instruction("xor r10d, r10d");                                      // named arguments: the frame has no `args`
-    emitter.instruction("cmp QWORD PTR [rax], 4");                              // is it a list of positional arguments?
-    emitter.instruction("cmove r10, QWORD PTR [rax + 8]");                      // the container itself
-    emitter.instruction("mov rax, r10");                                        // pass it to the retain
+    emitter.instruction("mov rax, QWORD PTR [rax + 8]");                        // the container itself
+    emitter.instruction("mov QWORD PTR [rbp - 16], rax");                       // keep it across the allocation
+    emitter.instruction("mov rdi, 4");                                          // initial capacity
+    emitter.instruction("mov rsi, 8");                                          // eight-byte boxed Mixed elements
+    emitter.instruction("call __rt_array_new");                                 // the frame's own argument list
+    emit_array_value_type_stamp(emitter, "rax", &PhpType::Mixed);
+    emitter.instruction("mov rdi, rax");                                        // append to it
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");                       // the argument container
+    emitter.instruction("xor edx, edx");                                        // from its first value
+    emitter.instruction("call __rt_backtrace_append_tail");                     // box and append every argument
     emitter.instruction("mov QWORD PTR [rbp - 16], rax");                       // the frame's `args`
-    emitter.instruction("call __rt_incref");                                    // the frame owns a reference of its own
     emitter.instruction("mov r10, QWORD PTR [rbp - 8]");                        // reload the record
     emitter.instruction("mov r9, QWORD PTR [r10 + 16]");                        // the suspended invoker frame
     emitter.instruction(&format!("mov r9, QWORD PTR [r9 - {INVOKER_DESCRIPTOR_OFFSET}]")); // the callee's descriptor

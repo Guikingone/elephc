@@ -1,0 +1,441 @@
+m0i m0i TypeError T::i(): Argument #1 ($q) must be of type int, null given, called in F on line 9 3
+t0i t0i TypeError T::i(): Argument #1 ($q) must be of type int, null given, called in F on line 10 3
+r0i r0i TypeError T::i(): Argument #1 ($q) must be of type int, null given, called in F on line 12 3
+c0i c0i TypeError T::i(): Argument #1 ($q) must be of type int, null given, called in F on line 13 3
+C0i C0i TypeError T::i(): Argument #1 ($q) must be of type int, null given, called in F on line 14 3
+m0ni null
+t0ni null
+r0ni null
+c0ni null
+C0ni null
+m0s m0s TypeError T::s(): Argument #1 ($q) must be of type string, null given, called in F on line 9 3
+t0s t0s TypeError T::s(): Argument #1 ($q) must be of type string, null given, called in F on line 10 3
+r0s r0s TypeError T::s(): Argument #1 ($q) must be of type string, null given, called in F on line 12 3
+c0s c0s TypeError T::s(): Argument #1 ($q) must be of type string, null given, called in F on line 13 3
+C0s C0s TypeError T::s(): Argument #1 ($q) must be of type string, null given, called in F on line 14 3
+m0u m0u TypeError T::u(): Argument #1 ($q) must be of type string|int, null given, called in F on line 9 4
+t0u t0u TypeError T::u(): Argument #1 ($q) must be of type string|int, null given, called in F on line 10 4
+r0u r0u TypeError T::u(): Argument #1 ($q) must be of type string|int, null given, called in F on line 12 4
+c0u c0u TypeError T::u(): Argument #1 ($q) must be of type string|int, null given, called in F on line 13 4
+C0u C0u TypeError T::u(): Argument #1 ($q) must be of type string|int, null given, called in F on line 14 4
+m0d m0d TypeError T::d(): Argument #1 ($q) must be of type DateTime, null given, called in F on line 9 4
+t0d t0d TypeError T::d(): Argument #1 ($q) must be of type DateTime, null given, called in F on line 10 4
+r0d r0d TypeError T::d(): Argument #1 ($q) must be of type DateTime, null given, called in F on line 12 4
+c0d c0d TypeError T::d(): Argument #1 ($q) must be of type DateTime, null given, called in F on line 13 4
+C0d C0d TypeError T::d(): Argument #1 ($q) must be of type DateTime, null given, called in F on line 14 4
+m0a m0a TypeError T::a(): Argument #1 ($q) must be of type array, null given, called in F on line 9 4
+t0a t0a TypeError T::a(): Argument #1 ($q) must be of type array, null given, called in F on line 10 4
+r0a r0a TypeError T::a(): Argument #1 ($q) must be of type array, null given, called in F on line 12 4
+c0a c0a TypeError T::a(): Argument #1 ($q) must be of type array, null given, called in F on line 13 4
+C0a C0a TypeError T::a(): Argument #1 ($q) must be of type array, null given, called in F on line 14 4
+m0o m0o TypeError T::o(): Argument #1 ($q) must be of type object, null given, called in F on line 9 4
+t0o t0o TypeError T::o(): Argument #1 ($q) must be of type object, null given, called in F on line 10 4
+r0o r0o TypeError T::o(): Argument #1 ($q) must be of type object, null given, called in F on line 12 4
+c0o c0o TypeError T::o(): Argument #1 ($q) must be of type object, null given, called in F on line 13 4
+C0o C0o TypeError T::o(): Argument #1 ($q) must be of type object, null given, called in F on line 14 4
+m0it m0it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, null given, called in F on line 9 5
+t0it t0it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, null given, called in F on line 10 5
+r0it r0it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, null given, called in F on line 12 5
+c0it c0it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, null given, called in F on line 13 5
+C0it C0it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, null given, called in F on line 14 5
+m0ca m0ca TypeError T::ca(): Argument #1 ($q) must be of type callable, null given, called in F on line 9 5
+t0ca t0ca TypeError T::ca(): Argument #1 ($q) must be of type callable, null given, called in F on line 10 5
+r0ca r0ca TypeError T::ca(): Argument #1 ($q) must be of type callable, null given, called in F on line 12 5
+c0ca c0ca TypeError T::ca(): Argument #1 ($q) must be of type callable, null given, called in F on line 13 5
+C0ca C0ca TypeError T::ca(): Argument #1 ($q) must be of type callable, null given, called in F on line 14 5
+m0b m0b TypeError T::b(): Argument #1 ($q) must be of type bool, null given, called in F on line 9 5
+t0b t0b TypeError T::b(): Argument #1 ($q) must be of type bool, null given, called in F on line 10 5
+r0b r0b TypeError T::b(): Argument #1 ($q) must be of type bool, null given, called in F on line 12 5
+c0b c0b TypeError T::b(): Argument #1 ($q) must be of type bool, null given, called in F on line 13 5
+C0b C0b TypeError T::b(): Argument #1 ($q) must be of type bool, null given, called in F on line 14 5
+m0f m0f TypeError T::f(): Argument #1 ($q) must be of type float, null given, called in F on line 9 5
+t0f t0f TypeError T::f(): Argument #1 ($q) must be of type float, null given, called in F on line 10 5
+r0f r0f TypeError T::f(): Argument #1 ($q) must be of type float, null given, called in F on line 12 5
+c0f c0f TypeError T::f(): Argument #1 ($q) must be of type float, null given, called in F on line 13 5
+C0f C0f TypeError T::f(): Argument #1 ($q) must be of type float, null given, called in F on line 14 5
+f0i f0i TypeError i(): Argument #1 ($q) must be of type int, null given, called in F on line 11 7
+g0i g0i TypeError i(): Argument #1 ($q) must be of type int, null given, called in F on line 13 7
+f0s f0s TypeError s(): Argument #1 ($q) must be of type string, null given, called in F on line 11 7
+g0s g0s TypeError s(): Argument #1 ($q) must be of type string, null given, called in F on line 13 7
+f0d f0d TypeError d(): Argument #1 ($q) must be of type DateTime, null given, called in F on line 11 7
+g0d g0d TypeError d(): Argument #1 ($q) must be of type DateTime, null given, called in F on line 13 7
+f0a f0a TypeError a(): Argument #1 ($q) must be of type array, null given, called in F on line 11 7
+g0a g0a TypeError a(): Argument #1 ($q) must be of type array, null given, called in F on line 13 7
+m1i m1i TypeError T::i(): Argument #1 ($q) must be of type int, string given, called in F on line 9 3
+t1i t1i TypeError T::i(): Argument #1 ($q) must be of type int, string given, called in F on line 10 3
+r1i r1i TypeError T::i(): Argument #1 ($q) must be of type int, string given, called in F on line 12 3
+c1i c1i TypeError T::i(): Argument #1 ($q) must be of type int, string given, called in F on line 13 3
+C1i C1i TypeError T::i(): Argument #1 ($q) must be of type int, string given, called in F on line 14 3
+m1ni m1ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, string given, called in F on line 9 3
+t1ni t1ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, string given, called in F on line 10 3
+r1ni r1ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, string given, called in F on line 12 3
+c1ni c1ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, string given, called in F on line 13 3
+C1ni C1ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, string given, called in F on line 14 3
+m1s "zz"
+t1s "zz"
+r1s "zz"
+c1s "zz"
+C1s "zz"
+m1u "zz"
+t1u "zz"
+r1u "zz"
+c1u "zz"
+C1u "zz"
+m1d m1d TypeError T::d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 9 4
+t1d t1d TypeError T::d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 10 4
+r1d r1d TypeError T::d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 12 4
+c1d c1d TypeError T::d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 13 4
+C1d C1d TypeError T::d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 14 4
+m1a m1a TypeError T::a(): Argument #1 ($q) must be of type array, string given, called in F on line 9 4
+t1a t1a TypeError T::a(): Argument #1 ($q) must be of type array, string given, called in F on line 10 4
+r1a r1a TypeError T::a(): Argument #1 ($q) must be of type array, string given, called in F on line 12 4
+c1a c1a TypeError T::a(): Argument #1 ($q) must be of type array, string given, called in F on line 13 4
+C1a C1a TypeError T::a(): Argument #1 ($q) must be of type array, string given, called in F on line 14 4
+m1o m1o TypeError T::o(): Argument #1 ($q) must be of type object, string given, called in F on line 9 4
+t1o t1o TypeError T::o(): Argument #1 ($q) must be of type object, string given, called in F on line 10 4
+r1o r1o TypeError T::o(): Argument #1 ($q) must be of type object, string given, called in F on line 12 4
+c1o c1o TypeError T::o(): Argument #1 ($q) must be of type object, string given, called in F on line 13 4
+C1o C1o TypeError T::o(): Argument #1 ($q) must be of type object, string given, called in F on line 14 4
+m1it m1it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, string given, called in F on line 9 5
+t1it t1it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, string given, called in F on line 10 5
+r1it r1it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, string given, called in F on line 12 5
+c1it c1it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, string given, called in F on line 13 5
+C1it C1it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, string given, called in F on line 14 5
+m1ca m1ca TypeError T::ca(): Argument #1 ($q) must be of type callable, string given, called in F on line 9 5
+t1ca t1ca TypeError T::ca(): Argument #1 ($q) must be of type callable, string given, called in F on line 10 5
+r1ca r1ca TypeError T::ca(): Argument #1 ($q) must be of type callable, string given, called in F on line 12 5
+c1ca c1ca TypeError T::ca(): Argument #1 ($q) must be of type callable, string given, called in F on line 13 5
+C1ca C1ca TypeError T::ca(): Argument #1 ($q) must be of type callable, string given, called in F on line 14 5
+m1b true
+t1b true
+r1b true
+c1b true
+C1b true
+m1f m1f TypeError T::f(): Argument #1 ($q) must be of type float, string given, called in F on line 9 5
+t1f t1f TypeError T::f(): Argument #1 ($q) must be of type float, string given, called in F on line 10 5
+r1f r1f TypeError T::f(): Argument #1 ($q) must be of type float, string given, called in F on line 12 5
+c1f c1f TypeError T::f(): Argument #1 ($q) must be of type float, string given, called in F on line 13 5
+C1f C1f TypeError T::f(): Argument #1 ($q) must be of type float, string given, called in F on line 14 5
+f1i f1i TypeError i(): Argument #1 ($q) must be of type int, string given, called in F on line 11 7
+g1i g1i TypeError i(): Argument #1 ($q) must be of type int, string given, called in F on line 13 7
+f1s "zz"
+g1s "zz"
+f1d f1d TypeError d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 11 7
+g1d g1d TypeError d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 13 7
+f1a f1a TypeError a(): Argument #1 ($q) must be of type array, string given, called in F on line 11 7
+g1a g1a TypeError a(): Argument #1 ($q) must be of type array, string given, called in F on line 13 7
+m2i 12
+t2i 12
+r2i 12
+c2i 12
+C2i 12
+m2ni 12
+t2ni 12
+r2ni 12
+c2ni 12
+C2ni 12
+m2s "12"
+t2s "12"
+r2s "12"
+c2s "12"
+C2s "12"
+m2u "12"
+t2u "12"
+r2u "12"
+c2u "12"
+C2u "12"
+m2d m2d TypeError T::d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 9 4
+t2d t2d TypeError T::d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 10 4
+r2d r2d TypeError T::d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 12 4
+c2d c2d TypeError T::d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 13 4
+C2d C2d TypeError T::d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 14 4
+m2a m2a TypeError T::a(): Argument #1 ($q) must be of type array, string given, called in F on line 9 4
+t2a t2a TypeError T::a(): Argument #1 ($q) must be of type array, string given, called in F on line 10 4
+r2a r2a TypeError T::a(): Argument #1 ($q) must be of type array, string given, called in F on line 12 4
+c2a c2a TypeError T::a(): Argument #1 ($q) must be of type array, string given, called in F on line 13 4
+C2a C2a TypeError T::a(): Argument #1 ($q) must be of type array, string given, called in F on line 14 4
+m2o m2o TypeError T::o(): Argument #1 ($q) must be of type object, string given, called in F on line 9 4
+t2o t2o TypeError T::o(): Argument #1 ($q) must be of type object, string given, called in F on line 10 4
+r2o r2o TypeError T::o(): Argument #1 ($q) must be of type object, string given, called in F on line 12 4
+c2o c2o TypeError T::o(): Argument #1 ($q) must be of type object, string given, called in F on line 13 4
+C2o C2o TypeError T::o(): Argument #1 ($q) must be of type object, string given, called in F on line 14 4
+m2it m2it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, string given, called in F on line 9 5
+t2it t2it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, string given, called in F on line 10 5
+r2it r2it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, string given, called in F on line 12 5
+c2it c2it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, string given, called in F on line 13 5
+C2it C2it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, string given, called in F on line 14 5
+m2ca m2ca TypeError T::ca(): Argument #1 ($q) must be of type callable, string given, called in F on line 9 5
+t2ca t2ca TypeError T::ca(): Argument #1 ($q) must be of type callable, string given, called in F on line 10 5
+r2ca r2ca TypeError T::ca(): Argument #1 ($q) must be of type callable, string given, called in F on line 12 5
+c2ca c2ca TypeError T::ca(): Argument #1 ($q) must be of type callable, string given, called in F on line 13 5
+C2ca C2ca TypeError T::ca(): Argument #1 ($q) must be of type callable, string given, called in F on line 14 5
+m2b true
+t2b true
+r2b true
+c2b true
+C2b true
+m2f 12
+t2f 12
+r2f 12
+c2f 12
+C2f 12
+f2i 12
+g2i 12
+f2s "12"
+g2s "12"
+f2d f2d TypeError d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 11 7
+g2d g2d TypeError d(): Argument #1 ($q) must be of type DateTime, string given, called in F on line 13 7
+f2a f2a TypeError a(): Argument #1 ($q) must be of type array, string given, called in F on line 11 7
+g2a g2a TypeError a(): Argument #1 ($q) must be of type array, string given, called in F on line 13 7
+m3i 4
+t3i 4
+r3i 4
+c3i 4
+C3i 4
+m3ni 4
+t3ni 4
+r3ni 4
+c3ni 4
+C3ni 4
+m3s "4"
+t3s "4"
+r3s "4"
+c3s "4"
+C3s "4"
+m3u 4
+t3u 4
+r3u 4
+c3u 4
+C3u 4
+m3d m3d TypeError T::d(): Argument #1 ($q) must be of type DateTime, float given, called in F on line 9 4
+t3d t3d TypeError T::d(): Argument #1 ($q) must be of type DateTime, float given, called in F on line 10 4
+r3d r3d TypeError T::d(): Argument #1 ($q) must be of type DateTime, float given, called in F on line 12 4
+c3d c3d TypeError T::d(): Argument #1 ($q) must be of type DateTime, float given, called in F on line 13 4
+C3d C3d TypeError T::d(): Argument #1 ($q) must be of type DateTime, float given, called in F on line 14 4
+m3a m3a TypeError T::a(): Argument #1 ($q) must be of type array, float given, called in F on line 9 4
+t3a t3a TypeError T::a(): Argument #1 ($q) must be of type array, float given, called in F on line 10 4
+r3a r3a TypeError T::a(): Argument #1 ($q) must be of type array, float given, called in F on line 12 4
+c3a c3a TypeError T::a(): Argument #1 ($q) must be of type array, float given, called in F on line 13 4
+C3a C3a TypeError T::a(): Argument #1 ($q) must be of type array, float given, called in F on line 14 4
+m3o m3o TypeError T::o(): Argument #1 ($q) must be of type object, float given, called in F on line 9 4
+t3o t3o TypeError T::o(): Argument #1 ($q) must be of type object, float given, called in F on line 10 4
+r3o r3o TypeError T::o(): Argument #1 ($q) must be of type object, float given, called in F on line 12 4
+c3o c3o TypeError T::o(): Argument #1 ($q) must be of type object, float given, called in F on line 13 4
+C3o C3o TypeError T::o(): Argument #1 ($q) must be of type object, float given, called in F on line 14 4
+m3it m3it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, float given, called in F on line 9 5
+t3it t3it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, float given, called in F on line 10 5
+r3it r3it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, float given, called in F on line 12 5
+c3it c3it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, float given, called in F on line 13 5
+C3it C3it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, float given, called in F on line 14 5
+m3ca m3ca TypeError T::ca(): Argument #1 ($q) must be of type callable, float given, called in F on line 9 5
+t3ca t3ca TypeError T::ca(): Argument #1 ($q) must be of type callable, float given, called in F on line 10 5
+r3ca r3ca TypeError T::ca(): Argument #1 ($q) must be of type callable, float given, called in F on line 12 5
+c3ca c3ca TypeError T::ca(): Argument #1 ($q) must be of type callable, float given, called in F on line 13 5
+C3ca C3ca TypeError T::ca(): Argument #1 ($q) must be of type callable, float given, called in F on line 14 5
+m3b true
+t3b true
+r3b true
+c3b true
+C3b true
+m3f 4
+t3f 4
+r3f 4
+c3f 4
+C3f 4
+f3i 4
+g3i 4
+f3s "4"
+g3s "4"
+f3d f3d TypeError d(): Argument #1 ($q) must be of type DateTime, float given, called in F on line 11 7
+g3d g3d TypeError d(): Argument #1 ($q) must be of type DateTime, float given, called in F on line 13 7
+f3a f3a TypeError a(): Argument #1 ($q) must be of type array, float given, called in F on line 11 7
+g3a g3a TypeError a(): Argument #1 ($q) must be of type array, float given, called in F on line 13 7
+m4i m4i TypeError T::i(): Argument #1 ($q) must be of type int, array given, called in F on line 9 3
+t4i t4i TypeError T::i(): Argument #1 ($q) must be of type int, array given, called in F on line 10 3
+r4i r4i TypeError T::i(): Argument #1 ($q) must be of type int, array given, called in F on line 12 3
+c4i c4i TypeError T::i(): Argument #1 ($q) must be of type int, array given, called in F on line 13 3
+C4i C4i TypeError T::i(): Argument #1 ($q) must be of type int, array given, called in F on line 14 3
+m4ni m4ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, array given, called in F on line 9 3
+t4ni t4ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, array given, called in F on line 10 3
+r4ni r4ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, array given, called in F on line 12 3
+c4ni c4ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, array given, called in F on line 13 3
+C4ni C4ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, array given, called in F on line 14 3
+m4s m4s TypeError T::s(): Argument #1 ($q) must be of type string, array given, called in F on line 9 3
+t4s t4s TypeError T::s(): Argument #1 ($q) must be of type string, array given, called in F on line 10 3
+r4s r4s TypeError T::s(): Argument #1 ($q) must be of type string, array given, called in F on line 12 3
+c4s c4s TypeError T::s(): Argument #1 ($q) must be of type string, array given, called in F on line 13 3
+C4s C4s TypeError T::s(): Argument #1 ($q) must be of type string, array given, called in F on line 14 3
+m4u m4u TypeError T::u(): Argument #1 ($q) must be of type string|int, array given, called in F on line 9 4
+t4u t4u TypeError T::u(): Argument #1 ($q) must be of type string|int, array given, called in F on line 10 4
+r4u r4u TypeError T::u(): Argument #1 ($q) must be of type string|int, array given, called in F on line 12 4
+c4u c4u TypeError T::u(): Argument #1 ($q) must be of type string|int, array given, called in F on line 13 4
+C4u C4u TypeError T::u(): Argument #1 ($q) must be of type string|int, array given, called in F on line 14 4
+m4d m4d TypeError T::d(): Argument #1 ($q) must be of type DateTime, array given, called in F on line 9 4
+t4d t4d TypeError T::d(): Argument #1 ($q) must be of type DateTime, array given, called in F on line 10 4
+r4d r4d TypeError T::d(): Argument #1 ($q) must be of type DateTime, array given, called in F on line 12 4
+c4d c4d TypeError T::d(): Argument #1 ($q) must be of type DateTime, array given, called in F on line 13 4
+C4d C4d TypeError T::d(): Argument #1 ($q) must be of type DateTime, array given, called in F on line 14 4
+m4a [1]
+t4a [1]
+r4a [1]
+c4a [1]
+C4a [1]
+m4o m4o TypeError T::o(): Argument #1 ($q) must be of type object, array given, called in F on line 9 4
+t4o t4o TypeError T::o(): Argument #1 ($q) must be of type object, array given, called in F on line 10 4
+r4o r4o TypeError T::o(): Argument #1 ($q) must be of type object, array given, called in F on line 12 4
+c4o c4o TypeError T::o(): Argument #1 ($q) must be of type object, array given, called in F on line 13 4
+C4o C4o TypeError T::o(): Argument #1 ($q) must be of type object, array given, called in F on line 14 4
+m4it 1
+t4it 1
+r4it 1
+c4it 1
+C4it 1
+m4ca m4ca TypeError T::ca(): Argument #1 ($q) must be of type callable, array given, called in F on line 9 5
+t4ca t4ca TypeError T::ca(): Argument #1 ($q) must be of type callable, array given, called in F on line 10 5
+r4ca r4ca TypeError T::ca(): Argument #1 ($q) must be of type callable, array given, called in F on line 12 5
+c4ca c4ca TypeError T::ca(): Argument #1 ($q) must be of type callable, array given, called in F on line 13 5
+C4ca C4ca TypeError T::ca(): Argument #1 ($q) must be of type callable, array given, called in F on line 14 5
+m4b m4b TypeError T::b(): Argument #1 ($q) must be of type bool, array given, called in F on line 9 5
+t4b t4b TypeError T::b(): Argument #1 ($q) must be of type bool, array given, called in F on line 10 5
+r4b r4b TypeError T::b(): Argument #1 ($q) must be of type bool, array given, called in F on line 12 5
+c4b c4b TypeError T::b(): Argument #1 ($q) must be of type bool, array given, called in F on line 13 5
+C4b C4b TypeError T::b(): Argument #1 ($q) must be of type bool, array given, called in F on line 14 5
+m4f m4f TypeError T::f(): Argument #1 ($q) must be of type float, array given, called in F on line 9 5
+t4f t4f TypeError T::f(): Argument #1 ($q) must be of type float, array given, called in F on line 10 5
+r4f r4f TypeError T::f(): Argument #1 ($q) must be of type float, array given, called in F on line 12 5
+c4f c4f TypeError T::f(): Argument #1 ($q) must be of type float, array given, called in F on line 13 5
+C4f C4f TypeError T::f(): Argument #1 ($q) must be of type float, array given, called in F on line 14 5
+f4i f4i TypeError i(): Argument #1 ($q) must be of type int, array given, called in F on line 11 7
+g4i g4i TypeError i(): Argument #1 ($q) must be of type int, array given, called in F on line 13 7
+f4s f4s TypeError s(): Argument #1 ($q) must be of type string, array given, called in F on line 11 7
+g4s g4s TypeError s(): Argument #1 ($q) must be of type string, array given, called in F on line 13 7
+f4d f4d TypeError d(): Argument #1 ($q) must be of type DateTime, array given, called in F on line 11 7
+g4d g4d TypeError d(): Argument #1 ($q) must be of type DateTime, array given, called in F on line 13 7
+f4a [1]
+g4a [1]
+m5i 1
+t5i 1
+r5i 1
+c5i 1
+C5i 1
+m5ni 1
+t5ni 1
+r5ni 1
+c5ni 1
+C5ni 1
+m5s "1"
+t5s "1"
+r5s "1"
+c5s "1"
+C5s "1"
+m5u 1
+t5u 1
+r5u 1
+c5u 1
+C5u 1
+m5d m5d TypeError T::d(): Argument #1 ($q) must be of type DateTime, true given, called in F on line 9 4
+t5d t5d TypeError T::d(): Argument #1 ($q) must be of type DateTime, true given, called in F on line 10 4
+r5d r5d TypeError T::d(): Argument #1 ($q) must be of type DateTime, true given, called in F on line 12 4
+c5d c5d TypeError T::d(): Argument #1 ($q) must be of type DateTime, true given, called in F on line 13 4
+C5d C5d TypeError T::d(): Argument #1 ($q) must be of type DateTime, true given, called in F on line 14 4
+m5a m5a TypeError T::a(): Argument #1 ($q) must be of type array, true given, called in F on line 9 4
+t5a t5a TypeError T::a(): Argument #1 ($q) must be of type array, true given, called in F on line 10 4
+r5a r5a TypeError T::a(): Argument #1 ($q) must be of type array, true given, called in F on line 12 4
+c5a c5a TypeError T::a(): Argument #1 ($q) must be of type array, true given, called in F on line 13 4
+C5a C5a TypeError T::a(): Argument #1 ($q) must be of type array, true given, called in F on line 14 4
+m5o m5o TypeError T::o(): Argument #1 ($q) must be of type object, true given, called in F on line 9 4
+t5o t5o TypeError T::o(): Argument #1 ($q) must be of type object, true given, called in F on line 10 4
+r5o r5o TypeError T::o(): Argument #1 ($q) must be of type object, true given, called in F on line 12 4
+c5o c5o TypeError T::o(): Argument #1 ($q) must be of type object, true given, called in F on line 13 4
+C5o C5o TypeError T::o(): Argument #1 ($q) must be of type object, true given, called in F on line 14 4
+m5it m5it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, true given, called in F on line 9 5
+t5it t5it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, true given, called in F on line 10 5
+r5it r5it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, true given, called in F on line 12 5
+c5it c5it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, true given, called in F on line 13 5
+C5it C5it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, true given, called in F on line 14 5
+m5ca m5ca TypeError T::ca(): Argument #1 ($q) must be of type callable, true given, called in F on line 9 5
+t5ca t5ca TypeError T::ca(): Argument #1 ($q) must be of type callable, true given, called in F on line 10 5
+r5ca r5ca TypeError T::ca(): Argument #1 ($q) must be of type callable, true given, called in F on line 12 5
+c5ca c5ca TypeError T::ca(): Argument #1 ($q) must be of type callable, true given, called in F on line 13 5
+C5ca C5ca TypeError T::ca(): Argument #1 ($q) must be of type callable, true given, called in F on line 14 5
+m5b true
+t5b true
+r5b true
+c5b true
+C5b true
+m5f 1
+t5f 1
+r5f 1
+c5f 1
+C5f 1
+f5i 1
+g5i 1
+f5s "1"
+g5s "1"
+f5d f5d TypeError d(): Argument #1 ($q) must be of type DateTime, true given, called in F on line 11 7
+g5d g5d TypeError d(): Argument #1 ($q) must be of type DateTime, true given, called in F on line 13 7
+f5a f5a TypeError a(): Argument #1 ($q) must be of type array, true given, called in F on line 11 7
+g5a g5a TypeError a(): Argument #1 ($q) must be of type array, true given, called in F on line 13 7
+m6i m6i TypeError T::i(): Argument #1 ($q) must be of type int, stdClass given, called in F on line 9 3
+t6i t6i TypeError T::i(): Argument #1 ($q) must be of type int, stdClass given, called in F on line 10 3
+r6i r6i TypeError T::i(): Argument #1 ($q) must be of type int, stdClass given, called in F on line 12 3
+c6i c6i TypeError T::i(): Argument #1 ($q) must be of type int, stdClass given, called in F on line 13 3
+C6i C6i TypeError T::i(): Argument #1 ($q) must be of type int, stdClass given, called in F on line 14 3
+m6ni m6ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, stdClass given, called in F on line 9 3
+t6ni t6ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, stdClass given, called in F on line 10 3
+r6ni r6ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, stdClass given, called in F on line 12 3
+c6ni c6ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, stdClass given, called in F on line 13 3
+C6ni C6ni TypeError T::ni(): Argument #1 ($q) must be of type ?int, stdClass given, called in F on line 14 3
+m6s m6s TypeError T::s(): Argument #1 ($q) must be of type string, stdClass given, called in F on line 9 3
+t6s t6s TypeError T::s(): Argument #1 ($q) must be of type string, stdClass given, called in F on line 10 3
+r6s r6s TypeError T::s(): Argument #1 ($q) must be of type string, stdClass given, called in F on line 12 3
+c6s c6s TypeError T::s(): Argument #1 ($q) must be of type string, stdClass given, called in F on line 13 3
+C6s C6s TypeError T::s(): Argument #1 ($q) must be of type string, stdClass given, called in F on line 14 3
+m6u m6u TypeError T::u(): Argument #1 ($q) must be of type string|int, stdClass given, called in F on line 9 4
+t6u t6u TypeError T::u(): Argument #1 ($q) must be of type string|int, stdClass given, called in F on line 10 4
+r6u r6u TypeError T::u(): Argument #1 ($q) must be of type string|int, stdClass given, called in F on line 12 4
+c6u c6u TypeError T::u(): Argument #1 ($q) must be of type string|int, stdClass given, called in F on line 13 4
+C6u C6u TypeError T::u(): Argument #1 ($q) must be of type string|int, stdClass given, called in F on line 14 4
+m6d m6d TypeError T::d(): Argument #1 ($q) must be of type DateTime, stdClass given, called in F on line 9 4
+t6d t6d TypeError T::d(): Argument #1 ($q) must be of type DateTime, stdClass given, called in F on line 10 4
+r6d r6d TypeError T::d(): Argument #1 ($q) must be of type DateTime, stdClass given, called in F on line 12 4
+c6d c6d TypeError T::d(): Argument #1 ($q) must be of type DateTime, stdClass given, called in F on line 13 4
+C6d C6d TypeError T::d(): Argument #1 ($q) must be of type DateTime, stdClass given, called in F on line 14 4
+m6a m6a TypeError T::a(): Argument #1 ($q) must be of type array, stdClass given, called in F on line 9 4
+t6a t6a TypeError T::a(): Argument #1 ($q) must be of type array, stdClass given, called in F on line 10 4
+r6a r6a TypeError T::a(): Argument #1 ($q) must be of type array, stdClass given, called in F on line 12 4
+c6a c6a TypeError T::a(): Argument #1 ($q) must be of type array, stdClass given, called in F on line 13 4
+C6a C6a TypeError T::a(): Argument #1 ($q) must be of type array, stdClass given, called in F on line 14 4
+m6o 1
+t6o 1
+r6o 1
+c6o 1
+C6o 1
+m6it m6it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, stdClass given, called in F on line 9 5
+t6it t6it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, stdClass given, called in F on line 10 5
+r6it r6it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, stdClass given, called in F on line 12 5
+c6it c6it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, stdClass given, called in F on line 13 5
+C6it C6it TypeError T::it(): Argument #1 ($q) must be of type Traversable|array, stdClass given, called in F on line 14 5
+m6ca m6ca TypeError T::ca(): Argument #1 ($q) must be of type callable, stdClass given, called in F on line 9 5
+t6ca t6ca TypeError T::ca(): Argument #1 ($q) must be of type callable, stdClass given, called in F on line 10 5
+r6ca r6ca TypeError T::ca(): Argument #1 ($q) must be of type callable, stdClass given, called in F on line 12 5
+c6ca c6ca TypeError T::ca(): Argument #1 ($q) must be of type callable, stdClass given, called in F on line 13 5
+C6ca C6ca TypeError T::ca(): Argument #1 ($q) must be of type callable, stdClass given, called in F on line 14 5
+m6b m6b TypeError T::b(): Argument #1 ($q) must be of type bool, stdClass given, called in F on line 9 5
+t6b t6b TypeError T::b(): Argument #1 ($q) must be of type bool, stdClass given, called in F on line 10 5
+r6b r6b TypeError T::b(): Argument #1 ($q) must be of type bool, stdClass given, called in F on line 12 5
+c6b c6b TypeError T::b(): Argument #1 ($q) must be of type bool, stdClass given, called in F on line 13 5
+C6b C6b TypeError T::b(): Argument #1 ($q) must be of type bool, stdClass given, called in F on line 14 5
+m6f m6f TypeError T::f(): Argument #1 ($q) must be of type float, stdClass given, called in F on line 9 5
+t6f t6f TypeError T::f(): Argument #1 ($q) must be of type float, stdClass given, called in F on line 10 5
+r6f r6f TypeError T::f(): Argument #1 ($q) must be of type float, stdClass given, called in F on line 12 5
+c6f c6f TypeError T::f(): Argument #1 ($q) must be of type float, stdClass given, called in F on line 13 5
+C6f C6f TypeError T::f(): Argument #1 ($q) must be of type float, stdClass given, called in F on line 14 5
+f6i f6i TypeError i(): Argument #1 ($q) must be of type int, stdClass given, called in F on line 11 7
+g6i g6i TypeError i(): Argument #1 ($q) must be of type int, stdClass given, called in F on line 13 7
+f6s f6s TypeError s(): Argument #1 ($q) must be of type string, stdClass given, called in F on line 11 7
+g6s g6s TypeError s(): Argument #1 ($q) must be of type string, stdClass given, called in F on line 13 7
+f6d f6d TypeError d(): Argument #1 ($q) must be of type DateTime, stdClass given, called in F on line 11 7
+g6d g6d TypeError d(): Argument #1 ($q) must be of type DateTime, stdClass given, called in F on line 13 7
+f6a f6a TypeError a(): Argument #1 ($q) must be of type array, stdClass given, called in F on line 11 7
+g6a g6a TypeError a(): Argument #1 ($q) must be of type array, stdClass given, called in F on line 13 7

@@ -30,6 +30,7 @@ use crate::codegen::abi;
 use crate::codegen::platform::Arch;
 use crate::codegen::{CodegenIrError, Result};
 use crate::ir::{Immediate, Instruction};
+use crate::ir_lower::RUNTIME_POSITION;
 use crate::types::PhpType;
 
 use super::super::context::FunctionContext;
@@ -134,7 +135,7 @@ pub(in crate::codegen::lower_inst) fn lower_scalar_param_guard(
     if !matches!(loaded, PhpType::Mixed | PhpType::Union(_)) {
         if rule.accepts_static(&loaded) {
             if let Some((target, _)) = numeric {
-                emit_static_numeric_conversion(ctx, &loaded, target, &prefix, &suffix, complete);
+                emit_static_numeric_conversion(ctx, Some(inst), &loaded, target, &prefix, &suffix, complete)?;
                 return store_if_result(ctx, inst);
             }
             return Ok(());
@@ -149,8 +150,7 @@ pub(in crate::codegen::lower_inst) fn lower_scalar_param_guard(
             PhpType::Callable => "Closure",
             _ => "object",
         };
-        super::exceptions::emit_type_error(ctx, &refusal_message(&prefix, given, &suffix, complete));
-        return Ok(());
+        return refuse_static_type(ctx, Some(inst), &prefix, given, &suffix, complete);
     }
 
     let cold = ctx.next_label("scalar_param_guard_cold");
@@ -172,6 +172,23 @@ pub(in crate::codegen::lower_inst) fn lower_scalar_param_guard(
     })
 }
 
+/// Throws the refusal of a value whose type name is known while compiling.
+fn refuse_static_type(
+    ctx: &mut FunctionContext<'_>,
+    inst: Option<&Instruction>,
+    prefix: &str,
+    given: &str,
+    suffix: &str,
+    complete: bool,
+) -> Result<()> {
+    if prefix.contains(RUNTIME_POSITION) {
+        emit_word(ctx, given.as_bytes());
+        return emit_throw_with_name_optional_frame(ctx, inst, prefix, suffix, &[], complete);
+    }
+    super::exceptions::emit_type_error(ctx, &refusal_message(prefix, given, suffix, complete));
+    Ok(())
+}
+
 /// Returns a refusal's message: `prefix` + the refused value's type name + `suffix`, or
 /// `prefix` alone when it is `complete`.
 fn refusal_message(prefix: &str, given: &str, suffix: &str, complete: bool) -> String {
@@ -187,12 +204,13 @@ fn refusal_message(prefix: &str, given: &str, suffix: &str, complete: bool) -> S
 /// its static type name.
 fn emit_static_numeric_conversion(
     ctx: &mut FunctionContext<'_>,
+    inst: Option<&Instruction>,
     loaded: &PhpType,
     target: Numeric,
     prefix: &str,
     suffix: &str,
     complete: bool,
-) {
+) -> Result<()> {
     let refuse = ctx.next_label("scalar_param_guard_static_refuse");
     let done = ctx.next_label("scalar_param_guard_static_done");
     match (loaded, target) {
@@ -231,8 +249,9 @@ fn emit_static_numeric_conversion(
     abi::emit_jump(ctx.emitter, &done);
     ctx.emitter.label(&refuse);
     let given = if matches!(loaded, PhpType::Str) { "string" } else { "float" };
-    super::exceptions::emit_type_error(ctx, &refusal_message(prefix, given, suffix, complete));
+    refuse_static_type(ctx, inst, prefix, given, suffix, complete)?;
     ctx.emitter.label(&done);
+    Ok(())
 }
 
 /// Binds a string (pointer in the Mixed unbox payload register, length in the string length
@@ -353,7 +372,7 @@ pub(in crate::codegen::lower_inst) fn emit_builtin_int_argument(
             return Ok(());
         }
         PhpType::Str if !param.strict => {
-            emit_static_numeric_conversion(ctx, &PhpType::Str, Numeric::Int, &prefix, " given", false);
+            emit_static_numeric_conversion(ctx, None, &PhpType::Str, Numeric::Int, &prefix, " given", false)?;
             return Ok(());
         }
         PhpType::Void => "null",
@@ -984,9 +1003,19 @@ fn emit_throw_with_name_optional_frame(
         return Ok(());
     }
     // -- message: prefix . type name . suffix, persisted, then thrown as TypeError --
-    let (prefix_label, prefix_len) = ctx.data.add_string(prefix.as_bytes());
-    abi::emit_symbol_address(ctx.emitter, ptr_reg, &prefix_label);
-    abi::emit_load_int_immediate(ctx.emitter, len_reg, prefix_len as i64);
+    match (prefix.split_once(RUNTIME_POSITION), inst) {
+        (Some((head, tail)), Some(inst)) => {
+            // -- the argument's position is a run-time value: spell it between the two halves --
+            ctx.load_value_to_result(inst.operands[1])?;
+            abi::emit_call_label(ctx.emitter, "__rt_itoa");
+            abi::emit_reg_move(ctx.emitter, second_ptr, ptr_reg);
+            abi::emit_reg_move(ctx.emitter, second_len, len_reg);
+            emit_word(ctx, head.as_bytes());
+            abi::emit_call_label(ctx.emitter, "__rt_concat");
+            super::enums::emit_concat_current_string_with_static_suffix(ctx, tail);
+        }
+        _ => emit_word(ctx, prefix.as_bytes()),
+    }
     abi::emit_load_temporary_stack_slot(ctx.emitter, second_ptr, 0);
     abi::emit_load_temporary_stack_slot(ctx.emitter, second_len, 8);
     abi::emit_call_label(ctx.emitter, "__rt_concat");

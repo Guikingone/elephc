@@ -48,7 +48,40 @@ pub(super) fn coerce(
     // declared-parameter refusal (which would reject it) is skipped for that parameter.
     let internal_scalar_parameter = ctx.scalar_parameter.is_some()
         && ctx.scalar_guards.as_ref().is_some_and(|guards| guards.strict_only);
-    if let (Some((index, _)), Some(target)) = (ctx.declared_parameter.clone(), target_ty) {
+    let boxed_argument = matches!(source_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_));
+    let type_guard = ctx.declared_parameter.as_ref()
+        .and_then(|(index, _)| Some((*index, ctx.type_guards.get(*index)?.clone()?)));
+    if let (Some(_), Some((index, guard))) = (target_ty, type_guard.clone()) {
+        let unboxed = !boxed_argument && !guard.takes_storage(source_ty);
+        if unboxed {
+            // A typed container's element is judged like any argument, through a temporary box
+            // the owner slot roots; the original value stays below it for the binding.
+            abi::emit_push_result_value(emitter, source_ty);
+            super::emit_box_current_value_as_mixed(emitter, source_ty);
+            ctx.argument_owners.record_coercion_source(emitter);
+            abi::emit_push_reg(emitter, abi::int_result_reg(emitter));
+        }
+        if boxed_argument || unboxed {
+            let owned = super::type_guard_args::emit_guard(emitter, ctx, &guard, |emitter, _| {
+                let table_reg = super::invoker_table_reg(emitter.target.arch);
+                abi::emit_load_int_immediate(emitter, table_reg, index as i64);
+                abi::emit_call_label(emitter, crate::codegen::lower_inst::DECLARED_PARAMETER_REFUSAL);
+            });
+            if unboxed {
+                ctx.argument_owners.clear_coercion_source(emitter);
+                super::release_preserved_mixed_after_arg_coercion(emitter, &PhpType::Mixed);
+                if owned {
+                    abi::emit_release_temporary_stack(emitter, 16);
+                } else {
+                    super::restore_pushed_value_after_release(emitter, source_ty);
+                }
+            }
+            if owned {
+                return (PhpType::Mixed, true);
+            }
+        }
+    }
+    if let (Some((index, _)), Some(target), None) = (ctx.declared_parameter.clone(), target_ty, type_guard) {
         if !internal_scalar_parameter
             && matches!(source_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
         {

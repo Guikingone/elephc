@@ -231,8 +231,8 @@ inspect(new ReferenceProbe());
             .split("@endfn").next().unwrap();
         assert!(initializer.contains("property_reference_initialized"),
             "{name}: the initializer must guard allocation of each object-owned reference cell");
-        assert!(initializer.contains("__rt_reference_cell_new"),
-            "{name}: zeroed by-name allocations still need an initial reference cell");
+        assert!(initializer.contains("__rt_property_reference_cell_new"),
+            "{name}: zeroed by-name allocations still need a cell carrying the declared type");
     }
 }
 

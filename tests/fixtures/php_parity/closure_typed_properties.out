@@ -1,0 +1,56 @@
+c0 Cannot assign int to property A::$c of type ?Closure
+d0 Cannot assign int to property A::$d of type Closure
+e0 ok int
+c1 Cannot assign string to property A::$c of type ?Closure
+d1 Cannot assign string to property A::$d of type Closure
+e1 Cannot assign string to property A::$e of type Closure|int
+c2 ok null
+d2 Cannot assign null to property A::$d of type Closure
+e2 Cannot assign null to property A::$e of type Closure|int
+c3 Cannot assign array to property A::$c of type ?Closure
+d3 Cannot assign array to property A::$d of type Closure
+e3 Cannot assign array to property A::$e of type Closure|int
+c4 Cannot assign T to property A::$c of type ?Closure
+d4 Cannot assign T to property A::$d of type Closure
+e4 Cannot assign T to property A::$e of type Closure|int
+c5 ok Closure
+d5 ok Closure
+e5 ok Closure
+c6 ok Closure
+d6 ok Closure
+e6 ok Closure
+c7 Cannot assign true to property A::$c of type ?Closure
+d7 Cannot assign true to property A::$d of type Closure
+e7 ok int
+c0 Cannot assign int to property A::$c of type ?Closure
+s0 Cannot assign int to property A::$s of type ?Closure
+c1 Cannot assign string to property A::$c of type ?Closure
+s1 Cannot assign string to property A::$s of type ?Closure
+c2 ok null
+s2 ok null
+c3 Cannot assign array to property A::$c of type ?Closure
+s3 Cannot assign array to property A::$s of type ?Closure
+c4 Cannot assign T to property A::$c of type ?Closure
+s4 Cannot assign T to property A::$s of type ?Closure
+c5 ok Closure
+s5 ok Closure
+c6 ok Closure
+s6 ok Closure
+c7 Cannot assign true to property A::$c of type ?Closure
+s7 Cannot assign true to property A::$s of type ?Closure
+rc0 Cannot assign int to reference held by property A::$c of type ?Closure
+rs0 Cannot assign int to reference held by property A::$s of type ?Closure
+rc1 Cannot assign string to reference held by property A::$c of type ?Closure
+rs1 Cannot assign string to reference held by property A::$s of type ?Closure
+rc2 ok null
+rs2 ok null
+rc3 Cannot assign array to reference held by property A::$c of type ?Closure
+rs3 Cannot assign array to reference held by property A::$s of type ?Closure
+rc4 Cannot assign T to reference held by property A::$c of type ?Closure
+rs4 Cannot assign T to reference held by property A::$s of type ?Closure
+rc5 ok Closure
+rs5 ok Closure
+rc6 ok Closure
+rs6 ok Closure
+rc7 Cannot assign true to reference held by property A::$c of type ?Closure
+rs7 Cannot assign true to reference held by property A::$s of type ?Closure

@@ -35,14 +35,7 @@ pub(in crate::ir_lower) fn include_lowered_runtime_features(module: &mut Module)
     let scan = scan_lowered_runtime_features_with(module, true);
     module.has_eval_instruction |= scan.has_eval_operation;
     let features = scan.features;
-    let aliases_static_slot = scan.loads_static_property_refcell;
-    // A property stored boxed under a typed declaration (`boxed_property_declared_types`) needs the
-    // same post-store weak coercion as a boxed typed static: its reference cell holds a box.
-    let boxes_typed_property = module
-        .class_infos
-        .values()
-        .any(|info| !info.boxed_property_declared_types.is_empty());
-    module.typed_static_reference_guards = aliases_static_slot || boxes_typed_property;
+    module.typed_static_reference_guards = scan.loads_static_property_refcell;
     module.required_runtime_features.regex |= features.regex;
     // A runtime string naming a `preg_*` function that needs the regex runtime
     // (`$match = 'preg_match'; $match(...)`, `array_map('preg_grep', ...)`, `'\\preg_split'`)

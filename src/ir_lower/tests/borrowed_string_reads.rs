@@ -153,8 +153,9 @@ echo $r->byteAt($argc), $r->findAt($argc), $r->findLast($argc), $r->findCase($ar
             crate::codegen::platform::Target::parse(target).unwrap(),
         );
         let mut reads = 0;
-        for function in module.functions.iter().chain(module.class_methods.iter()
-            .filter(|function| !function.name.starts_with("Date"))) {
+        for function in module.functions.iter().chain(module.class_methods.iter())
+            .filter(|function| function.name.starts_with("BorrowedRead::")
+                || matches!(function.name.as_str(), "localByte" | "namedByte" | "localLoop")) {
             for call in &function.instructions {
                 if !matches!(call.immediate, Some(Immediate::RuntimeCall(
                     RuntimeCallTarget::Function(

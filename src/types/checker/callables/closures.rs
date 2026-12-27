@@ -223,7 +223,7 @@ impl Checker {
         )?;
         let (return_type, declared_return) =
             self.resolve_closure_return_type(body, return_type, span, &closure_sig.env)?;
-        Ok(FunctionSig { decl_line: span.line,
+        Ok(FunctionSig { decl_site: crate::types::DeclSite::of(span),
             params: closure_sig.params,
             param_type_exprs: closure_sig.param_type_exprs,
             param_attributes: Vec::new(),

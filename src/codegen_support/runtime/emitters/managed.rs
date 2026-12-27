@@ -50,6 +50,7 @@ pub(super) fn emit_managed_runtime(emitter: &mut Emitter, features: RuntimeFeatu
     arrays::emit_array_push_str(emitter);
     arrays::emit_array_set_int(emitter);
     arrays::emit_array_set_mixed(emitter);
+    arrays::emit_mixed_container_loan(emitter);
     arrays::emit_ref_marker_store(emitter);
     arrays::emit_elem_ref_cell(emitter);
     arrays::emit_array_set_mixed_key(emitter);
@@ -344,6 +345,7 @@ arrays::emit_hash_sort_require_scalars(emitter);
     objects::emit_mixed_property_set(emitter);
     objects::emit_magic_set_guard(emitter);
     objects::emit_mixed_cell_autovivify_array(emitter);
+    objects::emit_mixed_scalar_array_write(emitter);
     objects::emit_mixed_array_get(emitter);
     objects::emit_mixed_path_get(emitter);
     objects::emit_throw_object_not_array(emitter);

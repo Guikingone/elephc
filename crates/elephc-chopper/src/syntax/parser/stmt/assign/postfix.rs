@@ -516,7 +516,7 @@ fn complex_ref_store(
     // global-storage alias; rebinding a global's own cell needs a storage primitive the backend
     // lacks, and a plain local rebind would leave the global unset, so it is refused.
     if let ExprKind::Variable(name) = &target.kind {
-        if crate::syntax::globals_array::is_alias(name) {
+        if crate::syntax::globals_array::is_alias(name) && !is_append {
             // A variable source rebinds the global's own cell (`RefAssign` onto the alias name,
             // lowered to `Op::RebindGlobalRefCell`); any other source has no cell to share.
             if let ExprKind::Variable(source_name) = &source.kind {
@@ -592,6 +592,10 @@ fn complex_ref_store(
             ));
         }
         let reference = Expr::new(ExprKind::ArrayReference(Box::new(source)), span);
+        // `$list[] = &$v` appends in place, creating an undefined `$list` without reading it.
+        if let ExprKind::Variable(array) = target.kind {
+            return Ok(Stmt::new(StmtKind::ArrayPush { array, value: reference }, span));
+        }
         return lower_nested_append_assignment(target, reference, span);
     }
     // `$objects[$i]->$name = &$refs[$rid]` (polyfill-deepclone's hydrator): a runtime-named

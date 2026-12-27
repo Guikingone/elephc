@@ -1024,6 +1024,8 @@ pub(super) fn create_from_object(_target: &str) -> Vec<Stmt> {
         s_assign("d", e_new_static(vec![])),
         s_assign("d", e_method_call(e_var("d"), "setTimestamp", vec![e_method_call(e_var("object"), "getTimestamp", vec![])])),
         s_assign("d", e_method_call(e_var("d"), "setTimezone", vec![e_method_call(e_var("object"), "getTimezone", vec![])])),
+        // `setTimestamp()` clears the sub-second part, which the conversion keeps.
+        s_assign("d", e_method_call(e_var("d"), "setMicrosecond", vec![e_cast(CastType::Int, e_method_call(e_var("object"), "format", vec![e_str("u")]))])),
         s_return(e_var("d")),
     ]
 }

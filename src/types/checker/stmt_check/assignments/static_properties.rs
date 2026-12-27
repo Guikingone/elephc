@@ -237,7 +237,7 @@ pub(super) fn check_static_property_array_push(
                 PhpType::Array(Box::new(merged_ty))
             }
         }
-        PhpType::Int | PhpType::Void if !target.property_has_declared_type => {
+        PhpType::Void if !target.property_has_declared_type => {
             PhpType::Array(Box::new(val_ty.clone()))
         }
         // A keyed write earlier (`static::$map[$name] = $v`) made the slot a hash, and php appends
@@ -275,6 +275,11 @@ pub(super) fn check_static_property_array_push(
                 span,
                 "buffer<T> does not support push; allocate with buffer_new<T>(len)",
             ))
+        }
+        // An untyped slot holding a scalar is boxed: `null` and `false` become an array when the
+        // write runs, any other scalar raises php's Error there.
+        other if !target.property_has_declared_type && crate::types::checker::loop_storage::is_scalar_write_receiver(&other) => {
+            PhpType::Mixed
         }
         other => {
             return Err(CompileError::new(
@@ -368,7 +373,7 @@ pub(super) fn check_static_property_array_assign(
                 span,
             )?
         }
-        PhpType::Int | PhpType::Void if !target.property_has_declared_type => {
+        PhpType::Void if !target.property_has_declared_type => {
             if normalized_idx_ty == PhpType::Int {
                 PhpType::Array(Box::new(val_ty.clone()))
             } else {
@@ -389,6 +394,11 @@ pub(super) fn check_static_property_array_assign(
         // (`static::$resolvedInstance[$name] = $instance`), and the lowering does the same through
         // the mixed-array writer, publishing the box back to the slot.
         PhpType::Mixed => PhpType::Mixed,
+        // An untyped slot holding a scalar is boxed: `null` and `false` become an array when the
+        // write runs, any other scalar raises php's Error there.
+        other if !target.property_has_declared_type && crate::types::checker::loop_storage::is_scalar_write_receiver(&other) => {
+            PhpType::Mixed
+        }
         other => {
             return Err(CompileError::new(
                 span,
@@ -642,7 +652,7 @@ fn structural_closure_by_ref_sig(expr: &Expr) -> Option<crate::types::FunctionSi
         return None;
     }
     let count = names.len();
-    Some(crate::types::FunctionSig { decl_line: 0,
+    Some(crate::types::FunctionSig { decl_site: Default::default(),
         params: names,
         param_type_exprs: vec![None; count],
         param_attributes: Vec::new(),

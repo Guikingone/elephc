@@ -65,6 +65,10 @@ pub(in crate::codegen) fn emit_static_closure_descriptor(
         .closure_scope_families
         .get(&closure.name)
         .map(|family| crate::codegen::closure_scope_tables::family_label(*family));
+    invocation.closure_class = closure.lexical_class.as_ref().map(|class| (
+        class.trim_start_matches('\\').to_string(),
+        super::core_builtins::closure_call_type(closure),
+    ));
     let php_name = match php_source {
         Some(source) => {
             invocation.aux_name = Some(format!(
@@ -438,9 +442,7 @@ pub(super) fn promote_local_slot_for_property_ref(
     slot: LocalSlotId,
     owner_slot: LocalSlotId,
     capture_ty: &PhpType,
-    suffix_label: &str,
-    suffix_len: usize,
-    type_code: u8,
+    record: &str,
 ) -> Result<()> {
     promote_local_slot_for_ref_cell(
         ctx,
@@ -448,18 +450,19 @@ pub(super) fn promote_local_slot_for_property_ref(
         Some(owner_slot),
         capture_ty,
         true,
-        Some((suffix_label, suffix_len, type_code)),
+        Some(record),
     )
 }
 
-/// Allocates and installs one managed reference cell, optionally with typed-property metadata.
+/// Allocates and installs one managed reference cell, optionally carrying the guard record of the
+/// typed property it stands for.
 fn promote_local_slot_for_ref_cell(
     ctx: &mut FunctionContext<'_>,
     slot: LocalSlotId,
     owner_slot: Option<LocalSlotId>,
     capture_ty: &PhpType,
     release_replaced_value: bool,
-    property_metadata: Option<(&str, usize, u8)>,
+    guard_record: Option<&str>,
 ) -> Result<()> {
     reject_multiword_ref_param_local(capture_ty, "capture")?;
     let local_ty = ctx.local_php_type(slot)?;
@@ -489,22 +492,8 @@ fn promote_local_slot_for_ref_cell(
         abi::int_arg_reg_name(ctx.emitter.target, 0),
         crate::codegen_support::runtime::reference_cells::payload_tag(&local_ty),
     );
-    if let Some((suffix_label, suffix_len, type_code)) = property_metadata {
-        abi::emit_symbol_address(
-            ctx.emitter,
-            abi::int_arg_reg_name(ctx.emitter.target, 1),
-            suffix_label,
-        );
-        abi::emit_load_int_immediate(
-            ctx.emitter,
-            abi::int_arg_reg_name(ctx.emitter.target, 2),
-            suffix_len as i64,
-        );
-        abi::emit_load_int_immediate(
-            ctx.emitter,
-            abi::int_arg_reg_name(ctx.emitter.target, 3),
-            type_code as i64,
-        );
+    if let Some(record) = guard_record {
+        abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1), record);
         abi::emit_call_label(ctx.emitter, "__rt_property_reference_cell_new");
     } else {
         abi::emit_call_label(ctx.emitter, "__rt_reference_cell_new");

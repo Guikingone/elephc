@@ -490,7 +490,7 @@ fn signature(request: &Request) -> FunctionSig {
         params.push((crate::names::ERASED_WRITE_SCOPE_LOCAL, Repr::Int));
     }
     let count = params.len();
-    FunctionSig { decl_line: 0,
+    FunctionSig { decl_site: Default::default(),
         param_type_exprs: params.iter().map(|(_, repr)| Some(repr.type_expr())).collect(),
         params: params.into_iter().map(|(name, repr)| (name.to_string(), repr.php_type())).collect(),
         param_attributes: vec![Vec::new(); count],

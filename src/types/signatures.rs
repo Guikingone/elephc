@@ -75,12 +75,33 @@ pub struct FunctionSig {
     ///
     /// Always `false` for builtins, externs and synthesized signatures.
     pub is_generator: bool,
-    /// Source line of the declaration, `0` for builtins, externs and synthesized signatures.
+    /// Source file and line of the declaration, line `0` for builtins, externs and synthesized
+    /// signatures.
     ///
     /// php coerces a scalar argument inside the callee's receive opcode, so a warning that
     /// coercion raises (`NAN` to a string parameter) names the line of the function's own
     /// declaration, not of the call that supplied the value.
-    pub decl_line: u32,
+    pub decl_site: DeclSite,
+}
+
+/// Where a user function was declared, as php names it in an error raised while binding arguments.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeclSite {
+    /// Declaration line, `0` for a callee without PHP source.
+    pub line: u32,
+    /// Canonical path of the declaring file; `None` is the entry file.
+    pub file: Option<std::sync::Arc<str>>,
+}
+
+impl DeclSite {
+    /// Reads the site of a declaration's span. A span of the entry file names no file.
+    pub fn of(span: crate::span::Span) -> Self {
+        let file = (span.source_id() != 0)
+            .then(|| crate::source::canonical_span_source_path(span))
+            .flatten()
+            .map(std::sync::Arc::from);
+        Self { line: span.line, file }
+    }
 }
 
 /// Whether two by-reference parameter maps bind the same positions by reference. Trailing
@@ -92,7 +113,7 @@ pub(crate) fn same_ref_positions(a: &[bool], b: &[bool]) -> bool {
     a[..trim(a)] == b[..trim(b)]
 }
 
-/// Two signatures are equal when they describe the same CONTRACT. `decl_line` is where the
+/// Two signatures are equal when they describe the same CONTRACT. `decl_site` is where the
 /// declaration was written, not part of the contract: two closures with the same shape on
 /// different lines are one callable type, so every comparison (branch merges, unions, callable
 /// parameters, override checks) ignores it. The exhaustive destructuring makes a new field a
@@ -112,7 +133,7 @@ impl PartialEq for FunctionSig {
             variadic,
             deprecation,
             is_generator,
-            decl_line: _,
+            decl_site: _,
         } = self;
         *params == other.params
             && *param_type_exprs == other.param_type_exprs
@@ -155,7 +176,7 @@ impl FunctionSig {
             variadic: Some(OPAQUE_CALLABLE_MARKER.to_string()),
             deprecation: None,
             is_generator: false,
-            decl_line: 0,
+            decl_site: Default::default(),
         }
     }
 
@@ -387,6 +408,15 @@ pub(crate) fn variadic_storage_accepts_named_entries(sig: &FunctionSig) -> bool 
     }
 }
 
+/// The storage a variadic declared with element type `element` collects its values in.
+///
+/// A nullable integer has an inline two-word shape an array slot cannot hold, so `?int ...$xs`
+/// collects boxed values; its declared type stays in `param_type_exprs`.
+pub(crate) fn declared_variadic_container(element: PhpType) -> PhpType {
+    let element = if element.codegen_repr() == PhpType::TaggedScalar { PhpType::Mixed } else { element };
+    PhpType::Array(Box::new(element))
+}
+
 /// The collector's SOURCE element hint, the half of the contract promotion must never consume.
 ///
 /// `int ...$xs` is stored as ONE parameter whose type describes the COLLECTION, so promoting the
@@ -545,7 +575,7 @@ fn variadic(regular_params: &[&str], variadic_name: &str) -> FunctionSig {
 /// Assembles params as `Mixed` types, sets all other fields from arguments,
 /// and defaults `deprecation` to `None`.
 fn make_sig(params: &[&str], defaults: Vec<Option<Expr>>, variadic: Option<&str>) -> FunctionSig {
-    FunctionSig { decl_line: 0,
+    FunctionSig { decl_site: Default::default(),
         params: params
             .iter()
             .map(|name| ((*name).to_string(), PhpType::Mixed))
@@ -611,7 +641,7 @@ mod tests {
 
     /// Computes the callable signature metadata for variadic.
     fn variadic_sig(params: Vec<(String, PhpType)>) -> FunctionSig {
-        FunctionSig { decl_line: 0,
+        FunctionSig { decl_site: Default::default(),
             defaults: vec![None; params.len()],
             param_type_exprs: vec![None; params.len()],
             param_attributes: vec![Vec::new(); params.len()],

@@ -1294,8 +1294,9 @@ fn validate_opcode_rules(
         }
         PropertyStoreGuard => check_count(inst_id, inst, 3, "3"),
         StoreDynamicStaticProperty => {
-            check_count(inst_id, inst, 2, "2")?;
-            check_operand_type(function, inst_id, inst, 0, IrType::Str, "Str")
+            check_count(inst_id, inst, 3, "name, value and assignment-site Bool")?;
+            check_operand_type(function, inst_id, inst, 0, IrType::Str, "Str")?;
+            check_operand_type(function, inst_id, inst, 2, IrType::I64, "assignment-site bool (I64)")
         }
         ReleaseUnlessAliases => {
             check_count(inst_id, inst, 2, "2")

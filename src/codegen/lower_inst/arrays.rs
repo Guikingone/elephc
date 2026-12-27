@@ -1641,10 +1641,12 @@ pub(super) fn lower_array_set(ctx: &mut FunctionContext<'_>, inst: &Instruction)
     // the protocol every other container mutation follows (`lower_slot_detach`, the hash
     // writes): without it the old box and the extra reference both outlived the write, so
     // `$a = []; $a[0] = 'x';` in a local another branch assigns `mixed` leaked two blocks each
-    // time.
-    if let Some(slot) = source_local {
-        ctx.prepare_mutated_source_local_owner(slot, array)?;
-    }
+    // time. The box lends rather than dies: a typed reference held by the element may refuse the
+    // value, and the variable then keeps its array.
+    let lent = match source_local {
+        Some(slot) => ctx.lend_mutated_source_local_owner(slot, array)?,
+        None => false,
+    };
     if nullable_promotable {
         lower_promotable_scalar_array_set(ctx, array, index, value, &PhpType::Int, &value_ty)?;
     } else if matches!(elem_ty.codegen_repr(), PhpType::Mixed) {
@@ -1669,6 +1671,9 @@ pub(super) fn lower_array_set(ctx: &mut FunctionContext<'_>, inst: &Instruction)
     }
     ctx.store_result_value(array)?;
     if let Some(slot) = source_local {
+        if lent {
+            ctx.settle_mutated_source_local_owner(slot)?;
+        }
         ctx.store_mutated_container_writeback_to_local(slot, array)?;
     }
     ctx.writeback_global_array_source(array)?;
@@ -2056,11 +2061,13 @@ pub(super) fn lower_array_set_mixed_key(
     let key = expect_operand(inst, 1)?;
     let value = expect_operand(inst, 2)?;
     require_indexed_array(ctx.value_php_type(array)?.codegen_repr(), inst)?;
-    if let Some(slot) = source_load_local_slot(ctx, array)? {
-        // Late Mixed storage leaves the load owning a child lease. Retire its previous box
-        // before the consuming mutation so publication cannot abandon that outer owner.
-        ctx.prepare_mutated_source_local_owner(slot, array)?;
-    }
+    // Late Mixed storage leaves the load owning a child lease. Its previous box lends the
+    // container to the consuming mutation, so a throwing key or value leaves the local intact,
+    // and is retired before publication so that outer owner is not abandoned.
+    let lent = match source_load_local_slot(ctx, array)? {
+        Some(slot) => ctx.lend_mutated_source_local_owner(slot, array)?.then_some(slot),
+        None => None,
+    };
     let key_ty = ctx.value_php_type(key)?.codegen_repr();
     if !matches!(key_ty, PhpType::Mixed | PhpType::Union(_)) {
         return Err(CodegenIrError::unsupported(format!(
@@ -2089,7 +2096,11 @@ pub(super) fn lower_array_set_mixed_key(
     // instead would leave the result SSA value unmaterialized, and the later
     // EIR `store_local <result>` would read an uninitialized slot back into the
     // destination local (clobbering it with garbage on every write).
-    store_if_result(ctx, inst)
+    store_if_result(ctx, inst)?;
+    if let Some(slot) = lent {
+        ctx.settle_mutated_source_local_owner(slot)?;
+    }
+    Ok(())
 }
 
 /// Reads a mixed-key (string or int) element from an indexed array local via the

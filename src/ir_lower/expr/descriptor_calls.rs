@@ -213,7 +213,7 @@ fn lower_untyped_descriptor_invoker_hash_container(
         Some(span),
     );
     let owner = publish_constructed_container(ctx, hash, span);
-    let state = begin_descriptor_unpack(ctx, owner, hash_ty.clone(), span);
+    let state = begin_descriptor_unpack(ctx, owner, hash_ty.clone(), None, span);
     for (index, arg) in args.iter().enumerate() {
         match &arg.kind {
             ExprKind::NamedArg { name, value } => {

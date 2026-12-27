@@ -36,7 +36,7 @@ pub(crate) use const_registry::emit_const_registry_data;
 pub(crate) use member_exists_registry::emit_member_exists_registry_data;
 pub(crate) use fixed::emit_runtime_data_fixed;
 /// Emit fixed runtime data section (heap globals, fatal/assertion messages, lookup tables, builtin callable metadata).
-pub(crate) use user::emit_runtime_data_user;
+pub(crate) use user::{emit_runtime_data_user, property_reference_record_label};
 pub(crate) use user::property_hidden_from_property_exists;
 pub(crate) use user::{
     is_user_filter_contract_method, is_user_wrapper_contract_method, user_wrapper_contract_param_type,

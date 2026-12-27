@@ -476,3 +476,19 @@ fn test_expression_led_postfix_claimant_preserves_wrapping_operations() {
         assert!(matches!(&statements[0].kind, StmtKind::ExprStmt(_)), "{source}: {statements:?}");
     }
 }
+
+/// `$list[] = &$v` on a plain variable appends the reference in place, without the read of
+/// `$list` that a nested append starts with.
+#[test]
+fn test_parse_reference_append_to_variable() {
+    let stmts = parse_source("<?php $list[] = &$v;");
+    assert_eq!(stmts.len(), 1);
+    match &stmts[0].kind {
+        StmtKind::ArrayPush { array, value } => {
+            assert_eq!(array, "list");
+            assert!(matches!(&value.kind, ExprKind::ArrayReference(source)
+                if matches!(&source.kind, ExprKind::Variable(name) if name == "v")));
+        }
+        other => panic!("Expected ArrayPush, got {:?}", other),
+    }
+}

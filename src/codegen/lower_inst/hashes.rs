@@ -376,9 +376,15 @@ fn lower_hash_set_with_replacement(
     }
     let receiver = ReceiverPlace::resolve(ctx, hash)?;
     let in_place = in_place_property_write(ctx, inst, &receiver)?;
-    if in_place.is_none() {
-        receiver.prepare_consuming_storeback(ctx, hash)?;
-    }
+    // A typed reference held by the entry may refuse the value: a boxed local keeps its table.
+    let lent = match (in_place, &receiver) {
+        (None, ReceiverPlace::Local(slot)) => ctx.lend_mutated_source_local_owner(*slot, hash)?.then_some(*slot),
+        (None, _) => {
+            receiver.prepare_consuming_storeback(ctx, hash)?;
+            None
+        }
+        (Some(_), _) => None,
+    };
     if in_place == Some(InPlaceProperty::RoundTrip) {
         ctx.load_value_to_reg(hash, abi::int_result_reg(ctx.emitter))?;
         abi::emit_incref_if_refcounted(ctx.emitter, &hash_ty.codegen_repr());
@@ -390,6 +396,9 @@ fn lower_hash_set_with_replacement(
         Arch::X86_64 => lower_hash_set_x86_64_with(ctx, hash, key, value, &value_ty, &storage_value_ty, normalization)?,
     }
     ctx.store_result_value(hash)?;
+    if let Some(slot) = lent {
+        ctx.settle_mutated_source_local_owner(slot)?;
+    }
     match (in_place, &receiver) {
         (Some(InPlaceProperty::Direct), ReceiverPlace::Property { object, slot }) => {
             super::objects::store_in_place_container_property_owner(ctx, *object, slot, hash)?;

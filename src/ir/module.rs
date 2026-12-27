@@ -305,7 +305,7 @@ pub struct Module {
     pub mbstring_startup: Option<Vec<Vec<u8>>>,
     /// True when some lowered function takes the address of a static-property slot as a
     /// reference (`LoadStaticPropertyRefCell`): the program then registers the typed-static
-    /// reference guards and its reference-cell stores probe them. Belongs to user assembly.
+    /// reference guards its reference-cell stores look up. Belongs to user assembly.
     pub typed_static_reference_guards: bool,
     /// The startup `display_errors` mode as php numbers it (0 off, 1 stdout, 2 stderr), baked
     /// from `--ini display_errors=...`. `None` keeps php CLI's default, stdout. Stored into the

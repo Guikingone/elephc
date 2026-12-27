@@ -322,9 +322,7 @@ fn lower_signature_argument(
         } else {
             super::merge_temps::coerce_value_for_temp(ctx, read, &temp_ty, place_arg.span)
         };
-        ctx.store_local(&temp, read, temp_ty, Some(place_arg.span));
-        let variable = Expr::new(ExprKind::Variable(temp.clone()), place_arg.span);
-        let value = lower_arg_with_signature(ctx, sig, index, &variable);
+        ctx.store_local(&temp, read, temp_ty.clone(), Some(place_arg.span));
         let details = match &place.kind {
             ExprKind::PropertyAccess { object, property } => receiver_class_name(ctx, object)
                 .map(|class| {
@@ -337,6 +335,21 @@ fn lower_signature_argument(
                 }),
             _ => None,
         };
+        // The temporary stands for the property's own reference: php checks the callee's writes
+        // against the declared type where they happen, and the callee reads the converted value.
+        if let Some((class_name, property, Some(declared))) = &details {
+            let label = format!("{}::${property}", class_name.trim_start_matches('\\'));
+            if (temp_ty.codegen_repr() == PhpType::Mixed
+                || temp_ty.codegen_repr() == declared.codegen_repr())
+                && crate::types::declared_property_reference_guard(
+                    ctx.classes, class_name.trim_start_matches('\\'), property,
+                ).is_some()
+            {
+                ctx.promote_local_property_ref_cell(&temp, &label, Some(place_arg.span));
+            }
+        }
+        let variable = Expr::new(ExprKind::Variable(temp.clone()), place_arg.span);
+        let value = lower_arg_with_signature(ctx, sig, index, &variable);
         if let Some((class_name, property, declared)) = details {
             ctx.reference_property_guards.push(ReferencePropertyGuard {
                 temp,
@@ -1342,8 +1355,8 @@ pub(crate) fn coerce_scalar_arg_to_param_storage(
     let coerced = coerce_scalar_arg_to_param_storage_at_call(ctx, sig, index, value, arg);
     // A user function converts its scalar arguments in its own receive opcode, so a warning the
     // conversion raises names the declaration, not the call.
-    if sig.decl_line != 0 {
-        ctx.builder.attribute_string_conversions_to_line(start, sig.decl_line);
+    if sig.decl_site.line != 0 {
+        ctx.builder.attribute_string_conversions_to_line(start, sig.decl_site.line);
     }
     coerced
 }
@@ -2020,7 +2033,7 @@ fn guard_object_class_union_param(
         param_name,
         crate::types::diagnostic_names::php_type_name(expected),
         source_class,
-        called_in_clause(ctx, arg.span.line),
+        called_in_clause(ctx, arg.span, arg.span.line),
     );
     let exception = lower_expr(
         ctx,
@@ -2057,11 +2070,11 @@ fn call_description_is_internal_method(ctx: &LoweringContext<'_, '_>) -> bool {
 /// The `, called in FILE on line N` clause of a runtime binding `TypeError`, or nothing when the
 /// callee is one php implements internally (an internal method, or a prelude-provided function
 /// such as `curl_exec()`): php names no call site for those.
-fn called_in_clause(ctx: &LoweringContext<'_, '_>, line: u32) -> String {
+fn called_in_clause(ctx: &LoweringContext<'_, '_>, span: Span, line: u32) -> String {
     if call_description_is_internal_method(ctx) {
         return String::new();
     }
-    format!(", called in {} on line {}", ctx.source_path().unwrap_or("unknown"), line)
+    format!(", called in {} on line {}", ctx.call_file(span), line)
 }
 
 /// Whether class or interface `source` is `target`, extends it or implements it.
@@ -2283,7 +2296,7 @@ fn argument_binding_message(
     let tail = if helper_builtin.is_some() {
         String::new()
     } else {
-        called_in_clause(ctx, arg.span.line)
+        called_in_clause(ctx, arg.span, arg.span.line)
     };
     let type_word = crate::types::diagnostic_names::php_type_name(declared_param_ty);
     let message = format!(
@@ -2468,7 +2481,7 @@ fn bind_boxed_value_to_scalar_param(
             param_name,
             crate::types::diagnostic_names::php_type_name(declared_param_ty),
         );
-        let suffix = format!(" given{}", called_in_clause(ctx, arg.span.line));
+        let suffix = format!(" given{}", called_in_clause(ctx, arg.span, arg.span.line));
         let converted = super::scalar_param_guards::emit_scalar_guard(
             ctx,
             boxed,
@@ -2481,7 +2494,7 @@ fn bind_boxed_value_to_scalar_param(
                 also_release: Vec::new(),
                 diagnostic_span: arg.span,
                 complete: false,
-                framed: None,
+                framed: None, position: None,
             },
         )
         .expect("a numeric scalar guard returns the converted scalar");
@@ -2823,7 +2836,7 @@ fn guard_null_for_int_param(
         callable,
         index + 1,
         param_name,
-        called_in_clause(ctx, arg.span.line),
+        called_in_clause(ctx, arg.span, arg.span.line),
     );
     // php binds inside the callee: a user function's refusal is raised from its own frame.
     if let (Some(decl), Some((callee_label, _))) =
@@ -3052,7 +3065,7 @@ fn throw_runtime_class_binding_error(
 ) {
     let span = Some(arg.span);
     let param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
-    let source = ctx.source_path().unwrap_or("unknown").to_string();
+    let source = ctx.call_file(arg.span);
     let prefix = format!(
         "{}(): Argument #{} (${}) must be of type {}, ",
         callable,
@@ -3352,7 +3365,7 @@ fn param_error_text(
     }
     // PHP's "called in" names the line where the call starts, not the argument's line.
     let line = ctx.call_site_span.map_or(span.line, |call| call.line);
-    (prefix, format!(" given{}", called_in_clause(ctx, line)))
+    (prefix, format!(" given{}", called_in_clause(ctx, span, line)))
 }
 
 /// The check a caller runs for a `mixed` local bound to a by-reference parameter.
@@ -3471,7 +3484,7 @@ fn emit_reference_object_param_guard(
                 );
             } else {
                 let callable = ctx.call_description.as_deref().unwrap_or("call").to_string();
-                let source = ctx.source_path().unwrap_or("unknown").to_string();
+                let source = ctx.call_file(span);
                 crate::ir_lower::expr::guard_reference_argument_value(
                     ctx, &callable, index + 1, &sig.params[index].0, local, &declared,
                     &format!(", called in {source} on line {}", span.line),
@@ -3909,7 +3922,7 @@ fn iterable_param_type_error(
         .map(|(name, _)| name.as_str())
         .unwrap_or("arg");
     let callable = ctx.call_description.as_deref().unwrap_or("call");
-    let source = ctx.source_path().unwrap_or("unknown");
+    let source = ctx.call_file(arg.span);
     format!(
         "{}(): Argument #{} (${}) must be of type Traversable|array, \0 given, called in {} on line {}",
         callable,
@@ -3967,7 +3980,7 @@ fn callable_param_type_error(
         .map(|(name, _)| name.as_str())
         .unwrap_or("arg");
     let callable = ctx.call_description.as_deref().unwrap_or("call");
-    let source = ctx.source_path().unwrap_or("unknown");
+    let source = ctx.call_file(arg.span);
     format!(
         "{}(): Argument #{} (${}) must be of type callable, \0 given, called in {} on line {}",
         callable,
@@ -4114,7 +4127,7 @@ fn emit_object_param_check(
         .call_description
         .as_deref()
         .unwrap_or("call");
-    let source = ctx.source_path().unwrap_or("unknown");
+    let source = ctx.call_file(arg.span);
     let prefix = format!(
         "{}(): Argument #{} (${}) must be of type {}, ",
         callable,
@@ -4373,7 +4386,7 @@ fn guard_union_argument(
     );
     let suffix = format!(
         " given, called in {} on line {}",
-        ctx.source_path().unwrap_or("unknown"),
+        ctx.call_file(arg.span),
         arg.span.line
     );
     // php binds the argument inside the callee: a user function's refusal is raised from a

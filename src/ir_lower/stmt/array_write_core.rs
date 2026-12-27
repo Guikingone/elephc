@@ -345,6 +345,7 @@ fn lower_array_assign_selected(
     ctx: &mut LoweringContext<'_, '_>, array: &str, index: &Expr, value: &Expr,
     span: Span, key_already_diagnosed: bool, incdec: Option<bool>,
 ) {
+    super::array_write_storage::box_scalar_local_for_array_write(ctx, array, span);
     if string_offset_writes::local_is_string_offset_target(ctx, array) {
         // `$text[0] = &$value`: php compiles it and throws when it runs, since a string offset
         // is not reference storage (the checker lets the statement through for this reason).

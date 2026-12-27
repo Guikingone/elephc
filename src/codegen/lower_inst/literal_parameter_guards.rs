@@ -391,6 +391,7 @@ fn refuse_loaded_type_with_site(
         emitter, len, descriptor,
         crate::codegen_support::callable_descriptor::CALLABLE_DESC_NAME_LENGTH_OFFSET,
     );
+    emit_diagnostic_callee_name(emitter, descriptor);
     let (anonymous, anonymous_len) = data.add_string(b"{closure}");
     let fallback_ptr = abi::symbol_scratch_reg(emitter);
     let fallback_len = abi::secondary_scratch_reg(emitter);
@@ -415,11 +416,44 @@ fn refuse_loaded_type_with_site(
     }
     abi::emit_call_label(emitter, "__rt_concat");
     abi::emit_call_label(emitter, "__rt_str_persist");
+    if matches!(prefix, ArgumentPrefix::Global(_)) {
+        // The message holds a copy: the prefix the variadic guard persisted is done.
+        abi::emit_push_reg_pair(emitter, ptr, len);
+        abi::emit_load_symbol_to_reg(emitter, abi::int_result_reg(emitter), VARIADIC_PREFIX, 0);
+        abi::emit_call_label(emitter, "__rt_heap_free_safe");
+        abi::emit_pop_reg_pair(emitter, ptr, len);
+    }
     if matches!(prefix, ArgumentPrefix::Table(_, true) | ArgumentPrefix::Global(true)) {
         abi::emit_jump(emitter, super::invoked_callee_throw::INVOKED_CALLEE_TYPE_ERROR);
     } else {
         throw_type_error(emitter, false);
     }
+}
+
+/// Replaces the descriptor's PHP name in the string result registers by the name its invocation
+/// record gives argument errors, when it has one: a closure declared in a class is reported as
+/// `C::{closure:C::m():3}`. `descriptor` is clobbered.
+fn emit_diagnostic_callee_name(emitter: &mut Emitter, descriptor: &str) {
+    use crate::codegen_support::callable_descriptor::{
+        CALLABLE_DESC_INVOCATION_OFFSET, CALLABLE_FRAME_INFO_DIAGNOSTIC_NAME_OFFSET,
+        CALLABLE_INVOCATION_FRAME_INFO_OFFSET,
+    };
+    let (ptr, len) = abi::string_result_regs(emitter);
+    for offset in [CALLABLE_DESC_INVOCATION_OFFSET, CALLABLE_INVOCATION_FRAME_INFO_OFFSET] {
+        abi::emit_load_from_address(emitter, descriptor, descriptor, offset);
+        match emitter.target.arch {
+            Arch::AArch64 => {
+                emitter.instruction(&format!("cbz {descriptor}, 1f"));          // no such record: keep the descriptor's own name
+            }
+            Arch::X86_64 => {
+                emitter.instruction(&format!("test {descriptor}, {descriptor}")); // does the descriptor have this record?
+                emitter.instruction("jz 1f");                                   // no: keep the descriptor's own name
+            }
+        }
+    }
+    abi::emit_load_from_address(emitter, ptr, descriptor, CALLABLE_FRAME_INFO_DIAGNOSTIC_NAME_OFFSET);
+    abi::emit_load_from_address(emitter, len, descriptor, CALLABLE_FRAME_INFO_DIAGNOSTIC_NAME_OFFSET + 8);
+    emitter.label("1");
 }
 
 /// Transfers the persisted diagnostic to a compact TypeError and the standard unwinder.
@@ -650,6 +684,22 @@ pub(in crate::codegen) fn emit_boxed_variadic_parameter_guard(
         abi::emit_load_int_immediate(emitter, tag_reg, i64::from(STRING_TAG));
     }
     emitter.label(&refuse);
+    emit_variadic_parameter_refusal(emitter, data, type_name, tail_index_reg, position_bias);
+    emitter.label(&accepted);
+    abi::emit_pop_reg(emitter, abi::int_result_reg(emitter));
+}
+
+/// Raises the refusal of a collected argument whose unboxed tag and payload are in their
+/// registers, naming its position (`tail_index_reg + position_bias`). Does not return.
+pub(in crate::codegen) fn emit_variadic_parameter_refusal(
+    emitter: &mut Emitter,
+    data: &mut DataSection,
+    type_name: &str,
+    tail_index_reg: &str,
+    position_bias: usize,
+) {
+    let tag_reg = abi::int_result_reg(emitter);
+    let payload = crate::codegen_support::mixed_unbox_payload_reg(emitter.target);
     // -- keep the refused tag and payload while the position's prefix is built --
     abi::emit_push_reg_pair(emitter, tag_reg, payload);
     abi::emit_reg_move(emitter, abi::int_result_reg(emitter), tail_index_reg);
@@ -679,8 +729,6 @@ pub(in crate::codegen) fn emit_boxed_variadic_parameter_guard(
     abi::emit_store_reg_to_symbol(emitter, len, VARIADIC_PREFIX, 8);
     abi::emit_pop_reg_pair(emitter, tag_reg, payload);
     abi::emit_call_label(emitter, VARIADIC_PARAMETER_REFUSAL);
-    emitter.label(&accepted);
-    abi::emit_pop_reg(emitter, abi::int_result_reg(emitter));
 }
 
 /// Shared refusal for a declared variadic element: tag and payload in their registers, the
@@ -750,6 +798,14 @@ fn emit_parameter_refusal(
                 &format!("{routine}_object_done"),
             );
             refuse_loaded_type(emitter, data, descriptor_offset, prefix);
+        } else if tag == super::objects::BOOL_TAG {
+            // php names a refused bool by value.
+            let falsy = format!("{routine}_false");
+            abi::emit_reg_move(emitter, tag_reg, payload);
+            abi::emit_branch_if_int_result_zero(emitter, &falsy);
+            refuse_static(emitter, data, descriptor_offset, prefix, "true");
+            emitter.label(&falsy);
+            refuse_static(emitter, data, descriptor_offset, prefix, "false");
         } else {
             refuse_static(emitter, data, descriptor_offset, prefix, name);
         }

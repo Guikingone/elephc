@@ -40,7 +40,7 @@ use crate::codegen_support::sentinels::emit_branch_if_null_container;
 /// `rdx`, `rcx`). The key tuple encoding matches `emit_normalized_hash_key`: integer keys
 /// use `key_hi = -1`. The helper consumes the boxed Mixed value pointer when the write
 /// succeeds, autovivifies writable Mixed null cells, and releases the value if the target
-/// pointer is absent or its non-null payload type is incompatible.
+/// pointer is absent. A scalar receiver goes to `__rt_mixed_scalar_array_write`.
 pub fn emit_mixed_array_set(emitter: &mut Emitter) {
     emit_string_write_unwind(emitter);
     if emitter.target.arch == Arch::X86_64 {
@@ -99,7 +99,13 @@ fn emit_mixed_array_set_aarch64(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_mixed_array_set_string");                    // a string takes PHP's string offset write
     emitter.instruction("cmp x9, #15");                                         // tag 15 is a boxed buffer handle
     emitter.instruction("b.eq __rt_mixed_array_set_buffer");                    // element writes go through the buffer descriptor
-    emitter.instruction("b __rt_mixed_array_set_drop");                         // non-array Mixed payloads cannot be mutated here
+    // -- a scalar is refused or, for false, converted by the shared helper --
+    emitter.instruction("ldr x1, [sp, #8]");                                    // reload key_lo
+    emitter.instruction("ldr x2, [sp, #16]");                                   // reload key_hi
+    emitter.instruction("ldr x3, [sp, #24]");                                   // transfer the owned value
+    emitter.instruction("ldp x29, x30, [sp, #64]");                             // restore the caller frame before the tail call
+    emitter.instruction("add sp, sp, #80");                                     // release the setter frame
+    emitter.instruction("b __rt_mixed_scalar_array_write");                     // apply PHP's rule for a receiver that is no container
     emitter.label("__rt_mixed_array_set_indexed");
     emitter.instruction("ldr x10, [x0, #8]");                                   // load the indexed-array pointer from the Mixed payload
     emit_branch_if_null_container(emitter, "x10", "x9", "__rt_mixed_array_set_autovivify");
@@ -490,7 +496,13 @@ fn emit_mixed_array_set_x86_64(emitter: &mut Emitter) {
     emitter.instruction("je __rt_mixed_array_set_string");                      // a string takes PHP's string offset write
     emitter.instruction("cmp r10, 15");                                         // tag 15 is a boxed buffer handle
     emitter.instruction("je __rt_mixed_array_set_buffer");                      // element accesses go through the buffer descriptor
-    emitter.instruction("jmp __rt_mixed_array_set_drop");                       // non-array Mixed payloads cannot be mutated here
+    // -- a scalar is refused or, for false, converted by the shared helper --
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");                       // reload key_lo
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 24]");                       // reload key_hi
+    emitter.instruction("mov rcx, QWORD PTR [rbp - 32]");                       // transfer the owned value
+    emitter.instruction("mov rsp, rbp");                                        // release the setter frame
+    emitter.instruction("pop rbp");                                             // restore the caller frame before the tail call
+    emitter.instruction("jmp __rt_mixed_scalar_array_write");                   // apply PHP's rule for a receiver that is no container
     emitter.label("__rt_mixed_array_set_indexed");
     emitter.instruction("mov r10, QWORD PTR [rdi + 8]");                        // load the indexed-array pointer from the Mixed payload
     emit_branch_if_null_container(emitter, "r10", "r11", "__rt_mixed_array_set_autovivify");

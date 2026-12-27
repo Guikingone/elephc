@@ -93,6 +93,7 @@ pub(super) fn emit_runtime_builtin_invoker_inline(
             php_return_status: false,
             defaults: &defaults,
             scalar_guards: None,
+            type_guards: &[],
         };
         // Out of line, not spliced into the function that first needed it: see
         // `Emitter::begin_out_of_line` for the branch-range failure that splicing caused.
@@ -118,6 +119,7 @@ pub(super) fn emit_runtime_builtin_invoker_inline(
         php_return_status: false,
         defaults: &defaults,
         scalar_guards: None,
+        type_guards: &[],
     };
     // Out of line, not spliced into the function that first needed it: see
     // `Emitter::begin_out_of_line` for the branch-range failure that splicing caused.
@@ -183,6 +185,7 @@ fn emit_internal_arity_invoker(
         php_return_status: false,
         defaults: &defaults,
         scalar_guards: None,
+        type_guards: &[],
     };
     let scope = ctx.emitter.begin_out_of_line();
     let _ = ctx.emit_keyed_helper_once(&key, |ctx| {
@@ -275,8 +278,8 @@ fn emit_runtime_callable_invoker_inline_impl(
     // is read from the descriptor's signature record at run time. Keying on the real line would
     // give two callables of one signature two invokers.
     let line_free_sig;
-    let sig = if sig.decl_line > 1 {
-        line_free_sig = FunctionSig { decl_line: 1, ..sig.clone() };
+    let sig = if sig.decl_site.line > 1 || sig.decl_site.file.is_some() {
+        line_free_sig = FunctionSig { decl_site: crate::types::DeclSite { line: 1, file: None }, ..sig.clone() };
         &line_free_sig
     } else {
         sig
@@ -320,6 +323,7 @@ fn emit_runtime_callable_invoker_inline_impl(
         sig, captures, owns_string_return, php_return_status, defaults, scalar_guarded, guard_callee
     );
     let label = ctx.keyed_global_label(&key, "callable_invoker");
+    let type_guards = invoker_type_guards(ctx, sig, php_return_status && !internal_callee);
     let invoker = super::super::runtime_callable_invoker::RuntimeCallableInvoker {
         internal_arity: None,
         label: &label,
@@ -331,6 +335,7 @@ fn emit_runtime_callable_invoker_inline_impl(
         php_return_status,
         defaults: &defaults,
         scalar_guards,
+        type_guards: &type_guards,
     };
     // Out of line, not spliced into the function that first needed it: see
     // `Emitter::begin_out_of_line` for the branch-range failure that splicing caused. The shared
@@ -403,7 +408,7 @@ fn invoker_scalar_guards(
         return None;
     }
     let guarded = (0..sig.params.len())
-        .filter_map(|index| crate::types::param_binding::runtime_scalar_guard_param(sig, index))
+        .filter_map(|index| crate::types::param_binding::invoker_scalar_guard_param(sig, index))
         .collect::<Vec<_>>();
     if guarded.is_empty() {
         return None;
@@ -418,6 +423,44 @@ fn invoker_scalar_guards(
         callee: callee.map(str::to_string),
         strict_only,
     })
+}
+
+/// Returns the type checks a user callable's invoker performs on its by-value parameters declared
+/// with a class, container, `callable` or union type, requesting the verdict helpers they call.
+fn invoker_type_guards(
+    ctx: &mut FunctionContext<'_>,
+    sig: &FunctionSig,
+    checks: bool,
+) -> Vec<Option<crate::codegen::runtime_callable_invoker::ParameterTypeGuard>> {
+    if !checks {
+        return Vec::new();
+    }
+    let variadic = crate::types::signatures::variadic_param_index(sig);
+    let mut guards = Vec::with_capacity(sig.params.len());
+    for (index, (_, declared)) in sig.params.iter().enumerate() {
+        let judged = sig.declared_params.get(index).copied().unwrap_or(false)
+            && !sig.ref_params.get(index).copied().unwrap_or(false);
+        // A collector is declared by its element type and stored as an array of it; one that
+        // named arguments can fill has a wider storage and keeps the element type as syntax.
+        let source_element = (variadic == Some(index))
+            .then(|| crate::types::signatures::variadic_source_element_type_expr(sig))
+            .flatten()
+            .map(crate::ir_lower::type_expr_to_php_type);
+        let declared = match declared {
+            _ if source_element.is_some() => source_element.as_ref().unwrap(),
+            PhpType::Array(element) if variadic == Some(index) => element.as_ref(),
+            other => other,
+        };
+        let shared = &mut *ctx.shared;
+        guards.push(if judged {
+            crate::codegen::runtime_callable_invoker::parameter_type_guard(ctx.data, declared, variadic == Some(index), |part| {
+                super::declaration_verdict_helpers(shared, part)
+            })
+        } else {
+            None
+        });
+    }
+    guards
 }
 
 /// Whether a builtin's callable wrapper can only run through the interpreter.
@@ -669,7 +712,7 @@ impl PendingWrapper {
     pub(in crate::codegen) fn named(label: &str) -> Self {
         Self {
             key: label.to_string(), label: label.to_string(), name: label.to_string(),
-            sig: FunctionSig { decl_line: 0,
+            sig: FunctionSig { decl_site: Default::default(),
                 params: Vec::new(), param_type_exprs: Vec::new(), param_attributes: Vec::new(),
                 defaults: Vec::new(), return_type: PhpType::Void, declared_return: false,
                 by_ref_return: false, ref_params: Vec::new(), declared_params: Vec::new(),
@@ -1992,7 +2035,7 @@ mod tests {
     #[test]
     fn read_only_wrapper_build_matches_the_owned_build_or_reports_a_miss() {
         let target = crate::codegen::platform::Target::parse("macos-aarch64").unwrap();
-        let sig = FunctionSig { decl_line: 0,
+        let sig = FunctionSig { decl_site: Default::default(),
             params: vec![("value".to_string(), PhpType::Int)],
             param_type_exprs: vec![None],
             param_attributes: vec![Vec::new()],

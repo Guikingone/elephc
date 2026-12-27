@@ -311,6 +311,7 @@ pub(super) fn emit_eval_native_function_invoker_inline(
         php_return_status: true,
         defaults: &defaults,
         scalar_guards: None,
+        type_guards: &[],
     };
     // See `Emitter::begin_out_of_line` for the branch-range failure that splicing caused.
     let scope = ctx.emitter.begin_out_of_line();

@@ -98,11 +98,14 @@ mod literal_parameter_guards;
 pub(in crate::codegen) use literal_parameter_guards::{
     declared_parameter_contract, nullable_scalar_type_name, DECLARED_PARAMETER_REFUSAL,
     emit_boxed_declared_parameter_guard, emit_boxed_literal_parameter_guard,
-    emit_boxed_variadic_parameter_guard, emit_declared_parameter_refusal, emit_invoker_class_name_lookup,
+    emit_boxed_variadic_parameter_guard, emit_variadic_parameter_refusal, emit_declared_parameter_refusal, emit_invoker_class_name_lookup,
     emit_invoker_called_in_routine, emit_throw_persisted_message, refuse_invoker_argument_loaded,
     refuse_invoker_argument_static,
 };
-pub(in crate::codegen) use objects::RUNTIME_TAGS;
+pub(in crate::codegen) use objects::{
+    declaration_verdict_helpers, reference_guard_record, register_class_reference_guard_records,
+    verdict_only_refusal_record, RUNTIME_TAGS,
+};
 mod scoped_constants;
 mod static_locals;
 mod static_properties;

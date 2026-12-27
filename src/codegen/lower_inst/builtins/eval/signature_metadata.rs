@@ -385,7 +385,7 @@ mod tests {
     /// given default has an eval representation is a separate question the shape never asks.
     fn sig(params: Vec<&str>, defaults: Vec<bool>, variadic: Option<&str>) -> FunctionSig {
         let count = params.len();
-        FunctionSig { decl_line: 0,
+        FunctionSig { decl_site: Default::default(),
             params: params
                 .into_iter()
                 .map(|name| (name.to_string(), PhpType::Mixed))

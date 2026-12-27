@@ -1,0 +1,15 @@
+integer5integer
+array[1]integer
+string"a"NULL
+string"q"integer
+string"q"integerX
+double4.5integerX
+pabc1pde1pr1
+string"abc"integerstring"de"integerstring"r"integer
+string"abc"integerstring"de"integerstring"r"integer
+string"abc"integerXstring"de"integerXstring"r"integerX
+string"abc"integer
+string"abc"integerX
+pabc1
+integer7integerinteger8integerX
+string"a"integer,string"b"integer

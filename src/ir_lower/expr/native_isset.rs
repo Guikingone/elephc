@@ -308,7 +308,8 @@ fn lower_mixed_isset_dim_probe(
     });
 
     ctx.builder.position_at_end(access_block);
-    let exists = lower_method_call_with_receiver(
+    // Every `ArrayAccess` class has the method: no `__call` can answer, so no class is selected.
+    let exists = super::nullable_method_calls::lower_method_call_with_receiver_direct(
         ctx,
         array_value,
         "offsetExists",
@@ -463,6 +464,14 @@ pub(super) fn property_isset_action(
     if is_builtin_stdclass_name(&class_name) {
         return Some(IssetPropertyAction::Fallback);
     }
+    // A method of the class that declares a private slot probes that slot, even when the
+    // receiver's own class redeclares the name.
+    let class_name = match crate::types::resolve_property_name(
+        ctx.classes, &class_name, property, ctx.current_class.as_deref(),
+    ) {
+        crate::types::PropertyNameResolution::ScopePrivate { scope, .. } => scope,
+        _ => class_name,
+    };
     let class_info = ctx.classes.get(class_name.as_str())?;
     if crate::types::builtin_classes::native_property_method(&class_name, property,
         elephc_builtin_contract::ObjectProperty::Isset, ctx.classes).is_some()

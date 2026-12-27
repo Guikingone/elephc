@@ -38,7 +38,7 @@ pub(in crate::codegen) fn ir_function_sig(function: &Function) -> FunctionSig {
     if let Some(signature) = &function.signature {
         return signature.clone();
     }
-    FunctionSig { decl_line: 0,
+    FunctionSig { decl_site: Default::default(),
         params: function
             .params
             .iter()

@@ -1643,11 +1643,11 @@ $a[0] = &$x;
     }
 }
 
-/// A spread of a copied reference-entry hash reads its values as the variadic's scalar.
+/// A spread of a copied reference-entry hash binds each value to the variadic's scalar.
 ///
-/// The copy holds boxed entries while the variadic is `int ...`, so lowering asks
-/// `array_values()` for an `array<int>` and every target's backend converts each boxed entry
-/// through `__rt_mixed_cast_int` instead of copying the cell address.
+/// The copy holds boxed entries of any type while the variadic is `int ...`, so the walk reads
+/// each through its reference and checks it as a parameter: it is converted, or refused with
+/// its run-time position, on every target. No unchecked `array<int>` copy is made.
 #[test]
 fn reference_entry_hash_spread_converts_boxed_values_on_every_target() {
     use crate::ir::{Immediate, Op, RuntimeCallTarget, RuntimeFnId};
@@ -1668,16 +1668,28 @@ echo typed(...$c);
             crate::codegen::platform::Target::parse(target).unwrap(),
         );
         let main = module.functions.iter().find(|function| function.flags.is_main).expect("main");
-        let converted = main.instructions.iter().any(|inst| {
+        let copied = main.instructions.iter().any(|inst| {
             inst.op == Op::RuntimeCall
                 && inst.immediate
                     == Some(Immediate::RuntimeCall(RuntimeCallTarget::Function(RuntimeFnId::ArrayValues)))
                 && inst.result_php_type == PhpType::Array(Box::new(PhpType::Int))
         });
-        assert!(converted, "{target}: missing int values copy\n{}", print_module(&module));
+        assert!(!copied, "{target}: unchecked int values copy\n{}", print_module(&module));
+        let guards: Vec<_> =
+            main.instructions.iter().filter(|inst| inst.op == Op::ScalarParamGuard).collect();
+        assert!(!guards.is_empty(), "{target}: unchecked entries\n{}", print_module(&module));
+        for guard in guards {
+            assert_eq!(guard.operands.len(), 2, "{target}: the guard takes the run-time position");
+            assert_eq!(guard.result_php_type, PhpType::Int, "{target}");
+        }
+        assert!(
+            main.instructions.iter().filter(|inst| inst.op == Op::IterCurrentValue)
+                .all(|inst| inst.immediate.is_none()),
+            "{target}: a by-value variadic must not keep the source's references",
+        );
         let asm = crate::codegen::generate_user_asm_from_ir(&module, false, false)
             .unwrap_or_else(|error| panic!("{target}: {error:?}"));
-        assert!(asm.contains("avals_assoc_boxed_entry"), "{target}: no tag-aware append");
-        assert!(asm.contains("__rt_mixed_cast_int"), "{target}: no int conversion");
+        assert!(asm.contains("typed(): Argument #"), "{target}: no refusal message");
+        assert!(asm.contains("__rt_itoa"), "{target}: the position is not spelled at run time");
     }
 }

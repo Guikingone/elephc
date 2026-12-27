@@ -72,7 +72,7 @@ fn declaration_slot(
 }
 
 /// Converts ordinary store acceptance into a precise, always-boxed PHP candidate plan.
-fn declaration_actions(ctx: &FunctionContext<'_>, slot: &PropertySlot) -> Result<Vec<TagAction>> {
+pub(super) fn declaration_actions(ctx: &FunctionContext<'_>, slot: &PropertySlot) -> Result<Vec<TagAction>> {
     // An explicit mixed declaration preserves the original representation. In a shared
     // reference it can therefore conflict with another property's scalar coercion.
     if slot.php_type == PhpType::Mixed {
@@ -131,6 +131,8 @@ pub(super) fn strict_actions(declared: &PhpType, weak: &[TagAction]) -> Vec<TagA
         if *tag == BOOL_TAG && members.contains(&PhpType::False) {
             return TagAction::FalseOrScalar(None);
         }
+        // A closure carries its own tag; the weak plan already decides it by class alone.
+        if *tag == CLOSURE_TAG && matches!(action, TagAction::Accept) { return TagAction::Accept; }
         if let TagAction::ObjectClasses(plan) = action {
             let mut plan = plan.clone();
             plan.stringable.clear();

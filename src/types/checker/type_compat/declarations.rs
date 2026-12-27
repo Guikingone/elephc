@@ -165,7 +165,7 @@ impl Checker {
             resolved.push((format!("arg{}", index), self.resolve_type_expr(param, span).ok()?));
         }
         let return_type = self.resolve_type_expr(ret, span).ok()?;
-        Some(crate::types::FunctionSig { decl_line: 0,
+        Some(crate::types::FunctionSig { decl_site: Default::default(),
             param_type_exprs: params.iter().map(|p| Some(p.clone())).collect(),
             param_attributes: vec![Vec::new(); resolved.len()],
             defaults: vec![None; resolved.len()],
@@ -907,7 +907,10 @@ impl Checker {
             } else {
                 PhpType::Int
             };
-            param_types.push((variadic_name.clone(), PhpType::Array(Box::new(elem_ty))));
+            param_types.push((
+                variadic_name.clone(),
+                crate::types::signatures::declared_variadic_container(elem_ty),
+            ));
         }
         // The body must see the same boxed storage the callers pass. Reflection keeps the
         // declaration from `param_type_exprs`; see `fileinfo_prelude::abi`.

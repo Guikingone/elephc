@@ -148,12 +148,7 @@ fn object_result_placeholder(ctx: &mut LoweringContext<'_, '_>, expr: &Expr, thr
 /// Names the file the call was written in: the entry script's path for the root source, or the
 /// included/autoloaded file's recorded path.
 pub(super) fn call_site_file(ctx: &LoweringContext<'_, '_>, span: Span) -> String {
-    if span.source_id() != 0 {
-        if let Some(path) = Span::source_paths_snapshot().get(&span.source_id()) {
-            return path.clone();
-        }
-    }
-    ctx.source_path().unwrap_or("").to_string()
+    ctx.call_file(span)
 }
 
 /// Name prefix of the generated functions that raise a binding `TypeError` in the callee's frame.
@@ -285,6 +280,7 @@ fn register_binding_error_thunk_body(
         &params,
         None,
         false,
+        None,
         None,
         &body,
         &[],

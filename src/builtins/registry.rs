@@ -441,7 +441,7 @@ pub fn function_sig(name: &str) -> Option<FunctionSig> {
         }
         _ => def.return_type.clone(),
     };
-    Some(FunctionSig { decl_line: 0,
+    Some(FunctionSig { decl_site: Default::default(),
         params: def.params.clone(),
         param_type_exprs: vec![None; def.params.len()],
         param_attributes: vec![Vec::new(); def.params.len()],

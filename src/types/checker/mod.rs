@@ -1008,14 +1008,10 @@ pub(crate) struct Checker {
     /// How many enclosing body walkers can answer a widening request by walking again. Zero means
     /// no walker can, and the checker keeps its refusal.
     pub cell_widen_walkers: u32,
-    /// `(scope, local)` bound by `$r = &$o->p` to the reference a declared scalar/array property holds:
-    /// a store through it is php's typed-reference store, judged at run time like the property's own.
-    pub typed_property_ref_locals: HashSet<(String, String)>,
-    /// The subset of `typed_property_ref_locals` whose reference carries the property's type
-    /// (`ZEND_REF_HAS_TYPE_SOURCES`): an INSTANCE property's own cell, or a static slot's entry
-    /// in the typed-static guard table. A store of another type is judged there at run time
-    /// instead of being refused or widening the cell.
-    pub typed_instance_property_ref_locals: HashSet<(String, String)>,
+    /// `(scope, local)` bound by `$r = &$o->p` or `$r = &C::$p` to the reference a declared typed
+    /// property holds: a store through it is judged at run time against the property's type
+    /// (`ZEND_REF_HAS_TYPE_SOURCES`), so it is neither refused here nor widens the cell.
+    pub judged_reference_locals: HashSet<(String, String)>,
     /// `(scope, local)` bound by `$r = &<anything but a plain local>` (a property, a static, an
     /// element, a call result): its cell is NOT a frame slot this body may re-represent, so
     /// `cell_widening` never boxes it.

@@ -442,7 +442,7 @@ impl Checker {
                 return Err(self.unresolved_function_call_error(name, span));
             }
         };
-        let normalization_sig = FunctionSig { decl_line: 0,
+        let normalization_sig = FunctionSig { decl_site: Default::default(),
             params: decl
                 .params
                 .iter()
@@ -1057,7 +1057,10 @@ impl Checker {
                     decl.span,
                     &format!("Variadic parameter ${}", vp),
                 )?;
-                param_types.push((vp.clone(), PhpType::Array(Box::new(elem_ty))));
+                param_types.push((
+                    vp.clone(),
+                    crate::types::signatures::declared_variadic_container(elem_ty),
+                ));
             } else if Self::has_unknown_named_variadic_arg(args, &decl.params)
                 || self.variadic_tail_spread_keeps_keys(args, decl.params.len(), caller_env)
             {

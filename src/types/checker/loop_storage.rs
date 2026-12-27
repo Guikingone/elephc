@@ -223,6 +223,14 @@ pub(super) fn analyze_loop_storage<'a>(
             infer_value,
             objects,
         );
+        // The body leaves a scalar an element write found `mixed` (`null` and `false` become an
+        // array there), so the next iteration no longer enters with the scalar.
+        for name in &assignments.containers {
+            if fixed.get(*name).is_some_and(is_scalar_write_receiver) {
+                fixed.insert((*name).to_string(), PhpType::Mixed);
+                whole_representation_sources.insert((*name).to_string());
+            }
+        }
         if fixed == previous {
             break;
         }
@@ -568,6 +576,18 @@ fn join_tagged_numeric_flow_type(left: &PhpType, right: &PhpType) -> Option<PhpT
     let joined: Vec<_> = [PhpType::Int, PhpType::Float, PhpType::Void].into_iter()
         .filter(|ty| source.contains(ty)).collect();
     Some(if joined.len() == 1 { joined[0].clone() } else { PhpType::Union(joined) })
+}
+
+/// Whether an element write or append finds no container in a receiver of this type: PHP turns
+/// `null` and `false` into an array and throws for every other scalar, so the variable is
+/// `mixed` afterwards. A `string` alone keeps its offset rules; a union with one does not.
+pub(super) fn is_scalar_write_receiver(receiver: &PhpType) -> bool {
+    let scalar = |ty: &PhpType| matches!(ty,
+        PhpType::Void | PhpType::Bool | PhpType::False | PhpType::Int | PhpType::Float | PhpType::Resource(_));
+    match receiver {
+        PhpType::Union(members) => members.iter().all(|member| scalar(member) || *member == PhpType::Str),
+        other => scalar(other),
+    }
 }
 
 /// Applies indexed-array growth and element-write evidence to one fixed-point iteration.

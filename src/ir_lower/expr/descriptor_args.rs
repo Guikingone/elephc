@@ -128,7 +128,7 @@ pub(super) fn lower_named_descriptor_invoker_arg_container(
         Some(span),
     );
     let owner = publish_constructed_container(ctx, hash, span);
-    let state = begin_descriptor_unpack(ctx, owner, hash_ty.clone(), span);
+    let state = begin_descriptor_unpack(ctx, owner, hash_ty.clone(), None, span);
     let mb_variables = sig.is_some_and(|signature| {
         crate::types::first_class_callable_builtin_sig("mb_convert_variables").as_ref()
             == Some(signature)

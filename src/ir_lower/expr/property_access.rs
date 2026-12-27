@@ -425,12 +425,9 @@ pub(crate) fn lower_ref_assign_static_property(
     // A declared typed static slot is registered in the typed-static guard table: a later store
     // of another static type travels boxed so the shared reference-store guard judges it.
     let typed_slot = static_receiver_class_name(ctx, receiver).is_some_and(|class| {
-        ctx.classes.get(class.as_str()).is_some_and(|info| {
-            info.declared_static_properties.contains(property)
-                && info.declared_static_property_type(property).is_some_and(|declared| {
-                    crate::types::param_binding::property_ref_type_code(declared).is_some()
-                })
-        })
+        ctx.classes
+            .get(class.as_str())
+            .is_some_and(|info| info.static_property_reference_guard(&class, property).is_some())
     });
     if typed_slot {
         ctx.typed_property_cell_aliases.insert(target.to_string());
@@ -491,6 +488,9 @@ pub(crate) fn lower_ref_assign_dynamic_property(
         Op::DynamicPropRefCell.default_effects(),
         Some(span),
     );
+    // The name may reach a declared typed property: stores through the alias travel boxed so the
+    // cell's typed-reference guard, a no-op for every other cell, judges them.
+    ctx.typed_property_cell_aliases.insert(target.to_string());
     // The alias takes its own share of the cell, as a php reference does: a stdClass property
     // rebound later (`$o->{$k} = &$other`) drops the hash's share, and the alias must outlive it.
     ctx.bind_owned_local_ref_cell_ptr(target, cell_ptr, value_type, Some(span));

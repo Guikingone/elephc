@@ -214,7 +214,7 @@ fn guard_declared_scalar_return(
     let guarded = crate::ir_lower::expr::emit_scalar_guard(
         ctx, value, &declared, &prefix, " returned", span,
         crate::ir_lower::expr::ScalarGuardEmit {
-            release_on_refusal: false, also_release: Vec::new(), diagnostic_span: span, complete: false, framed: None,
+            release_on_refusal: false, also_release: Vec::new(), diagnostic_span: span, complete: false, framed: None, position: None,
         },
     );
     crate::ir_lower::expr::unpin_in_flight_owners(ctx, pins, span);

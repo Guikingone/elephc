@@ -2078,11 +2078,15 @@ fn check_call_user_func_array_callback(
         ExprKind::Spread(Box::new(args[1].clone())),
         args[1].span,
     )];
+    // The elements of a literal list bind like the arguments of `call_user_func()`, so a type the
+    // callee refuses is recorded at its own element; a spread carries no such site.
+    let literal_args = static_args.as_deref()
+        .filter(|elems| !elems.iter().any(|elem| matches!(elem.kind, ExprKind::Spread(_))));
     if let Some(ret_ty) =
         check_object_or_array_callable_call(
             checker,
             &args[0],
-            &spread_args,
+            literal_args.unwrap_or(&spread_args),
             span,
             env,
             true,

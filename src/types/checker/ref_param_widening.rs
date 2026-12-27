@@ -182,7 +182,7 @@ impl Checker {
                 continue;
             }
             if let Some(slot) = info.visible_property_index(property) {
-                info.properties[slot].1 = PhpType::Mixed;
+                info.box_property_slot(slot);
             }
         }
     }

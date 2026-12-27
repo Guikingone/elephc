@@ -609,7 +609,7 @@ impl Checker {
             }
         }
 
-        let sig = FunctionSig { decl_line: decl.span.line,
+        let sig = FunctionSig { decl_site: crate::types::DeclSite::of(decl.span),
             params: param_types,
             param_type_exprs: decl
                 .param_types
@@ -679,7 +679,7 @@ impl Checker {
         decl: &FnDecl,
         param_types: Vec<(String, PhpType)>,
     ) -> FunctionSig {
-        FunctionSig { decl_line: decl.span.line,
+        FunctionSig { decl_site: crate::types::DeclSite::of(decl.span),
             params: param_types,
             param_type_exprs: decl
                 .param_types

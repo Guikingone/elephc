@@ -391,3 +391,279 @@ fn test_php_parity_missing_property_nested_writes() {
         include_str!("../../fixtures/php_parity/missing_property_nested_writes.out"),
     );
 }
+
+/// `unset($o->$name[$key])` removes the element whatever holds the property, and stays silent on a
+/// missing one.
+#[test]
+fn test_php_parity_runtime_name_element_unset() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/runtime_name_element_unset.php"),
+        include_str!("../../fixtures/php_parity/runtime_name_element_unset.out"),
+    );
+}
+
+/// An uninitialized property read or walk that throws releases the receiver held in a `mixed`
+/// variable.
+#[test]
+fn test_php_parity_receiver_release_on_throw() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/receiver_release_on_throw.php"),
+        include_str!("../../fixtures/php_parity/receiver_release_on_throw.out"),
+    );
+}
+
+/// A typed property passed by reference converts or refuses what the callee assigns, inside the callee.
+#[test]
+fn test_php_parity_typed_reference_arguments() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/typed_reference_arguments.php"),
+        include_str!("../../fixtures/php_parity/typed_reference_arguments.out"),
+    );
+}
+
+/// References to typed properties of every declared kind judge each write like the property itself.
+#[test]
+fn test_php_parity_typed_reference_places() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/typed_reference_places.php"),
+        include_str!("../../fixtures/php_parity/typed_reference_places.out"),
+    );
+}
+
+/// A local bound to a typed property keeps the declared type of the property.
+#[test]
+fn test_php_parity_typed_reference_locals() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/typed_reference_locals.php"),
+        include_str!("../../fixtures/php_parity/typed_reference_locals.out"),
+    );
+}
+
+/// Writes through parameters, elements, closures and compound assignments reach the declared type.
+#[test]
+fn test_php_parity_typed_reference_writes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/typed_reference_writes.php"),
+        include_str!("../../fixtures/php_parity/typed_reference_writes.out"),
+    );
+}
+
+/// An array element bound to a typed property judges plain writes, in shared copies and captured arrays,
+/// and a refused value leaves the array whole.
+#[test]
+fn test_php_parity_typed_reference_elements() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/typed_reference_elements.php"),
+        include_str!("../../fixtures/php_parity/typed_reference_elements.out"),
+    );
+}
+
+/// A refused value and the array being written are both released.
+#[test]
+fn test_php_parity_typed_reference_refusal_memory() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/typed_reference_refusal_memory.php"),
+        include_str!("../../fixtures/php_parity/typed_reference_refusal_memory.out"),
+    );
+}
+
+/// A `Closure` property accepts closures only, whatever the source is boxed as.
+#[test]
+fn test_php_parity_closure_typed_properties() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/closure_typed_properties.php"),
+        include_str!("../../fixtures/php_parity/closure_typed_properties.out"),
+    );
+}
+
+/// A static method override with wider or untyped parameters receives the caller's own values.
+#[test]
+fn test_php_parity_static_method_overrides() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/static_method_overrides.php"),
+        include_str!("../../fixtures/php_parity/static_method_overrides.out"),
+    );
+}
+
+/// `unset()` of an element works on a property holding a value of any type.
+#[test]
+fn test_php_parity_untyped_property_element_unset() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/untyped_property_element_unset.php"),
+        include_str!("../../fixtures/php_parity/untyped_property_element_unset.out"),
+    );
+}
+
+/// Typed static properties refuse conversions under `strict_types`, through late static binding too.
+#[test]
+fn test_php_parity_typed_static_strict_writes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/typed_static_strict_writes.php"),
+        include_str!("../../fixtures/php_parity/typed_static_strict_writes.out"),
+    );
+}
+
+/// Union-typed instance properties refuse conversions under `strict_types`.
+#[test]
+fn test_php_parity_typed_instance_strict_writes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/typed_instance_strict_writes.php"),
+        include_str!("../../fixtures/php_parity/typed_instance_strict_writes.out"),
+    );
+}
+
+/// A reference to an untyped property takes a value of any type, whatever the default was.
+#[test]
+fn test_php_parity_untyped_property_references() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/untyped_property_references.php"),
+        include_str!("../../fixtures/php_parity/untyped_property_references.out"),
+    );
+}
+
+/// A callable call checks each argument against the callee's declared type, whatever the callback form.
+#[test]
+fn test_php_parity_callable_argument_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/callable_argument_types.php"),
+        include_str!("../../fixtures/php_parity/callable_argument_types.out"),
+    );
+}
+
+/// Declared parameter types refuse and convert like php through every runtime callable call.
+#[test]
+fn test_php_parity_callable_declared_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/callable_declared_types.php"),
+        include_str!("../../fixtures/php_parity/callable_declared_types.out"),
+    );
+}
+
+/// Named and positional extras of a typed variadic are checked when a callable collects them.
+#[test]
+fn test_php_parity_callable_named_variadic_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/callable_named_variadic_types.php"),
+        include_str!("../../fixtures/php_parity/callable_named_variadic_types.out"),
+    );
+}
+
+/// Scalar parameters convert or refuse the arguments of a callable call.
+#[test]
+fn test_php_parity_callable_scalar_argument_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/callable_scalar_argument_types.php"),
+        include_str!("../../fixtures/php_parity/callable_scalar_argument_types.out"),
+    );
+}
+
+/// Elements a typed variadic collects are checked and numbered without a parameter name.
+#[test]
+fn test_php_parity_callable_variadic_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/callable_variadic_types.php"),
+        include_str!("../../fixtures/php_parity/callable_variadic_types.out"),
+    );
+}
+
+/// A closure's argument `TypeError` names its class, call type, declaration line and arguments.
+#[test]
+fn test_php_parity_closure_argument_errors() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/closure_argument_errors.php"),
+        include_str!("../../fixtures/php_parity/closure_argument_errors.out"),
+    );
+}
+
+/// `new $class(...)` reports a refused argument with the constructor frame and its arguments.
+#[test]
+fn test_php_parity_runtime_new_argument_traces() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/runtime_new_argument_traces.php"),
+        include_str!("../../fixtures/php_parity/runtime_new_argument_traces.out"),
+    );
+}
+
+/// `new $class(...)` checks constructor arguments against their declared types.
+#[test]
+fn test_php_parity_runtime_new_argument_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/runtime_new_argument_types.php"),
+        include_str!("../../fixtures/php_parity/runtime_new_argument_types.out"),
+    );
+}
+
+/// `json_encode()` of an `ArrayObject` or `ArrayIterator` encodes the wrapped storage as an object.
+#[test]
+fn test_php_parity_json_encode_array_object() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/json_encode_array_object.php"),
+        include_str!("../../fixtures/php_parity/json_encode_array_object.out"),
+    );
+}
+
+/// Untyped date operands compare by their instant with `==`, `in_array()` and nested arrays.
+#[test]
+fn test_php_parity_datetime_loose_equality() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/datetime_loose_equality.php"),
+        include_str!("../../fixtures/php_parity/datetime_loose_equality.out"),
+    );
+}
+
+/// References to a private property keep working on subclasses that hide it behind their own.
+#[test]
+fn test_php_parity_hidden_private_references() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/hidden_private_references.php"),
+        include_str!("../../fixtures/php_parity/hidden_private_references.out"),
+    );
+}
+
+/// The conversions between mutable and immutable dates keep the microseconds.
+#[test]
+fn test_php_parity_datetime_conversion_microseconds() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/datetime_conversion_microseconds.php"),
+        include_str!("../../fixtures/php_parity/datetime_conversion_microseconds.out"),
+    );
+}
+
+/// A local shared with an array element, by append, literal or key, keeps one storage for both.
+#[test]
+fn test_php_parity_shared_array_elements() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/shared_array_elements.php"),
+        include_str!("../../fixtures/php_parity/shared_array_elements.out"),
+    );
+}
+
+/// `isset()` and `unset()` in a parent's method act on its own private property, not on the
+/// private one of the same name a subclass declares.
+#[test]
+fn test_php_parity_scoped_private_access() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/scoped_private_access.php"),
+        include_str!("../../fixtures/php_parity/scoped_private_access.out"),
+    );
+}
+
+/// An element write turns `null` and `false` into an array and throws on every other scalar, for
+/// locals, parameters, loops, nested writes and untyped properties.
+#[test]
+fn test_php_parity_scalar_becomes_array() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/scalar_becomes_array.php"),
+        include_str!("../../fixtures/php_parity/scalar_becomes_array.out"),
+    );
+}
+
+/// Every value an unpacked source gives a typed variadic is bound to the declared element type:
+/// converted, or refused by its position. A reference held by the source is read, not passed on.
+#[test]
+fn test_php_parity_unpacked_variadic_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/unpacked_variadic_types.php"),
+        include_str!("../../fixtures/php_parity/unpacked_variadic_types.out"),
+    );
+}

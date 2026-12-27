@@ -67,7 +67,10 @@ const VERDICT_ACCEPT: i64 = 0;
 const VERDICT_COERCE: i64 = 1;
 
 /// Readable part of a coercion helper's entry symbol.
-const COERCE_PREFIX: &str = "typed_prop_coerce";
+pub(super) const COERCE_PREFIX: &str = "typed_prop_coerce";
+
+/// Key part of the merged helpers a typed-property reference cell's guard record points at.
+pub(super) const REFERENCE_CELL_KEY: &str = "refcell";
 
 /// Key part of the helper judging a STRICT assignment through a reference held by a property.
 const REFERENCE_STRICT_MARK: &str = "refstrict";
@@ -103,7 +106,7 @@ fn refusal_descriptor(ctx: &mut FunctionContext<'_>, slot: &PropertySlot, via_re
                 if via_reference { "reference held by property" } else { "property" },
                 slot.class_name,
                 slot.property,
-                php_type_name(&slot.php_type)
+                php_property_type_name(&slot.php_type)
             ),
         ),
     };
@@ -436,7 +439,7 @@ pub(in crate::codegen::lower_inst) fn emit_lazy_get_result_binding(
         receiver_class,
         slot.class_name,
         slot.property,
-        php_type_name(&slot.php_type)
+        php_property_type_name(&slot.php_type)
     );
     let (message_label, message_len) = ctx.data.add_string(suffix.as_bytes());
     let (prefix_label, prefix_len) = ctx.data.add_string(b"Value of type ");
@@ -532,9 +535,18 @@ pub(in crate::codegen) fn emit_pending_property_guard_helpers(
             &format!("--- shared typed-property guard: {} ---", pending.label),
             |ctx| {
                 if !pending.key.starts_with(COERCE_PREFIX) {
-                    emit_helper_body(ctx, &slot, false, pending.strict, pending.key.contains(REFERENCE_STRICT_MARK))
+                    let plan = if pending.key.contains(REFERENCE_STRICT_MARK) {
+                        GuardPlan::ReferenceStrict
+                    } else if pending.strict {
+                        GuardPlan::Strict
+                    } else {
+                        GuardPlan::Weak
+                    };
+                    emit_helper_body(ctx, &slot, false, plan)
+                } else if pending.key.starts_with(&format!("{COERCE_PREFIX}:{REFERENCE_CELL_KEY}:")) {
+                    emit_helper_body(ctx, &slot, true, GuardPlan::ReferenceCell { strict: pending.strict })
                 } else if pending.key.contains(":store:") {
-                    emit_helper_body(ctx, &slot, true, false, false)
+                    emit_helper_body(ctx, &slot, true, GuardPlan::Weak)
                 } else {
                     emit_coerce_body(ctx, &slot)
                 }
@@ -546,24 +558,50 @@ pub(in crate::codegen) fn emit_pending_property_guard_helpers(
     Ok(())
 }
 
+/// Which rules a guard helper applies to the declared type it serves.
+#[derive(Clone, Copy)]
+enum GuardPlan {
+    /// php's coercive mode, for a store into the property itself.
+    Weak,
+    /// A `strict_types=1` store into the property itself.
+    Strict,
+    /// A `strict_types=1` store through a reference, whose conversions stay at the site.
+    ReferenceStrict,
+    /// A store through a reference cell: every accepted value that is not already of the declared
+    /// type is converted, and the converted value is boxed.
+    ReferenceCell { strict: bool },
+}
+
 /// Emits the guard itself: dispatch on the runtime tag, accept, diagnose or refuse.
 fn emit_helper_body(
     ctx: &mut FunctionContext<'_>,
     slot: &PropertySlot,
     merged: bool,
-    strict: bool,
-    reference_strict: bool,
+    plan: GuardPlan,
 ) -> Result<()> {
-    let planned = if reference_strict {
+    let planned = match plan {
         // A strict assignment through a reference judges every declaration shape (objects and
         // arrays included) from the weak plan, keeping exact members and int-to-float widening.
-        plan_tag_actions(ctx, slot)?
-            .map(|weak| super::reference_coercion::strict_actions(&slot.php_type, &weak))
-    } else if strict {
-        plan_strict_tag_actions(slot)
-    } else {
-        plan_tag_actions(ctx, slot)?
+        GuardPlan::ReferenceStrict => plan_tag_actions(ctx, slot)?
+            .map(|weak| super::reference_coercion::strict_actions(&slot.php_type, &weak)),
+        GuardPlan::Strict => plan_strict_tag_actions(ctx, slot)?,
+        GuardPlan::Weak => plan_tag_actions(ctx, slot)?,
+        GuardPlan::ReferenceCell { strict } => {
+            let weak = super::reference_coercion::declaration_actions(ctx, slot)?;
+            Some(if strict {
+                super::reference_coercion::strict_actions(&slot.php_type, &weak)
+            } else {
+                weak
+            })
+        }
     };
+    // The arms build their value in the slot's storage, which is a box for a reference cell.
+    let boxed_slot = matches!(plan, GuardPlan::ReferenceCell { .. }).then(|| PropertySlot {
+        php_type: PhpType::Mixed,
+        reference_declaration: Some(slot.php_type.clone()),
+        ..slot.clone()
+    });
+    let slot = boxed_slot.as_ref().unwrap_or(slot);
     let Some(actions) = planned else {
         return Err(CodegenIrError::unsupported(format!(
             "typed property guard for PHP type {:?}",
@@ -616,6 +654,13 @@ fn emit_helper_body(
                 abi::emit_jump(ctx.emitter, &accept_label);
                 ctx.emitter.label(&refused);
                 emit_refuse_source(ctx, &refuse_label, type_name);
+            }
+            TagAction::ExactFalse => {
+                let payload_reg = crate::codegen_support::mixed_unbox_payload_reg(ctx.emitter.target);
+                let result_reg = abi::int_result_reg(ctx.emitter);
+                abi::emit_reg_move(ctx.emitter, result_reg, payload_reg); // read the unboxed bool payload here
+                abi::emit_branch_if_int_result_zero(ctx.emitter, &accept_label);
+                emit_refuse_source(ctx, &refuse_label, "true");
             }
             TagAction::NumericString => {
                 emit_numeric_string_check(ctx.emitter, &accept_label);
@@ -725,7 +770,7 @@ fn emit_refusal_tail(ctx: &mut FunctionContext<'_>, refuse_label: &str, returns_
 
 /// The bit of a refusal descriptor's message length that asks the guard helper to answer
 /// [`VERDICT_REFUSED`] instead of throwing.
-const REFUSAL_RETURNS_FLAG: u64 = 1 << 62;
+pub(super) const REFUSAL_RETURNS_FLAG: u64 = 1 << 62;
 /// The merged guard helper's verdict for a refused value (0 accept, 1 replacement value).
 const VERDICT_REFUSED: i64 = 2;
 

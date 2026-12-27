@@ -163,7 +163,7 @@ pub(super) fn lower_boxed_spread_args(
                 conditional(ctx, ready.value, ok, missing);
                 ctx.builder.position_at_end(missing);
                 let line = ctx.call_site_span.unwrap_or(span).line;
-                let file = ctx.source_path().unwrap_or("unknown").to_string();
+                let file = ctx.call_file(span);
                 let required = super::argument_count_errors::required_count(sig);
                 let expected = if required < state.slots.len() {
                     format!("at least {required}")

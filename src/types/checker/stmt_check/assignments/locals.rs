@@ -484,6 +484,16 @@ fn check_assign_value_type(
     merged.map(|()| ty)
 }
 
+/// Records whether `target` was just bound to a reference whose stores a typed property judges.
+fn set_judged_reference_local(checker: &mut Checker, target: &str, judged: bool) {
+    let key = (checker.current_loop_storage_scope.clone(), target.to_string());
+    if judged {
+        checker.judged_reference_locals.insert(key);
+    } else {
+        checker.judged_reference_locals.remove(&key);
+    }
+}
+
 /// Type-checks a reference alias assignment (`$target =& <source>`).
 ///
 /// The source may be a plain variable (`$b`), an object property (`$obj->prop`), or a
@@ -630,40 +640,35 @@ pub(super) fn check_ref_assign(
             checker.record_operation_exception_flow(source, env);
             let known_class = crate::types::checker::single_object_class_name(&object_ty)
                 .filter(|_| !receiver_is_untyped_parameter(checker, object));
-            let typed_slot = known_class.as_ref().is_some_and(|class| {
+            // A store of another type than the declared one is let through: the property's cell
+            // judges it at run time, converting it or throwing like php.
+            let judged = known_class.as_ref().is_some_and(|class| {
                 checker.classes.get(class).is_some_and(|info| {
-                    info.visible_property_is_declared(property)
-                        && info.properties.iter().any(|(name, declared)| {
-                            name == property
-                                && (matches!(declared.codegen_repr(), PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::Array(_) | PhpType::AssocArray { .. })
-                                    || matches!(declared, PhpType::Union(members) if members.iter().all(|member| matches!(member.codegen_repr(), PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::Void))))
-                        })
+                    info.visible_property_index(property)
+                        .and_then(|index| info.property_slot_reference_guard(index))
+                        .is_some()
                 })
             });
-            let typed_key = (checker.current_loop_storage_scope.clone(), target.to_string());
-            // Only a declared type the cell's guard can judge (`property_ref_type_code`) lets a
-            // mismatching store through; a scalar union keeps the compile-time refusal.
-            let guarded_slot = typed_slot
-                && known_class.as_ref().is_some_and(|class| {
-                    checker.classes.get(class).is_some_and(|info| {
-                        info.properties.iter().any(|(name, declared)| {
-                            name == property
-                                && crate::types::param_binding::property_ref_type_code(declared).is_some()
-                        })
-                    })
-                });
-            if typed_slot {
-                checker.typed_property_ref_locals.insert(typed_key.clone());
-                if guarded_slot {
-                    checker.typed_instance_property_ref_locals.insert(typed_key);
-                } else {
-                    checker.typed_instance_property_ref_locals.remove(&typed_key);
-                }
-            } else {
-                checker.typed_property_ref_locals.remove(&typed_key);
-                checker.typed_instance_property_ref_locals.remove(&typed_key);
-            }
-            let target_ty = if let Some(class) = known_class {
+            set_judged_reference_local(checker, target, judged);
+            // An untyped property takes any value through the reference, whatever its default
+            // suggests: its cell holds a boxed value (`public $free = 1; $r = &$o->free; $r = 'q'`).
+            let untyped_scalar = known_class.as_ref().is_some_and(|class| {
+                checker.classes.get(class).is_some_and(|info| {
+                    !info.declared_properties.contains(property)
+                        && info.visible_property_index(property).is_some_and(|slot| matches!(
+                            info.properties[slot].1.codegen_repr(),
+                            PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str
+                                | PhpType::Void | PhpType::TaggedScalar
+                        ))
+                })
+            });
+            let target_ty = if untyped_scalar
+                && super::super::control_flow::widen_property_for_element_reference(
+                    checker, object, property, env,
+                )?
+            {
+                PhpType::Mixed
+            } else if let Some(class) = known_class {
                 checker
                     .reference_property_promotions
                     .insert((class, property.clone()));
@@ -691,40 +696,14 @@ pub(super) fn check_ref_assign(
             if let Some(key) = super::static_properties::static_reference_key(checker, receiver, property) {
                 checker.static_reference_sources.insert(key, span);
             }
-            let typed_key = (checker.current_loop_storage_scope.clone(), target.to_string());
-            let typed_slot = checker.static_receiver_class_name(receiver).is_some_and(|class| {
+            // A store of another type is let through to the typed-static guard table, which
+            // converts it or throws like php.
+            let judged = checker.static_receiver_class_name(receiver).is_some_and(|class| {
                 checker.classes.get(&class).is_some_and(|info| {
-                    info.declared_static_properties.contains(property)
-                        && info.static_properties.iter().any(|(name, declared)| {
-                            name == property
-                                && (matches!(declared.codegen_repr(), PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::Array(_) | PhpType::AssocArray { .. })
-                                    || matches!(declared, PhpType::Union(members) if members.iter().all(|member| matches!(member.codegen_repr(), PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::Void))))
-                        })
+                    info.static_property_reference_guard(&class, property).is_some()
                 })
             });
-            // A declared type the typed-static guard table can judge (`property_ref_type_code`)
-            // lets a store of another type through to that guard, which coerces like php or
-            // throws php's typed-reference TypeError; a scalar union keeps the refusal.
-            let guarded_slot = typed_slot
-                && checker.static_receiver_class_name(receiver).is_some_and(|class| {
-                    checker.classes.get(&class).is_some_and(|info| {
-                        info.static_properties.iter().any(|(name, declared)| {
-                            name == property
-                                && crate::types::param_binding::property_ref_type_code(declared).is_some()
-                        })
-                    })
-                });
-            if typed_slot {
-                checker.typed_property_ref_locals.insert(typed_key.clone());
-                if guarded_slot {
-                    checker.typed_instance_property_ref_locals.insert(typed_key);
-                } else {
-                    checker.typed_instance_property_ref_locals.remove(&typed_key);
-                }
-            } else {
-                checker.typed_property_ref_locals.remove(&typed_key);
-                checker.typed_instance_property_ref_locals.remove(&typed_key);
-            }
+            set_judged_reference_local(checker, target, judged);
             let target_ty = checker.infer_type(source, env)?;
             target_has_boxed_ref_provenance = target_ty.codegen_repr() == PhpType::Mixed;
             env.insert(target.to_string(), target_ty);
@@ -760,21 +739,14 @@ pub(super) fn check_ref_assign(
             // The by-reference dispatch function of a static property reached through a run-time
             // class returns the typed slot itself when every candidate declares the same scalar
             // type: the alias is then a typed-static reference, judged by the guard table.
-            let typed_key = (checker.current_loop_storage_scope.clone(), target.to_string());
             let dispatch_slot = match &source.kind {
                 ExprKind::FunctionCall { name, .. } => name.as_str().contains("__elephc_dsp_ref_"),
                 ExprKind::StaticMethodCall { method, .. } => method.starts_with("__elephc_dsp_ref_"),
                 _ => false,
             };
-            if dispatch_slot
-                && matches!(target_ty.codegen_repr(), PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)
-            {
-                checker.typed_property_ref_locals.insert(typed_key.clone());
-                checker.typed_instance_property_ref_locals.insert(typed_key);
-            } else {
-                checker.typed_property_ref_locals.remove(&typed_key);
-                checker.typed_instance_property_ref_locals.remove(&typed_key);
-            }
+            let judged = dispatch_slot
+                && matches!(target_ty.codegen_repr(), PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool);
+            set_judged_reference_local(checker, target, judged);
             env.insert(target.to_string(), target_ty);
             checker.active_ref_params.insert(target.to_string());
             clear_callable_metadata(checker, target);
@@ -1296,18 +1268,10 @@ fn check_ref_assign_variable(
         source_ty
     };
     // The alias shares the source's cell, so a typed property's reference constraint travels with it.
-    let scope = checker.current_loop_storage_scope.clone();
-    let (source_key, target_key) = ((scope.clone(), source.to_string()), (scope, target.to_string()));
-    for set in [
-        &mut checker.typed_property_ref_locals,
-        &mut checker.typed_instance_property_ref_locals,
-    ] {
-        if set.contains(&source_key) {
-            set.insert(target_key.clone());
-        } else {
-            set.remove(&target_key);
-        }
-    }
+    let judged = checker
+        .judged_reference_locals
+        .contains(&(checker.current_loop_storage_scope.clone(), source.to_string()));
+    set_judged_reference_local(checker, target, judged);
     env.insert(target.to_string(), source_ty.clone());
     checker.active_ref_params.insert(target.to_string());
     if source_ty.is_callable_like() || is_callable_array_type(&source_ty) {
@@ -2046,32 +2010,26 @@ fn merge_local_assignment_type(
     checker
         .binding_decision_warnings
         .remove(&(span, name.to_string()));
-    // A store through a reference a declared scalar/array property holds must be judged by php's
-    // typed-reference rule at run time (`Cannot assign X to reference held by property ...`), which
-    // needs the property's cell typed: elephc cannot express that without keeping the object
-    // alive, so a store that does not fit the declared representation is refused, loudly
-    // (`elephc-mgtc` tracks the class-keyed redesign).
+    // A store through a reference a declared typed property holds is judged there at run time: php
+    // converts the value or throws, so the alias always reads a value of the declared type. A
+    // guard that narrowed the alias (`if ($r === null) { $r = []; }`) is undone by the store.
     if checker
-        .typed_property_ref_locals
+        .judged_reference_locals
         .contains(&(checker.current_loop_storage_scope.clone(), name.to_string()))
     {
-        if let Some(existing) = env.get(name) {
-            if checker.cell_store_unrepresentable(name, existing, ty) {
-                // An instance property's own cell is typed: the store is judged there at run time
-                // (php throws the TypeError), and the alias keeps the property's representation.
-                if checker
-                    .typed_instance_property_ref_locals
-                    .contains(&(checker.current_loop_storage_scope.clone(), name.to_string()))
-                {
-                    return Ok(());
+        if let Some(existing) = env.get(name).cloned() {
+            if checker.merged_assignment_type(&existing, ty).is_none()
+                || checker.cell_store_unrepresentable(name, &existing, ty)
+            {
+                let origin = checker
+                    .narrowed_local_origins
+                    .get(name)
+                    .filter(|narrowing| narrowing.view.as_ref() == Some(&existing))
+                    .map(|narrowing| narrowing.origin.clone());
+                if let Some(origin) = origin {
+                    env.insert(name.to_string(), origin);
                 }
-                return Err(CompileError::new(
-                    span,
-                    &format!(
-                        "Type error: cannot reassign ${} from {} to {}",
-                        name, existing, ty
-                    ),
-                ));
+                return Ok(());
             }
         }
     }

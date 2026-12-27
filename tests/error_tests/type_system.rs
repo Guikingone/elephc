@@ -222,10 +222,10 @@ fn test_error_string_offset_increment_decrement() {
     );
 }
 
-/// Verifies `$s[] = $v` on a string is refused with PHP's `Error` text.
+/// Verifies `$s[] = $v` on a string compiles: php raises its `Error` when the append runs.
 #[test]
 fn test_error_string_push_is_not_supported() {
-    expect_error(
+    expect_php_accepts(
         "<?php $s = \"hello\"; $s[] = \"H\";",
         "[] operator not supported for strings",
     );

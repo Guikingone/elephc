@@ -1,0 +1,37 @@
+string(1) "e"
+string(1) "e"
+int(5)
+string(1) "z"
+string(1) "e"
+string(1) "e"
+string(1) "e"
+string(1) "e"
+int(7)
+v0 v2 v4 string(3) "txt"
+NULL
+string(3) "new"
+string(6) "s1.5|4"
+array(3) {
+  [0]=>
+  string(2) "v0"
+  [1]=>
+  string(2) "v2"
+  [2]=>
+  string(2) "v4"
+}
+int(9)
+array(1) {
+  ["a"]=>
+  array(1) {
+    ["b"]=>
+    array(0) {
+    }
+  }
+}
+array(2) {
+  [0]=>
+  string(1) "x"
+  [1]=>
+  int(1)
+}
+string(3) "str"

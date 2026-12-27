@@ -1406,6 +1406,10 @@ impl SharedCodegenState {
     /// queue it on its own and the merge keeps one copy, instead of the body going serial.
     pub(super) fn request_property_guard_helper(&mut self, key: &str, label: &str, php_type: &PhpType, strict: bool) {
         self.touch_cache_keyed();
+        // A parallel pass's merged text may hold a worker's copy already, asked for by no request here.
+        if self.keyed_helper_already_merged(key) {
+            return;
+        }
         if self.property_guard_requested.insert(key.to_string()) {
             self.property_guard_pending.push(PendingPropertyGuard {
                 key: key.to_string(),
@@ -1428,6 +1432,10 @@ impl SharedCodegenState {
         scope: Option<&str>,
     ) {
         self.touch_cache_keyed();
+        // A parallel pass's merged text may hold a worker's copy already, asked for by no request here.
+        if self.keyed_helper_already_merged(key) {
+            return;
+        }
         if self.dynamic_prop_requested.insert(key.to_string()) {
             self.dynamic_prop_pending.push(PendingDynamicPropHelper {
                 key: key.to_string(),
@@ -2455,7 +2463,7 @@ mod invoker_fingerprint_tests {
     fn signatures(count: usize) -> Vec<FunctionSig> {
         (0..count)
             .map(|index| {
-                FunctionSig { decl_line: 0,
+                FunctionSig { decl_site: Default::default(),
                     params: vec![(format!("p{index}"), PhpType::Int)],
                     param_type_exprs: vec![None],
                     param_attributes: vec![Vec::new()],

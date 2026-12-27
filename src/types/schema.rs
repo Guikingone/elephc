@@ -19,8 +19,41 @@ use crate::span::Span;
 
 use super::{ExternAbiType, FunctionSig, PhpType, ScalarWidth};
 
-/// Diagnostic suffix and runtime acceptance code of a typed property's reference cell.
-pub type PropertyReferenceGuard = (String, u8);
+/// Diagnostic suffix and declared type a typed property's reference cell judges writes with.
+pub type PropertyReferenceGuard = (String, PhpType);
+
+/// Builds the guard of a property declared `declared` in `owner`, or `None` when references to it
+/// accept every value.
+fn property_reference_guard(
+    owner: &str,
+    property: &str,
+    declared: &PhpType,
+) -> Option<PropertyReferenceGuard> {
+    crate::types::param_binding::property_reference_is_judged(declared).then(|| {
+        let suffix = format!(
+            " to reference held by property {}::${} of type {}",
+            owner.trim_start_matches('\\'),
+            property,
+            crate::types::diagnostic_names::php_property_type_name(declared),
+        );
+        (suffix, declared.clone())
+    })
+}
+
+/// The typed-reference guard of the property written `class::$property`, instance or static.
+///
+/// `class` is the declaring class, so an instance name resolves to the slot that class declares.
+pub fn declared_property_reference_guard(
+    classes: &HashMap<String, ClassInfo>,
+    class: &str,
+    property: &str,
+) -> Option<PropertyReferenceGuard> {
+    let info = classes.get(class.trim_start_matches('\\'))?;
+    match info.visible_property_index(property) {
+        Some(index) => info.property_slot_reference_guard(index),
+        None => info.static_property_reference_guard(class, property),
+    }
+}
 
 /// `(slot offset, payload type, starts uninitialized, typed-reference guard)` of an owned cell.
 pub type OwnedReferenceSlot = (usize, PhpType, bool, Option<PropertyReferenceGuard>);
@@ -1214,7 +1247,7 @@ impl ClassInfo {
 
     /// The typed-reference guard php-src attaches to a reference bound to a declared property
     /// (`ZEND_REF_HAS_TYPE_SOURCES`): the diagnostic suffix naming the property and its type, and
-    /// the runtime acceptance code. `None` for an untyped slot or a type the guard cannot judge.
+    /// that type. `None` for an untyped slot or a type the guard cannot judge.
     pub fn property_slot_reference_guard(&self, index: usize) -> Option<PropertyReferenceGuard> {
         let (property, php_type) = self.properties.get(index)?;
         if !self.property_slot_is_declared(index, property) {
@@ -1222,15 +1255,48 @@ impl ClassInfo {
         }
         // A slot stored boxed keeps its declaration in `boxed_property_declared_types`.
         let php_type = self.boxed_property_declared_types.get(&index).unwrap_or(php_type);
-        let code = crate::types::param_binding::property_ref_type_code(php_type)?;
         let owner = self.property_slot_declaring_classes.get(index)?;
-        let suffix = format!(
-            " to reference held by property {}::${} of type {}",
-            owner.trim_start_matches('\\'),
-            property,
-            crate::types::diagnostic_names::php_type_name(php_type),
-        );
-        Some((suffix, code))
+        property_reference_guard(owner, property, php_type)
+    }
+
+    /// Gives `slot` boxed `Mixed` storage, keeping its declaration for the stores that judge values
+    /// (php converts or refuses what a reference bound to a typed property receives).
+    pub(crate) fn box_property_slot(&mut self, slot: usize) {
+        let (property, declared) = self.properties[slot].clone();
+        if declared != PhpType::Mixed && self.property_slot_is_declared(slot, &property) {
+            if crate::types::param_binding::property_reference_is_judged(&declared) {
+                self.boxed_property_declared_types.entry(slot).or_insert(declared.clone());
+            }
+            self.widened_property_declarations.entry(slot).or_insert(declared);
+        }
+        self.properties[slot].1 = PhpType::Mixed;
+    }
+
+    /// The class whose declaration of the property `slot` stores: for a slot a subclass hides
+    /// behind its own private one, the ancestor that declares it.
+    pub(crate) fn property_slot_declarer(&self, slot: usize) -> Option<&String> {
+        if self.property_slot_is_hidden(slot) {
+            self.property_slot_declaring_classes.get(slot)
+        } else {
+            self.property_declaring_classes.get(&self.properties.get(slot)?.0)
+        }
+    }
+
+    /// The typed-reference guard of the static property `property` this class declares or
+    /// inherits; `class_name` is the class's own name. `None` as for an instance slot.
+    pub fn static_property_reference_guard(
+        &self,
+        class_name: &str,
+        property: &str,
+    ) -> Option<PropertyReferenceGuard> {
+        if !self.declared_static_properties.contains(property) {
+            return None;
+        }
+        let owner = self
+            .static_property_declaring_classes
+            .get(property)
+            .map_or(class_name, String::as_str);
+        property_reference_guard(owner, property, self.declared_static_property_type(property)?)
     }
 
     /// Returns whether one physical property slot is a private ancestor slot that

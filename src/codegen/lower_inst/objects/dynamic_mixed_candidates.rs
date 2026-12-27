@@ -1172,7 +1172,8 @@ pub(super) fn constructor_container_descriptor(
         true,
         Some(&constructor.impl_class),
     );
-    let php_name = format!("{}::__construct", candidate.class_name);
+    // php names the class that declares the constructor, not the one being constructed.
+    let php_name = format!("{}::__construct", constructor.impl_class);
     let descriptor_label = callable_descriptor::static_descriptor_with_optional_invoker_meta(
         ctx.data,
         &entry_label,

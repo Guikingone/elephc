@@ -1000,7 +1000,7 @@ mod tests {
             by_ref: true,
             variadic: false,
         });
-        function.signature = Some(FunctionSig { decl_line: 0,
+        function.signature = Some(FunctionSig { decl_site: Default::default(),
             params: vec![("value".to_string(), PhpType::Mixed)],
             param_type_exprs: vec![Some(TypeExpr::Named(
                 crate::names::Name::unqualified("ReferenceValue"),

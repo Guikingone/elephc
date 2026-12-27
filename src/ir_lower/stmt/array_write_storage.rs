@@ -178,6 +178,26 @@ fn boxed_local_array_flow(ctx: &LoweringContext<'_, '_>, name: &str, span: Span)
     }
 }
 
+/// Boxes a local that holds a raw scalar before an element write or append selects its writer.
+///
+/// The write either throws (a number, `true`) or replaces the scalar by an array (`null`,
+/// `false`), so the local needs storage that can hold both; the runtime writer decides.
+pub(super) fn box_scalar_local_for_array_write(ctx: &mut LoweringContext<'_, '_>, array: &str, span: Span) {
+    if !ctx.has_local_slot(array)
+        || ctx.is_ref_bound_local(array)
+        || crate::globals_array::is_alias(array)
+        || !matches!(
+            ctx.local_type(array).codegen_repr(),
+            PhpType::Bool | PhpType::Int | PhpType::Float | PhpType::TaggedScalar
+        )
+    {
+        return;
+    }
+    let scalar = ctx.load_local(array, Some(span));
+    let boxed = ctx.box_value_as_mixed(scalar, PhpType::Mixed, Some(span));
+    ctx.store_local(array, boxed, PhpType::Mixed, Some(span));
+}
+
 /// Lowers `$array[] = value`.
 pub(super) fn lower_array_push(ctx: &mut LoweringContext<'_, '_>, array: &str, value: &Expr, span: Span) {
     if super::native_reference_mutations::lower(ctx, array, span,
@@ -195,6 +215,7 @@ fn lower_array_push_inner(ctx: &mut LoweringContext<'_, '_>, array: &str, value:
     if ctx.builder.insertion_block_is_terminated() {
         return;
     }
+    box_scalar_local_for_array_write(ctx, array, span);
     // PHP selects the current append target after RHS effects, including reference writes.
     // Loading here also gives the ordinary parent guards the RHS-updated storage type.
     // Append's final-storage normalization mutates a bound box directly. Other indexed

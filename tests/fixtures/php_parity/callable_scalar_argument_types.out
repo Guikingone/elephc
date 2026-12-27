@@ -1,0 +1,51 @@
+m0vu m0vu TypeError V::vu(): Argument #1 ($q) must be of type string|int, null given, called in F on line 6 3
+m0fs m0fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, null given, called in F on line 6 3
+m0ff m0ff TypeError V::ff(): Argument #1 ($q) must be of type array|float, null given, called in F on line 6 3
+m0ib NULL
+m0s m0s TypeError V::s(): Argument #1 ($q) must be of type array|string, null given, called in F on line 6 3
+m1vu 'zz'
+m1fs 'zz'
+m1ff m1ff TypeError V::ff(): Argument #1 ($q) must be of type array|float, string given, called in F on line 6 3
+m1ib m1ib TypeError V::ib(): Argument #1 ($q) must be of type array|int|null, string given, called in F on line 6 3
+m1s 'zz'
+m2vu '12'
+m2fs '12'
+m2ff m2ff TypeError V::ff(): Argument #1 ($q) must be of type array|float, string given, called in F on line 6 3
+m2ib m2ib TypeError V::ib(): Argument #1 ($q) must be of type array|int|null, string given, called in F on line 6 3
+m2s '12'
+m3vu m3vu TypeError V::vu(): Argument #1 ($q) must be of type string|int, float given, called in F on line 6 3
+m3fs 4.0
+m3ff 4.0
+m3ib m3ib TypeError V::ib(): Argument #1 ($q) must be of type array|int|null, float given, called in F on line 6 3
+m3s m3s TypeError V::s(): Argument #1 ($q) must be of type array|string, float given, called in F on line 6 3
+m4vu m4vu TypeError V::vu(): Argument #1 ($q) must be of type string|int, float given, called in F on line 6 3
+m4fs 4.5
+m4ff 4.5
+m4ib m4ib TypeError V::ib(): Argument #1 ($q) must be of type array|int|null, float given, called in F on line 6 3
+m4s m4s TypeError V::s(): Argument #1 ($q) must be of type array|string, float given, called in F on line 6 3
+m5vu m5vu TypeError V::vu(): Argument #1 ($q) must be of type string|int, array given, called in F on line 6 3
+m5fs m5fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, array given, called in F on line 6 3
+m5ff array (
+  0 => 1,
+)
+m5ib array (
+  0 => 1,
+)
+m5s array (
+  0 => 1,
+)
+m6vu m6vu TypeError V::vu(): Argument #1 ($q) must be of type string|int, true given, called in F on line 6 3
+m6fs m6fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, true given, called in F on line 6 3
+m6ff m6ff TypeError V::ff(): Argument #1 ($q) must be of type array|float, true given, called in F on line 6 3
+m6ib m6ib TypeError V::ib(): Argument #1 ($q) must be of type array|int|null, true given, called in F on line 6 3
+m6s m6s TypeError V::s(): Argument #1 ($q) must be of type array|string, true given, called in F on line 6 3
+m7vu m7vu TypeError V::vu(): Argument #1 ($q) must be of type string|int, S given, called in F on line 6 3
+m7fs m7fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, S given, called in F on line 6 3
+m7ff m7ff TypeError V::ff(): Argument #1 ($q) must be of type array|float, S given, called in F on line 6 3
+m7ib m7ib TypeError V::ib(): Argument #1 ($q) must be of type array|int|null, S given, called in F on line 6 3
+m7s m7s TypeError V::s(): Argument #1 ($q) must be of type array|string, S given, called in F on line 6 3
+m8vu 9
+m8fs 9.0
+m8ff 9.0
+m8ib 9
+m8s m8s TypeError V::s(): Argument #1 ($q) must be of type array|string, int given, called in F on line 6 3

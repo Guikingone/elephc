@@ -179,32 +179,49 @@ pub(super) fn lower_store_static_property(
     let eval_done_label =
         emit_eval_native_frame_static_property_set_if_needed(ctx, inst, value, &slot)?;
     guard_static_object_store(ctx, value, &slot)?;
-    // A boxed value stored into a DECLARED slot meets php's weak-mode typed-property rules
-    // (coerce, or TypeError) in the shared out-of-line guard the instance stores use.
-    let weak_done_label = if slot.is_declared
-        && matches!(value_ty.codegen_repr(), PhpType::Mixed)
-        && !matches!(slot.declared_type.codegen_repr(), PhpType::Mixed)
+    let strict = assignment_is_strict(ctx, inst, 1);
+    // Only a boxed value can still owe php's lossy-conversion deprecation at the store.
+    if slot.is_declared && !strict && value_ty.codegen_repr() == PhpType::Mixed
+        && declares_int(&slot.declared_type)
     {
-        objects::emit_static_slot_weak_guard(ctx, value, &slot.declaring_class, &slot.property, &slot.declared_type)?
-    } else {
-        None
-    };
-    // A boxed typed static stores the declared type's value in a Mixed cell: the value is
-    // materialized and coerced in the declared representation (guard arms included) and boxed once.
-    let boxed_declared = slot.is_declared
-        && slot.php_type.codegen_repr() == PhpType::Mixed
-        && matches!(
-            slot.declared_type.codegen_repr(),
-            PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool
-        );
-    let materialize_ty = if boxed_declared { &slot.declared_type } else { &slot.php_type };
-    load_static_property_store_value_to_result(ctx, value, materialize_ty, !release_previous)?;
-    if let Some(done_label) = weak_done_label {
-        ctx.emitter.label(&done_label);
+        super::core_builtins::publish_warning_site(ctx, inst)?;
     }
-    if boxed_declared {
-        emit_box_current_value_as_mixed(ctx.emitter, &slot.declared_type.codegen_repr());
+    // `static::$p` over a redeclaring subclass: php names the CALLED class's declaration in a
+    // refusal, so the slot is picked before the value is judged.
+    let judged = slot.is_declared && value_ty.codegen_repr() == PhpType::Mixed
+        && slot.declared_type != PhpType::Mixed;
+    if judged && slot.late_bound && !slot.branches.is_empty() {
+        let class_id_reg = class_id_work_reg(ctx.emitter);
+        if emit_called_class_id_to_reg(ctx, class_id_reg)? {
+            let done = ctx.next_label("static_prop_judged_store_done");
+            let mut labels = Vec::new();
+            for branch in &slot.branches {
+                let label = ctx.next_label("static_prop_judged_store_branch");
+                emit_branch_if_class_id_matches(ctx, class_id_reg, branch.class_id, &label);
+                labels.push((label, branch));
+            }
+            load_guarded_static_store_value(ctx, value, &slot, strict, !release_previous)?;
+            emit_direct_store_static_property_result(ctx, inst, &slot, release_previous, transfer_owner)?;
+            abi::emit_jump(ctx.emitter, &done);
+            for (label, branch) in labels {
+                ctx.emitter.label(&label);
+                if branch.private_inaccessible {
+                    emit_private_static_property_access_fatal(ctx);
+                    continue;
+                }
+                let branch_slot = branch_static_property_slot(ctx, &slot, branch);
+                load_guarded_static_store_value(ctx, value, &branch_slot, strict, !release_previous)?;
+                emit_direct_store_static_property_result(ctx, inst, &branch_slot, release_previous, transfer_owner)?;
+                abi::emit_jump(ctx.emitter, &done);
+            }
+            ctx.emitter.label(&done);
+            if let Some(done_label) = eval_done_label {
+                ctx.emitter.label(&done_label);
+            }
+            return Ok(());
+        }
     }
+    load_guarded_static_store_value(ctx, value, &slot, strict, !release_previous)?;
     if slot.late_bound && !slot.branches.is_empty() {
         let class_id_reg = class_id_work_reg(ctx.emitter);
         if emit_called_class_id_to_reg(ctx, class_id_reg)? {
@@ -218,6 +235,67 @@ pub(super) fn lower_store_static_property(
     emit_direct_store_static_property_result(ctx, inst, &slot, release_previous, transfer_owner)?;
     if let Some(done_label) = eval_done_label {
         ctx.emitter.label(&done_label);
+    }
+    Ok(())
+}
+
+/// Whether the assignment-site `strict_types` operand at `index` is the constant `true`.
+fn assignment_is_strict(ctx: &FunctionContext<'_>, inst: &Instruction, index: usize) -> bool {
+    inst.operands.get(index)
+        .and_then(|operand| ctx.function.value(*operand))
+        .and_then(|value| match value.def {
+            ValueDef::Instruction { inst, .. } => ctx.function.instruction(inst),
+            _ => None,
+        })
+        .is_some_and(|def| def.op == Op::ConstBool && def.immediate == Some(Immediate::Bool(true)))
+}
+
+/// Whether a declared type converts a float or numeric string to `int`.
+fn declares_int(declared: &PhpType) -> bool {
+    match declared {
+        PhpType::Int | PhpType::TaggedScalar => true,
+        PhpType::Union(members) => members.iter().any(declares_int),
+        _ => false,
+    }
+}
+
+/// Judges a value against a static slot's declaration and materializes the slot's own owner of it
+/// in the result registers.
+///
+/// A boxed value stored into a DECLARED slot meets php's typed-property rules (convert, or throw
+/// `TypeError`) in the shared out-of-line guard the instance stores use.
+fn load_guarded_static_store_value(
+    ctx: &mut FunctionContext<'_>,
+    value: ValueId,
+    slot: &StaticPropertySlot,
+    strict: bool,
+    slot_already_owns: bool,
+) -> Result<()> {
+    let done_label = if slot.is_declared
+        && matches!(ctx.value_php_type(value)?.codegen_repr(), PhpType::Mixed)
+        && slot.declared_type != PhpType::Mixed
+    {
+        objects::emit_static_slot_weak_guard(
+            ctx, value, &slot.declaring_class, &slot.property, &slot.declared_type, strict,
+        )?
+    } else {
+        None
+    };
+    // A boxed typed static stores the declared type's value in a Mixed cell: the value is
+    // materialized and coerced in the declared representation (guard arms included) and boxed once.
+    let boxed_declared = slot.is_declared
+        && slot.php_type.codegen_repr() == PhpType::Mixed
+        && matches!(
+            slot.declared_type.codegen_repr(),
+            PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool
+        );
+    let materialize_ty = if boxed_declared { &slot.declared_type } else { &slot.php_type };
+    load_static_property_store_value_to_result(ctx, value, materialize_ty, slot_already_owns)?;
+    if let Some(done_label) = done_label {
+        ctx.emitter.label(&done_label);
+    }
+    if boxed_declared {
+        emit_box_current_value_as_mixed(ctx.emitter, &slot.declared_type.codegen_repr());
     }
     Ok(())
 }
@@ -272,12 +350,13 @@ pub(super) fn lower_store_dynamic_static_property(
         static_property_label(ctx, inst)?.trim_start_matches('\\'),
         inst,
     )?;
+    let strict = assignment_is_strict(ctx, inst, 2);
     dispatch_dynamic_static_property(ctx, inst, |ctx, slot| {
         if ensure_static_property_value_supported(slot, &value_ty, inst).is_err() {
             emit_dynamic_static_property_type_mismatch_fatal(ctx, &class_name, &slot.property);
             return Ok(());
         }
-        load_static_property_store_value_to_result(ctx, value, &slot.php_type, !release_previous)?;
+        load_guarded_static_store_value(ctx, value, slot, strict, !release_previous)?;
         // A runtime-named store has no frame slot recorded for an in-flight owner to move through.
         emit_direct_store_static_property_result(ctx, inst, slot, release_previous, None)?;
         Ok(())
@@ -652,7 +731,7 @@ fn guard_static_object_store(
 /// Names the property owner selected for a rejected null static-property write.
 fn static_object_null_message(slot: &StaticPropertySlot) -> String {
     format!("Cannot assign null to property {}::${} of type {}", slot.declaring_class, slot.property,
-        crate::types::diagnostic_names::php_type_name(&slot.php_type))
+        crate::types::diagnostic_names::php_property_type_name(&slot.php_type))
 }
 
 /// Returns true when a store writes back the same static slot it just loaded.
@@ -1581,7 +1660,8 @@ fn load_static_property_store_value_to_result(
                 objects::release_adopted_mixed_source(ctx, value, &PhpType::Object(String::new()))?;
             }
             PhpType::Callable => {
-                property_values::emit_mixed_callable_for_property_store(ctx)
+                property_values::emit_mixed_callable_for_property_store(ctx);
+                objects::release_adopted_mixed_source(ctx, value, &PhpType::Callable)?;
             }
             PhpType::Array(_) | PhpType::AssocArray { .. } => {
                 property_values::emit_mixed_array_for_property_store(ctx, slot_ty)

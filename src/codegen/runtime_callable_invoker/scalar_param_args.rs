@@ -55,7 +55,7 @@ pub(super) struct ScalarParameter {
 
 /// Returns the scalar parameter `index` a guarded invoker checks, if any.
 pub(super) fn select(sig: &FunctionSig, index: usize) -> Option<ScalarParameter> {
-    let declared = crate::types::param_binding::runtime_scalar_guard_param(sig, index)?;
+    let declared = crate::types::param_binding::invoker_scalar_guard_param(sig, index)?;
     Some(ScalarParameter { index, name: sig.params[index].0.clone(), declared: declared.clone() })
 }
 
@@ -83,22 +83,9 @@ pub(super) fn emit_guard(
     let strict = ctx.next_label("scalar_param_strict");
     let accept = ctx.next_label("scalar_param_accept");
     let refuse = ctx.next_label("scalar_param_refuse");
-    let scratch = abi::symbol_scratch_reg(emitter);
     // -- keep the borrowed argument cell and select the caller's strictness --
     abi::emit_push_reg(emitter, result);
-    abi::load_at_offset(emitter, scratch, INVOKER_SCOPE_OFFSET);
-    match emitter.target.arch {
-        Arch::AArch64 => {
-            emitter.instruction(&format!("asr {scratch}, {scratch}, #2"));      // recover the weak/strict scope from the encoded profile
-            emitter.instruction(&format!("cmn {scratch}, #2"));                 // strict callers pass -2 or -class_id-3
-            emitter.instruction(&format!("b.le {strict}"));                     // a profile at or below -2 checks strictly
-        }
-        Arch::X86_64 => {
-            emitter.instruction(&format!("sar {scratch}, 2"));                  // recover the weak/strict scope from the encoded profile
-            emitter.instruction(&format!("cmp {scratch}, -2"));                 // strict callers pass -2 or -class_id-3
-            emitter.instruction(&format!("jle {strict}"));                      // a profile at or below -2 checks strictly
-        }
-    }
+    emit_branch_if_strict_caller(emitter, &strict);
     let converted = match parameter.declared {
         PhpType::Int | PhpType::Float => {
             emit_numeric(emitter, parameter, &strict, &accept, &refuse);
@@ -124,9 +111,28 @@ pub(super) fn emit_guard(
     converted.map(|ty| (ty, false))
 }
 
+/// Branches to `strict` when the caller's profile word selects `strict_types=1`; clobbers only the
+/// symbol scratch register.
+pub(super) fn emit_branch_if_strict_caller(emitter: &mut Emitter, strict: &str) {
+    let scratch = abi::symbol_scratch_reg(emitter);
+    abi::load_at_offset(emitter, scratch, INVOKER_SCOPE_OFFSET);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("asr {scratch}, {scratch}, #2"));      // recover the weak/strict scope from the encoded profile
+            emitter.instruction(&format!("cmn {scratch}, #2"));                 // strict callers pass -2 or -class_id-3
+            emitter.instruction(&format!("b.le {strict}"));                     // a profile at or below -2 checks strictly
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("sar {scratch}, 2"));                  // recover the weak/strict scope from the encoded profile
+            emitter.instruction(&format!("cmp {scratch}, -2"));                 // strict callers pass -2 or -class_id-3
+            emitter.instruction(&format!("jle {strict}"));                      // a profile at or below -2 checks strictly
+        }
+    }
+}
+
 /// Returns the single scalar member of a nullable scalar union (`?float`, `?int`, `?string`,
 /// `?bool`), or `None` for an exact type or a multi-member scalar union.
-fn nullable_scalar_member(declared: &PhpType) -> Option<PhpType> {
+pub(super) fn nullable_scalar_member(declared: &PhpType) -> Option<PhpType> {
     let PhpType::Union(members) = declared else { return None; };
     let mut scalar = None;
     let mut nullable = false;
@@ -173,22 +179,9 @@ fn emit_nullable_guard(
     let refuse = ctx.next_label("scalar_param_refuse");
     let null_value = ctx.next_label("nullable_scalar_null");
     let convert_string = ctx.next_label("nullable_scalar_string");
-    let scratch = abi::symbol_scratch_reg(emitter);
     // -- keep the borrowed argument cell and select the caller's strictness --
     abi::emit_push_reg(emitter, result);
-    abi::load_at_offset(emitter, scratch, INVOKER_SCOPE_OFFSET);
-    match emitter.target.arch {
-        Arch::AArch64 => {
-            emitter.instruction(&format!("asr {scratch}, {scratch}, #2"));      // recover the weak/strict scope from the encoded profile
-            emitter.instruction(&format!("cmn {scratch}, #2"));                 // strict callers pass -2 or -class_id-3
-            emitter.instruction(&format!("b.le {strict}"));                     // a profile at or below -2 checks strictly
-        }
-        Arch::X86_64 => {
-            emitter.instruction(&format!("sar {scratch}, 2"));                  // recover the weak/strict scope from the encoded profile
-            emitter.instruction(&format!("cmp {scratch}, -2"));                 // strict callers pass -2 or -class_id-3
-            emitter.instruction(&format!("jle {strict}"));                      // a profile at or below -2 checks strictly
-        }
-    }
+    emit_branch_if_strict_caller(emitter, &strict);
     // -- coercive path: null stays null, everything else follows PHP's weak scalar rules --
     abi::emit_load_temporary_stack_slot(emitter, result, 0);
     abi::emit_call_label(emitter, "__rt_mixed_unbox");

@@ -387,13 +387,11 @@ pub enum Immediate {
     /// A hidden property-reference cell plus its typed-reference diagnostic metadata.
     ///
     /// `first` is the promoted temporary, `second` its managed-cell owner, and
-    /// `suffix_and_type` packs the 28-bit static diagnostic suffix below the four-bit
-    /// acceptance code selected by the property's declared type. The packing keeps this
-    /// immediate at three words so `Instruction` stays within its stack budget.
+    /// `property` names the property (`C::$p`) whose declared type judges writes through the cell.
     PropertyRefCell {
         first: LocalSlotId,
         second: LocalSlotId,
-        suffix_and_type: u32,
+        property: DataId,
     },
     GlobalName(DataId),
     FunctionRef(FunctionId),
@@ -461,44 +459,20 @@ pub enum Immediate {
 }
 
 impl Immediate {
-    /// Builds the packed immediate for a typed-property reference promotion.
-    pub fn property_ref_cell(
-        first: LocalSlotId,
-        second: LocalSlotId,
-        suffix: DataId,
-        type_code: u8,
-    ) -> Self {
-        debug_assert!(type_code < 16, "typed-property acceptance code must fit four bits");
-        debug_assert!(suffix.as_raw() < (1 << 28), "property diagnostic data id exceeds 28 bits");
-        Immediate::PropertyRefCell {
-            first,
-            second,
-            suffix_and_type: suffix.as_raw() | (u32::from(type_code) << 28),
-        }
+    /// Builds the immediate for a typed-property reference promotion.
+    pub fn property_ref_cell(first: LocalSlotId, second: LocalSlotId, property: DataId) -> Self {
+        Immediate::PropertyRefCell { first, second, property }
     }
 
-    /// Returns the slot pair, diagnostic suffix and acceptance code of a property promotion.
-    pub(crate) fn property_ref_cell_parts(
-        &self,
-    ) -> Option<(LocalSlotId, LocalSlotId, DataId, u8)> {
-        let Immediate::PropertyRefCell {
-            first,
-            second,
-            suffix_and_type,
-        } = self
-        else {
-            return None;
-        };
-        Some((
-            *first,
-            *second,
-            DataId::from_raw(*suffix_and_type & ((1 << 28) - 1)),
-            (*suffix_and_type >> 28) as u8,
-        ))
+    /// Returns the slot pair and the property name of a property promotion.
+    pub(crate) fn property_ref_cell_parts(&self) -> Option<(LocalSlotId, LocalSlotId, DataId)> {
+        match self {
+            Immediate::PropertyRefCell { first, second, property } => Some((*first, *second, *property)),
+            _ => None,
+        }
     }
 }
 
-/// Value-semantic metadata for `Op::IterStart`.
 /// Value-semantic metadata for `Op::IterStart`.
 ///
 /// `state` is the addressable local that owns the iterator's cursor and private relocation
@@ -2219,6 +2193,7 @@ impl Op {
             | TryPopHandler => E::WRITES_GLOBAL,
             StoreDynamicStaticProperty => {
                 E::WRITES_HEAP | E::READS_HEAP | E::MAY_FATAL | E::REFCOUNT_OP
+                    | E::MAY_THROW | E::MAY_WARN
             }
             IncludeOnceGuard => E::READS_GLOBAL | E::WRITES_GLOBAL,
             IncludeFrameEnter | IncludeFrameExit => E::READS_GLOBAL | E::WRITES_GLOBAL,

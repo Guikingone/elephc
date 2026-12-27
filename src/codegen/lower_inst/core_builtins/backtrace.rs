@@ -1486,6 +1486,10 @@ fn frame_function_parts(ctx: &FunctionContext<'_>) -> (Option<String>, String, &
                 let (class, method) = (label[..at].trim_start_matches('\\'), &label[at + 2..]);
                 let is_static = ctx.module.class_infos.get(class).is_some_and(|info| {
                     info.static_methods.contains_key(&crate::names::php_symbol_key(method))
+                }) || ctx.module.closures.iter().any(|closure| {
+                    method.starts_with("{closure:")
+                        && closure.display_name.as_deref() == Some(method)
+                        && closure_call_type(closure) == "::"
                 });
                 return (Some(class.to_string()), method.to_string(), if is_static { "::" } else { "->" });
             }
@@ -1499,10 +1503,10 @@ fn frame_function_parts(ctx: &FunctionContext<'_>) -> (Option<String>, String, &
             .map(|class| class.trim_start_matches('\\').to_string());
         let call_type = if class.is_none() {
             ""
-        } else if ctx.local_slot_by_name("this").is_some() || !ctx.function.flags.closure_without_this {
+        } else if ctx.local_slot_by_name("this").is_some() {
             "->"
         } else {
-            "::"
+            closure_call_type(ctx.function)
         };
         return (class, label.clone(), call_type);
     }
@@ -1531,6 +1535,13 @@ fn frame_function_parts(ctx: &FunctionContext<'_>) -> (Option<String>, String, &
         ),
         None => (None, public_function_name(ctx), ""),
     }
+}
+
+/// The call type php prints for a closure declared in a class: `->` when `$this` is bound to it.
+///
+/// Read from the flags alone: another function's body may already be released by its emission.
+pub(in crate::codegen::lower_inst) fn closure_call_type(closure: &crate::ir::Function) -> &'static str {
+    if closure.flags.closure_without_this { "::" } else { "->" }
 }
 
 /// Splits the label of a closure declared in a method, `{closure:C::m():line}`, into `C` and `m`.

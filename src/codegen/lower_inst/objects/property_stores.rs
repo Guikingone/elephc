@@ -430,19 +430,17 @@ pub(super) fn emit_reference_property_write(
         // A reference property that aliases a typed property's own cell (`$this->r = &$x` over a
         // `?int` parameter bound to `int $n`) writes a boxed value into a cell that holds the
         // typed property's representation. php checks the write against every type source of the
-        // reference, so the guard sees the boxed source first: it is a no-op unless the cell
-        // carries a typed-property rule, and raises php's TypeError for a source the rule refuses
-        // (`null` into an `int` property) instead of storing it as raw payload.
+        // reference, so the boxed source is submitted first: any cell without a typed-property
+        // rule answers it back, a typed one converts it or raises php's TypeError (`null` into an
+        // `int` property) instead of storing it as raw payload.
         let result = abi::int_result_reg(ctx.emitter);
-        abi::emit_push_reg(ctx.emitter, result);
         abi::emit_push_reg(ctx.emitter, pointer_reg);
         abi::emit_push_reg(ctx.emitter, base_reg);
         abi::emit_reg_move(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1), result);
         abi::emit_reg_move(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), pointer_reg);
-        abi::emit_call_label(ctx.emitter, "__rt_property_reference_store_guard");
+        abi::emit_call_label(ctx.emitter, "__rt_reference_store_admit");
         abi::emit_pop_reg(ctx.emitter, base_reg);
         abi::emit_pop_reg(ctx.emitter, pointer_reg);
-        abi::emit_pop_reg(ctx.emitter, result);
     }
     publish_reference_cell_result_then_release_previous(
         ctx,
@@ -548,11 +546,9 @@ fn emit_tagged_null_reference_guard(ctx: &mut FunctionContext<'_>, pointer_reg: 
         }
     }
     abi::emit_call_label(ctx.emitter, "__rt_mixed_from_value");
-    abi::emit_push_reg(ctx.emitter, result);
     abi::emit_reg_move(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1), result);
-    abi::emit_load_from_address(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), if ctx.emitter.target.arch == Arch::AArch64 { "sp" } else { "rsp" }, 16);
-    abi::emit_call_label(ctx.emitter, "__rt_property_reference_store_guard");
-    abi::emit_pop_reg(ctx.emitter, result);
+    abi::emit_load_from_address(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), if ctx.emitter.target.arch == Arch::AArch64 { "sp" } else { "rsp" }, 0);
+    abi::emit_call_label(ctx.emitter, "__rt_reference_store_admit");
     abi::emit_call_label(ctx.emitter, "__rt_decref_mixed");
     abi::emit_pop_reg(ctx.emitter, pointer_reg);
     abi::emit_pop_reg(ctx.emitter, tag);

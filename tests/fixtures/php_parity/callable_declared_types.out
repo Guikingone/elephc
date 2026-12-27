@@ -1,0 +1,618 @@
+m0va m0va TypeError V::va(): Argument #1 must be of type array, null given, called in F on line 13 5
+C0va C0va TypeError V::va(): Argument #1 must be of type array, null given, called in F on line 15 5
+m0vd m0vd TypeError V::vd(): Argument #1 must be of type Shape, null given, called in F on line 13 5
+C0vd C0vd TypeError V::vd(): Argument #1 must be of type Shape, null given, called in F on line 15 5
+m0vu m0vu TypeError V::vu(): Argument #1 must be of type string|int, null given, called in F on line 13 5
+C0vu C0vu TypeError V::vu(): Argument #1 must be of type string|int, null given, called in F on line 15 5
+m0vc m0vc TypeError V::vc(): Argument #1 must be of type callable, null given, called in F on line 13 6
+C0vc C0vc TypeError V::vc(): Argument #1 must be of type callable, null given, called in F on line 15 6
+m0vo m0vo TypeError V::vo(): Argument #1 must be of type object, null given, called in F on line 13 6
+C0vo C0vo TypeError V::vo(): Argument #1 must be of type object, null given, called in F on line 15 6
+m0sh m0sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, null given, called in F on line 13 7
+C0sh C0sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, null given, called in F on line 15 7
+m0un 1
+C0un 1
+m0cs m0cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, null given, called in F on line 13 7
+C0cs C0cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, null given, called in F on line 15 7
+m0nc true
+C0nc true
+m0fs m0fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, null given, called in F on line 13 8
+C0fs C0fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, null given, called in F on line 15 8
+m0ib m0ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, null given, called in F on line 13 8
+C0ib C0ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, null given, called in F on line 15 8
+m0fa m0fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, null given, called in F on line 13 8
+C0fa C0fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, null given, called in F on line 15 8
+m0cl m0cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, null given, called in F on line 13 9
+C0cl C0cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, null given, called in F on line 15 9
+m0it 1
+C0it 1
+m0ns null
+C0ns null
+m0se m0se TypeError V::se(): Argument #1 ($q) must be of type V, null given, called in F on line 13 10
+C0se C0se TypeError V::se(): Argument #1 ($q) must be of type V, null given, called in F on line 15 10
+20 20 TypeError V::va(): Argument #2 must be of type array, null given, called in F on line 14 5
+m1va m1va TypeError V::va(): Argument #1 must be of type array, string given, called in F on line 13 5
+C1va C1va TypeError V::va(): Argument #1 must be of type array, string given, called in F on line 15 5
+m1vd m1vd TypeError V::vd(): Argument #1 must be of type Shape, string given, called in F on line 13 5
+C1vd C1vd TypeError V::vd(): Argument #1 must be of type Shape, string given, called in F on line 15 5
+m1vu ["zz"]
+C1vu ["zz"]
+m1vc m1vc TypeError V::vc(): Argument #1 must be of type callable, string given, called in F on line 13 6
+C1vc C1vc TypeError V::vc(): Argument #1 must be of type callable, string given, called in F on line 15 6
+m1vo m1vo TypeError V::vo(): Argument #1 must be of type object, string given, called in F on line 13 6
+C1vo C1vo TypeError V::vo(): Argument #1 must be of type object, string given, called in F on line 15 6
+m1sh m1sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, string given, called in F on line 13 7
+C1sh C1sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, string given, called in F on line 15 7
+m1un m1un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, string given, called in F on line 13 7
+C1un C1un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, string given, called in F on line 15 7
+m1cs 1
+C1cs 1
+m1nc m1nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, string given, called in F on line 13 8
+C1nc C1nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, string given, called in F on line 15 8
+m1fs "zz"
+C1fs "zz"
+m1ib true
+C1ib true
+m1fa m1fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, string given, called in F on line 13 8
+C1fa C1fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, string given, called in F on line 15 8
+m1cl m1cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, string given, called in F on line 13 9
+C1cl C1cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, string given, called in F on line 15 9
+m1it m1it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, string given, called in F on line 13 9
+C1it C1it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, string given, called in F on line 15 9
+m1ns "zz"
+C1ns "zz"
+m1se m1se TypeError V::se(): Argument #1 ($q) must be of type V, string given, called in F on line 13 10
+C1se C1se TypeError V::se(): Argument #1 ($q) must be of type V, string given, called in F on line 15 10
+21 21 TypeError V::va(): Argument #2 must be of type array, string given, called in F on line 14 5
+m2va m2va TypeError V::va(): Argument #1 must be of type array, string given, called in F on line 13 5
+C2va C2va TypeError V::va(): Argument #1 must be of type array, string given, called in F on line 15 5
+m2vd m2vd TypeError V::vd(): Argument #1 must be of type Shape, string given, called in F on line 13 5
+C2vd C2vd TypeError V::vd(): Argument #1 must be of type Shape, string given, called in F on line 15 5
+m2vu ["12"]
+C2vu ["12"]
+m2vc m2vc TypeError V::vc(): Argument #1 must be of type callable, string given, called in F on line 13 6
+C2vc C2vc TypeError V::vc(): Argument #1 must be of type callable, string given, called in F on line 15 6
+m2vo m2vo TypeError V::vo(): Argument #1 must be of type object, string given, called in F on line 13 6
+C2vo C2vo TypeError V::vo(): Argument #1 must be of type object, string given, called in F on line 15 6
+m2sh m2sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, string given, called in F on line 13 7
+C2sh C2sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, string given, called in F on line 15 7
+m2un m2un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, string given, called in F on line 13 7
+C2un C2un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, string given, called in F on line 15 7
+m2cs 1
+C2cs 1
+m2nc m2nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, string given, called in F on line 13 8
+C2nc C2nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, string given, called in F on line 15 8
+m2fs "12"
+C2fs "12"
+m2ib 12
+C2ib 12
+m2fa 12
+C2fa 12
+m2cl m2cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, string given, called in F on line 13 9
+C2cl C2cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, string given, called in F on line 15 9
+m2it m2it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, string given, called in F on line 13 9
+C2it C2it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, string given, called in F on line 15 9
+m2ns "12"
+C2ns "12"
+m2se m2se TypeError V::se(): Argument #1 ($q) must be of type V, string given, called in F on line 13 10
+C2se C2se TypeError V::se(): Argument #1 ($q) must be of type V, string given, called in F on line 15 10
+22 22 TypeError V::va(): Argument #2 must be of type array, string given, called in F on line 14 5
+m3va m3va TypeError V::va(): Argument #1 must be of type array, string given, called in F on line 13 5
+C3va C3va TypeError V::va(): Argument #1 must be of type array, string given, called in F on line 15 5
+m3vd m3vd TypeError V::vd(): Argument #1 must be of type Shape, string given, called in F on line 13 5
+C3vd C3vd TypeError V::vd(): Argument #1 must be of type Shape, string given, called in F on line 15 5
+m3vu ["1.5"]
+C3vu ["1.5"]
+m3vc m3vc TypeError V::vc(): Argument #1 must be of type callable, string given, called in F on line 13 6
+C3vc C3vc TypeError V::vc(): Argument #1 must be of type callable, string given, called in F on line 15 6
+m3vo m3vo TypeError V::vo(): Argument #1 must be of type object, string given, called in F on line 13 6
+C3vo C3vo TypeError V::vo(): Argument #1 must be of type object, string given, called in F on line 15 6
+m3sh m3sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, string given, called in F on line 13 7
+C3sh C3sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, string given, called in F on line 15 7
+m3un m3un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, string given, called in F on line 13 7
+C3un C3un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, string given, called in F on line 15 7
+m3cs 1
+C3cs 1
+m3nc m3nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, string given, called in F on line 13 8
+C3nc C3nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, string given, called in F on line 15 8
+m3fs "1.5"
+C3fs "1.5"
+m3ib 1
+C3ib 1
+m3fa 1
+C3fa 1
+m3cl m3cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, string given, called in F on line 13 9
+C3cl C3cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, string given, called in F on line 15 9
+m3it m3it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, string given, called in F on line 13 9
+C3it C3it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, string given, called in F on line 15 9
+m3ns "1.5"
+C3ns "1.5"
+m3se m3se TypeError V::se(): Argument #1 ($q) must be of type V, string given, called in F on line 13 10
+C3se C3se TypeError V::se(): Argument #1 ($q) must be of type V, string given, called in F on line 15 10
+23 23 TypeError V::va(): Argument #2 must be of type array, string given, called in F on line 14 5
+m4va m4va TypeError V::va(): Argument #1 must be of type array, float given, called in F on line 13 5
+C4va C4va TypeError V::va(): Argument #1 must be of type array, float given, called in F on line 15 5
+m4vd m4vd TypeError V::vd(): Argument #1 must be of type Shape, float given, called in F on line 13 5
+C4vd C4vd TypeError V::vd(): Argument #1 must be of type Shape, float given, called in F on line 15 5
+m4vu [4]
+C4vu [4]
+m4vc m4vc TypeError V::vc(): Argument #1 must be of type callable, float given, called in F on line 13 6
+C4vc C4vc TypeError V::vc(): Argument #1 must be of type callable, float given, called in F on line 15 6
+m4vo m4vo TypeError V::vo(): Argument #1 must be of type object, float given, called in F on line 13 6
+C4vo C4vo TypeError V::vo(): Argument #1 must be of type object, float given, called in F on line 15 6
+m4sh m4sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, float given, called in F on line 13 7
+C4sh C4sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, float given, called in F on line 15 7
+m4un m4un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, float given, called in F on line 13 7
+C4un C4un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, float given, called in F on line 15 7
+m4cs 1
+C4cs 1
+m4nc m4nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, float given, called in F on line 13 8
+C4nc C4nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, float given, called in F on line 15 8
+m4fs 4
+C4fs 4
+m4ib 4
+C4ib 4
+m4fa 4
+C4fa 4
+m4cl m4cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, float given, called in F on line 13 9
+C4cl C4cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, float given, called in F on line 15 9
+m4it m4it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, float given, called in F on line 13 9
+C4it C4it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, float given, called in F on line 15 9
+m4ns 4
+C4ns 4
+m4se m4se TypeError V::se(): Argument #1 ($q) must be of type V, float given, called in F on line 13 10
+C4se C4se TypeError V::se(): Argument #1 ($q) must be of type V, float given, called in F on line 15 10
+24 24 TypeError V::va(): Argument #2 must be of type array, float given, called in F on line 14 5
+m5va m5va TypeError V::va(): Argument #1 must be of type array, float given, called in F on line 13 5
+C5va C5va TypeError V::va(): Argument #1 must be of type array, float given, called in F on line 15 5
+m5vd m5vd TypeError V::vd(): Argument #1 must be of type Shape, float given, called in F on line 13 5
+C5vd C5vd TypeError V::vd(): Argument #1 must be of type Shape, float given, called in F on line 15 5
+m5vu [4]
+C5vu [4]
+m5vc m5vc TypeError V::vc(): Argument #1 must be of type callable, float given, called in F on line 13 6
+C5vc C5vc TypeError V::vc(): Argument #1 must be of type callable, float given, called in F on line 15 6
+m5vo m5vo TypeError V::vo(): Argument #1 must be of type object, float given, called in F on line 13 6
+C5vo C5vo TypeError V::vo(): Argument #1 must be of type object, float given, called in F on line 15 6
+m5sh m5sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, float given, called in F on line 13 7
+C5sh C5sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, float given, called in F on line 15 7
+m5un m5un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, float given, called in F on line 13 7
+C5un C5un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, float given, called in F on line 15 7
+m5cs 1
+C5cs 1
+m5nc m5nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, float given, called in F on line 13 8
+C5nc C5nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, float given, called in F on line 15 8
+m5fs 4.5
+C5fs 4.5
+m5ib 4
+C5ib 4
+m5fa 4
+C5fa 4
+m5cl m5cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, float given, called in F on line 13 9
+C5cl C5cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, float given, called in F on line 15 9
+m5it m5it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, float given, called in F on line 13 9
+C5it C5it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, float given, called in F on line 15 9
+m5ns 4
+C5ns 4
+m5se m5se TypeError V::se(): Argument #1 ($q) must be of type V, float given, called in F on line 13 10
+C5se C5se TypeError V::se(): Argument #1 ($q) must be of type V, float given, called in F on line 15 10
+25 25 TypeError V::va(): Argument #2 must be of type array, float given, called in F on line 14 5
+m6va 1
+C6va 1
+m6vd m6vd TypeError V::vd(): Argument #1 must be of type Shape, array given, called in F on line 13 5
+C6vd C6vd TypeError V::vd(): Argument #1 must be of type Shape, array given, called in F on line 15 5
+m6vu m6vu TypeError V::vu(): Argument #1 must be of type string|int, array given, called in F on line 13 5
+C6vu C6vu TypeError V::vu(): Argument #1 must be of type string|int, array given, called in F on line 15 5
+m6vc m6vc TypeError V::vc(): Argument #1 must be of type callable, array given, called in F on line 13 6
+C6vc C6vc TypeError V::vc(): Argument #1 must be of type callable, array given, called in F on line 15 6
+m6vo m6vo TypeError V::vo(): Argument #1 must be of type object, array given, called in F on line 13 6
+C6vo C6vo TypeError V::vo(): Argument #1 must be of type object, array given, called in F on line 15 6
+m6sh m6sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, array given, called in F on line 13 7
+C6sh C6sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, array given, called in F on line 15 7
+m6un "arr"
+C6un "arr"
+m6cs m6cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, array given, called in F on line 13 7
+C6cs C6cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, array given, called in F on line 15 7
+m6nc m6nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, array given, called in F on line 13 8
+C6nc C6nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, array given, called in F on line 15 8
+m6fs m6fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, array given, called in F on line 13 8
+C6fs C6fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, array given, called in F on line 15 8
+m6ib m6ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, array given, called in F on line 13 8
+C6ib C6ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, array given, called in F on line 15 8
+m6fa m6fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, array given, called in F on line 13 8
+C6fa C6fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, array given, called in F on line 15 8
+m6cl m6cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, array given, called in F on line 13 9
+C6cl C6cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, array given, called in F on line 15 9
+m6it 1
+C6it 1
+m6ns m6ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, array given, called in F on line 13 9
+C6ns C6ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, array given, called in F on line 15 9
+m6se m6se TypeError V::se(): Argument #1 ($q) must be of type V, array given, called in F on line 13 10
+C6se C6se TypeError V::se(): Argument #1 ($q) must be of type V, array given, called in F on line 15 10
+26 2
+m7va 1
+C7va 1
+m7vd m7vd TypeError V::vd(): Argument #1 must be of type Shape, array given, called in F on line 13 5
+C7vd C7vd TypeError V::vd(): Argument #1 must be of type Shape, array given, called in F on line 15 5
+m7vu m7vu TypeError V::vu(): Argument #1 must be of type string|int, array given, called in F on line 13 5
+C7vu C7vu TypeError V::vu(): Argument #1 must be of type string|int, array given, called in F on line 15 5
+m7vc m7vc TypeError V::vc(): Argument #1 must be of type callable, array given, called in F on line 13 6
+C7vc C7vc TypeError V::vc(): Argument #1 must be of type callable, array given, called in F on line 15 6
+m7vo m7vo TypeError V::vo(): Argument #1 must be of type object, array given, called in F on line 13 6
+C7vo C7vo TypeError V::vo(): Argument #1 must be of type object, array given, called in F on line 15 6
+m7sh m7sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, array given, called in F on line 13 7
+C7sh C7sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, array given, called in F on line 15 7
+m7un "arr"
+C7un "arr"
+m7cs m7cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, array given, called in F on line 13 7
+C7cs C7cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, array given, called in F on line 15 7
+m7nc m7nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, array given, called in F on line 13 8
+C7nc C7nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, array given, called in F on line 15 8
+m7fs m7fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, array given, called in F on line 13 8
+C7fs C7fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, array given, called in F on line 15 8
+m7ib m7ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, array given, called in F on line 13 8
+C7ib C7ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, array given, called in F on line 15 8
+m7fa m7fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, array given, called in F on line 13 8
+C7fa C7fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, array given, called in F on line 15 8
+m7cl m7cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, array given, called in F on line 13 9
+C7cl C7cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, array given, called in F on line 15 9
+m7it 1
+C7it 1
+m7ns m7ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, array given, called in F on line 13 9
+C7ns C7ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, array given, called in F on line 15 9
+m7se m7se TypeError V::se(): Argument #1 ($q) must be of type V, array given, called in F on line 13 10
+C7se C7se TypeError V::se(): Argument #1 ($q) must be of type V, array given, called in F on line 15 10
+27 2
+m8va m8va TypeError V::va(): Argument #1 must be of type array, true given, called in F on line 13 5
+C8va C8va TypeError V::va(): Argument #1 must be of type array, true given, called in F on line 15 5
+m8vd m8vd TypeError V::vd(): Argument #1 must be of type Shape, true given, called in F on line 13 5
+C8vd C8vd TypeError V::vd(): Argument #1 must be of type Shape, true given, called in F on line 15 5
+m8vu [1]
+C8vu [1]
+m8vc m8vc TypeError V::vc(): Argument #1 must be of type callable, true given, called in F on line 13 6
+C8vc C8vc TypeError V::vc(): Argument #1 must be of type callable, true given, called in F on line 15 6
+m8vo m8vo TypeError V::vo(): Argument #1 must be of type object, true given, called in F on line 13 6
+C8vo C8vo TypeError V::vo(): Argument #1 must be of type object, true given, called in F on line 15 6
+m8sh m8sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, true given, called in F on line 13 7
+C8sh C8sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, true given, called in F on line 15 7
+m8un m8un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, true given, called in F on line 13 7
+C8un C8un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, true given, called in F on line 15 7
+m8cs 1
+C8cs 1
+m8nc m8nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, true given, called in F on line 13 8
+C8nc C8nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, true given, called in F on line 15 8
+m8fs 1
+C8fs 1
+m8ib true
+C8ib true
+m8fa 1
+C8fa 1
+m8cl m8cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, true given, called in F on line 13 9
+C8cl C8cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, true given, called in F on line 15 9
+m8it m8it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, true given, called in F on line 13 9
+C8it C8it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, true given, called in F on line 15 9
+m8ns 1
+C8ns 1
+m8se m8se TypeError V::se(): Argument #1 ($q) must be of type V, true given, called in F on line 13 10
+C8se C8se TypeError V::se(): Argument #1 ($q) must be of type V, true given, called in F on line 15 10
+28 28 TypeError V::va(): Argument #2 must be of type array, true given, called in F on line 14 5
+m9va m9va TypeError V::va(): Argument #1 must be of type array, false given, called in F on line 13 5
+C9va C9va TypeError V::va(): Argument #1 must be of type array, false given, called in F on line 15 5
+m9vd m9vd TypeError V::vd(): Argument #1 must be of type Shape, false given, called in F on line 13 5
+C9vd C9vd TypeError V::vd(): Argument #1 must be of type Shape, false given, called in F on line 15 5
+m9vu [0]
+C9vu [0]
+m9vc m9vc TypeError V::vc(): Argument #1 must be of type callable, false given, called in F on line 13 6
+C9vc C9vc TypeError V::vc(): Argument #1 must be of type callable, false given, called in F on line 15 6
+m9vo m9vo TypeError V::vo(): Argument #1 must be of type object, false given, called in F on line 13 6
+C9vo C9vo TypeError V::vo(): Argument #1 must be of type object, false given, called in F on line 15 6
+m9sh m9sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, false given, called in F on line 13 7
+C9sh C9sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, false given, called in F on line 15 7
+m9un m9un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, false given, called in F on line 13 7
+C9un C9un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, false given, called in F on line 15 7
+m9cs 1
+C9cs 1
+m9nc m9nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, false given, called in F on line 13 8
+C9nc C9nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, false given, called in F on line 15 8
+m9fs 0
+C9fs 0
+m9ib false
+C9ib false
+m9fa false
+C9fa false
+m9cl m9cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, false given, called in F on line 13 9
+C9cl C9cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, false given, called in F on line 15 9
+m9it m9it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, false given, called in F on line 13 9
+C9it C9it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, false given, called in F on line 15 9
+m9ns 0
+C9ns 0
+m9se m9se TypeError V::se(): Argument #1 ($q) must be of type V, false given, called in F on line 13 10
+C9se C9se TypeError V::se(): Argument #1 ($q) must be of type V, false given, called in F on line 15 10
+29 29 TypeError V::va(): Argument #2 must be of type array, false given, called in F on line 14 5
+m10va m10va TypeError V::va(): Argument #1 must be of type array, stdClass given, called in F on line 13 5
+C10va C10va TypeError V::va(): Argument #1 must be of type array, stdClass given, called in F on line 15 5
+m10vd m10vd TypeError V::vd(): Argument #1 must be of type Shape, stdClass given, called in F on line 13 5
+C10vd C10vd TypeError V::vd(): Argument #1 must be of type Shape, stdClass given, called in F on line 15 5
+m10vu m10vu TypeError V::vu(): Argument #1 must be of type string|int, stdClass given, called in F on line 13 5
+C10vu C10vu TypeError V::vu(): Argument #1 must be of type string|int, stdClass given, called in F on line 15 5
+m10vc m10vc TypeError V::vc(): Argument #1 must be of type callable, stdClass given, called in F on line 13 6
+C10vc C10vc TypeError V::vc(): Argument #1 must be of type callable, stdClass given, called in F on line 15 6
+m10vo 1
+C10vo 1
+m10sh m10sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, stdClass given, called in F on line 13 7
+C10sh C10sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, stdClass given, called in F on line 15 7
+m10un m10un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, stdClass given, called in F on line 13 7
+C10un C10un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, stdClass given, called in F on line 15 7
+m10cs m10cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, stdClass given, called in F on line 13 7
+C10cs C10cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, stdClass given, called in F on line 15 7
+m10nc m10nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, stdClass given, called in F on line 13 8
+C10nc C10nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, stdClass given, called in F on line 15 8
+m10fs m10fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, stdClass given, called in F on line 13 8
+C10fs C10fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, stdClass given, called in F on line 15 8
+m10ib m10ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, stdClass given, called in F on line 13 8
+C10ib C10ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, stdClass given, called in F on line 15 8
+m10fa m10fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, stdClass given, called in F on line 13 8
+C10fa C10fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, stdClass given, called in F on line 15 8
+m10cl m10cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, stdClass given, called in F on line 13 9
+C10cl C10cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, stdClass given, called in F on line 15 9
+m10it m10it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, stdClass given, called in F on line 13 9
+C10it C10it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, stdClass given, called in F on line 15 9
+m10ns m10ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, stdClass given, called in F on line 13 9
+C10ns C10ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, stdClass given, called in F on line 15 9
+m10se m10se TypeError V::se(): Argument #1 ($q) must be of type V, stdClass given, called in F on line 13 10
+C10se C10se TypeError V::se(): Argument #1 ($q) must be of type V, stdClass given, called in F on line 15 10
+210 210 TypeError V::va(): Argument #2 must be of type array, stdClass given, called in F on line 14 5
+m11va m11va TypeError V::va(): Argument #1 must be of type array, Sq given, called in F on line 13 5
+C11va C11va TypeError V::va(): Argument #1 must be of type array, Sq given, called in F on line 15 5
+m11vd 1
+C11vd 1
+m11vu m11vu TypeError V::vu(): Argument #1 must be of type string|int, Sq given, called in F on line 13 5
+C11vu C11vu TypeError V::vu(): Argument #1 must be of type string|int, Sq given, called in F on line 15 5
+m11vc m11vc TypeError V::vc(): Argument #1 must be of type callable, Sq given, called in F on line 13 6
+C11vc C11vc TypeError V::vc(): Argument #1 must be of type callable, Sq given, called in F on line 15 6
+m11vo 1
+C11vo 1
+m11sh 1
+C11sh 1
+m11un 1
+C11un 1
+m11cs m11cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, Sq given, called in F on line 13 7
+C11cs C11cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, Sq given, called in F on line 15 7
+m11nc m11nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, Sq given, called in F on line 13 8
+C11nc C11nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, Sq given, called in F on line 15 8
+m11fs m11fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, Sq given, called in F on line 13 8
+C11fs C11fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, Sq given, called in F on line 15 8
+m11ib m11ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, Sq given, called in F on line 13 8
+C11ib C11ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, Sq given, called in F on line 15 8
+m11fa m11fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, Sq given, called in F on line 13 8
+C11fa C11fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, Sq given, called in F on line 15 8
+m11cl m11cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, Sq given, called in F on line 13 9
+C11cl C11cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, Sq given, called in F on line 15 9
+m11it m11it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, Sq given, called in F on line 13 9
+C11it C11it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, Sq given, called in F on line 15 9
+m11ns m11ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, Sq given, called in F on line 13 9
+C11ns C11ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, Sq given, called in F on line 15 9
+m11se m11se TypeError V::se(): Argument #1 ($q) must be of type V, Sq given, called in F on line 13 10
+C11se C11se TypeError V::se(): Argument #1 ($q) must be of type V, Sq given, called in F on line 15 10
+211 211 TypeError V::va(): Argument #2 must be of type array, Sq given, called in F on line 14 5
+m12va m12va TypeError V::va(): Argument #1 must be of type array, Str1 given, called in F on line 13 5
+C12va C12va TypeError V::va(): Argument #1 must be of type array, Str1 given, called in F on line 15 5
+m12vd m12vd TypeError V::vd(): Argument #1 must be of type Shape, Str1 given, called in F on line 13 5
+C12vd C12vd TypeError V::vd(): Argument #1 must be of type Shape, Str1 given, called in F on line 15 5
+m12vu ["S"]
+C12vu ["S"]
+m12vc m12vc TypeError V::vc(): Argument #1 must be of type callable, Str1 given, called in F on line 13 6
+C12vc C12vc TypeError V::vc(): Argument #1 must be of type callable, Str1 given, called in F on line 15 6
+m12vo 1
+C12vo 1
+m12sh m12sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, Str1 given, called in F on line 13 7
+C12sh C12sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, Str1 given, called in F on line 15 7
+m12un m12un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, Str1 given, called in F on line 13 7
+C12un C12un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, Str1 given, called in F on line 15 7
+m12cs 1
+C12cs 1
+m12nc m12nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, Str1 given, called in F on line 13 8
+C12nc C12nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, Str1 given, called in F on line 15 8
+m12fs "S"
+C12fs "S"
+m12ib m12ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, Str1 given, called in F on line 13 8
+C12ib C12ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, Str1 given, called in F on line 15 8
+m12fa m12fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, Str1 given, called in F on line 13 8
+C12fa C12fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, Str1 given, called in F on line 15 8
+m12cl m12cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, Str1 given, called in F on line 13 9
+C12cl C12cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, Str1 given, called in F on line 15 9
+m12it m12it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, Str1 given, called in F on line 13 9
+C12it C12it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, Str1 given, called in F on line 15 9
+m12ns "S"
+C12ns "S"
+m12se m12se TypeError V::se(): Argument #1 ($q) must be of type V, Str1 given, called in F on line 13 10
+C12se C12se TypeError V::se(): Argument #1 ($q) must be of type V, Str1 given, called in F on line 15 10
+212 212 TypeError V::va(): Argument #2 must be of type array, Str1 given, called in F on line 14 5
+m13va m13va TypeError V::va(): Argument #1 must be of type array, Closure given, called in F on line 13 5
+C13va C13va TypeError V::va(): Argument #1 must be of type array, Closure given, called in F on line 15 5
+m13vd m13vd TypeError V::vd(): Argument #1 must be of type Shape, Closure given, called in F on line 13 5
+C13vd C13vd TypeError V::vd(): Argument #1 must be of type Shape, Closure given, called in F on line 15 5
+m13vu m13vu TypeError V::vu(): Argument #1 must be of type string|int, Closure given, called in F on line 13 5
+C13vu C13vu TypeError V::vu(): Argument #1 must be of type string|int, Closure given, called in F on line 15 5
+m13vc 1
+C13vc 1
+m13vo 1
+C13vo 1
+m13sh m13sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, Closure given, called in F on line 13 7
+C13sh C13sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, Closure given, called in F on line 15 7
+m13un m13un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, Closure given, called in F on line 13 7
+C13un C13un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, Closure given, called in F on line 15 7
+m13cs 1
+C13cs 1
+m13nc false
+C13nc false
+m13fs m13fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, Closure given, called in F on line 13 8
+C13fs C13fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, Closure given, called in F on line 15 8
+m13ib m13ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, Closure given, called in F on line 13 8
+C13ib C13ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, Closure given, called in F on line 15 8
+m13fa m13fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, Closure given, called in F on line 13 8
+C13fa C13fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, Closure given, called in F on line 15 8
+m13cl 7
+C13cl 7
+m13it m13it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, Closure given, called in F on line 13 9
+C13it C13it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, Closure given, called in F on line 15 9
+m13ns m13ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, Closure given, called in F on line 13 9
+C13ns C13ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, Closure given, called in F on line 15 9
+m13se m13se TypeError V::se(): Argument #1 ($q) must be of type V, Closure given, called in F on line 13 10
+C13se C13se TypeError V::se(): Argument #1 ($q) must be of type V, Closure given, called in F on line 15 10
+213 213 TypeError V::va(): Argument #2 must be of type array, Closure given, called in F on line 14 5
+m14va m14va TypeError V::va(): Argument #1 must be of type array, string given, called in F on line 13 5
+C14va C14va TypeError V::va(): Argument #1 must be of type array, string given, called in F on line 15 5
+m14vd m14vd TypeError V::vd(): Argument #1 must be of type Shape, string given, called in F on line 13 5
+C14vd C14vd TypeError V::vd(): Argument #1 must be of type Shape, string given, called in F on line 15 5
+m14vu ["strlen"]
+C14vu ["strlen"]
+m14vc 1
+C14vc 1
+m14vo m14vo TypeError V::vo(): Argument #1 must be of type object, string given, called in F on line 13 6
+C14vo C14vo TypeError V::vo(): Argument #1 must be of type object, string given, called in F on line 15 6
+m14sh m14sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, string given, called in F on line 13 7
+C14sh C14sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, string given, called in F on line 15 7
+m14un m14un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, string given, called in F on line 13 7
+C14un C14un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, string given, called in F on line 15 7
+m14cs 1
+C14cs 1
+m14nc false
+C14nc false
+m14fs "strlen"
+C14fs "strlen"
+m14ib true
+C14ib true
+m14fa m14fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, string given, called in F on line 13 8
+C14fa C14fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, string given, called in F on line 15 8
+m14cl m14cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, string given, called in F on line 13 9
+C14cl C14cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, string given, called in F on line 15 9
+m14it m14it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, string given, called in F on line 13 9
+C14it C14it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, string given, called in F on line 15 9
+m14ns "strlen"
+C14ns "strlen"
+m14se m14se TypeError V::se(): Argument #1 ($q) must be of type V, string given, called in F on line 13 10
+C14se C14se TypeError V::se(): Argument #1 ($q) must be of type V, string given, called in F on line 15 10
+214 214 TypeError V::va(): Argument #2 must be of type array, string given, called in F on line 14 5
+m15va m15va TypeError V::va(): Argument #1 must be of type array, V given, called in F on line 13 5
+C15va C15va TypeError V::va(): Argument #1 must be of type array, V given, called in F on line 15 5
+m15vd m15vd TypeError V::vd(): Argument #1 must be of type Shape, V given, called in F on line 13 5
+C15vd C15vd TypeError V::vd(): Argument #1 must be of type Shape, V given, called in F on line 15 5
+m15vu m15vu TypeError V::vu(): Argument #1 must be of type string|int, V given, called in F on line 13 5
+C15vu C15vu TypeError V::vu(): Argument #1 must be of type string|int, V given, called in F on line 15 5
+m15vc m15vc TypeError V::vc(): Argument #1 must be of type callable, V given, called in F on line 13 6
+C15vc C15vc TypeError V::vc(): Argument #1 must be of type callable, V given, called in F on line 15 6
+m15vo 1
+C15vo 1
+m15sh m15sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, V given, called in F on line 13 7
+C15sh C15sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, V given, called in F on line 15 7
+m15un m15un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, V given, called in F on line 13 7
+C15un C15un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, V given, called in F on line 15 7
+m15cs m15cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, V given, called in F on line 13 7
+C15cs C15cs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, V given, called in F on line 15 7
+m15nc m15nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, V given, called in F on line 13 8
+C15nc C15nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, V given, called in F on line 15 8
+m15fs m15fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, V given, called in F on line 13 8
+C15fs C15fs TypeError V::fs(): Argument #1 ($q) must be of type string|float, V given, called in F on line 15 8
+m15ib m15ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, V given, called in F on line 13 8
+C15ib C15ib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, V given, called in F on line 15 8
+m15fa m15fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, V given, called in F on line 13 8
+C15fa C15fa TypeError V::fa(): Argument #1 ($q) must be of type int|false, V given, called in F on line 15 8
+m15cl m15cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, V given, called in F on line 13 9
+C15cl C15cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, V given, called in F on line 15 9
+m15it m15it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, V given, called in F on line 13 9
+C15it C15it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, V given, called in F on line 15 9
+m15ns m15ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, V given, called in F on line 13 9
+C15ns C15ns TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, V given, called in F on line 15 9
+m15se 1
+C15se 1
+215 215 TypeError V::va(): Argument #2 must be of type array, V given, called in F on line 14 5
+m16va m16va TypeError V::va(): Argument #1 must be of type array, int given, called in F on line 13 5
+C16va C16va TypeError V::va(): Argument #1 must be of type array, int given, called in F on line 15 5
+m16vd m16vd TypeError V::vd(): Argument #1 must be of type Shape, int given, called in F on line 13 5
+C16vd C16vd TypeError V::vd(): Argument #1 must be of type Shape, int given, called in F on line 15 5
+m16vu [9]
+C16vu [9]
+m16vc m16vc TypeError V::vc(): Argument #1 must be of type callable, int given, called in F on line 13 6
+C16vc C16vc TypeError V::vc(): Argument #1 must be of type callable, int given, called in F on line 15 6
+m16vo m16vo TypeError V::vo(): Argument #1 must be of type object, int given, called in F on line 13 6
+C16vo C16vo TypeError V::vo(): Argument #1 must be of type object, int given, called in F on line 15 6
+m16sh m16sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, int given, called in F on line 13 7
+C16sh C16sh TypeError V::sh(): Argument #1 ($q) must be of type Shape, int given, called in F on line 15 7
+m16un m16un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, int given, called in F on line 13 7
+C16un C16un TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, int given, called in F on line 15 7
+m16cs 1
+C16cs 1
+m16nc m16nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, int given, called in F on line 13 8
+C16nc C16nc TypeError V::nc(): Argument #1 ($q) must be of type ?callable, int given, called in F on line 15 8
+m16fs 9
+C16fs 9
+m16ib 9
+C16ib 9
+m16fa 9
+C16fa 9
+m16cl m16cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, int given, called in F on line 13 9
+C16cl C16cl TypeError V::cl(): Argument #1 ($q) must be of type Closure, int given, called in F on line 15 9
+m16it m16it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, int given, called in F on line 13 9
+C16it C16it TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, int given, called in F on line 15 9
+m16ns 9
+C16ns 9
+m16se m16se TypeError V::se(): Argument #1 ($q) must be of type V, int given, called in F on line 13 10
+C16se C16se TypeError V::se(): Argument #1 ($q) must be of type V, int given, called in F on line 15 10
+216 216 TypeError V::va(): Argument #2 must be of type array, int given, called in F on line 14 5
+iva iva TypeError V::va(): Argument #1 must be of type array, int given, called in F on line 27 5
+sva sva TypeError V::va(): Argument #1 must be of type array, string given, called in F on line 27 5
+fva fva TypeError V::va(): Argument #1 must be of type array, float given, called in F on line 28 5
+ava 2
+ova ova TypeError V::va(): Argument #1 must be of type array, Sq given, called in F on line 28 5
+ivd ivd TypeError V::vd(): Argument #1 must be of type Shape, int given, called in F on line 27 5
+svd svd TypeError V::vd(): Argument #1 must be of type Shape, string given, called in F on line 27 5
+fvd fvd TypeError V::vd(): Argument #1 must be of type Shape, float given, called in F on line 28 5
+avd avd TypeError V::vd(): Argument #1 must be of type Shape, array given, called in F on line 28 5
+ovd 2
+ivu [5,6]
+svu ["a","b"]
+fvu [1,2]
+avu avu TypeError V::vu(): Argument #1 must be of type string|int, array given, called in F on line 28 5
+ovu ovu TypeError V::vu(): Argument #1 must be of type string|int, Sq given, called in F on line 28 5
+ivo ivo TypeError V::vo(): Argument #1 must be of type object, int given, called in F on line 27 6
+svo svo TypeError V::vo(): Argument #1 must be of type object, string given, called in F on line 27 6
+fvo fvo TypeError V::vo(): Argument #1 must be of type object, float given, called in F on line 28 6
+avo avo TypeError V::vo(): Argument #1 must be of type object, array given, called in F on line 28 6
+ovo 2
+ish ish TypeError V::sh(): Argument #1 ($q) must be of type Shape, int given, called in F on line 27 7
+ssh ssh TypeError V::sh(): Argument #1 ($q) must be of type Shape, string given, called in F on line 27 7
+fsh fsh TypeError V::sh(): Argument #1 ($q) must be of type Shape, float given, called in F on line 28 7
+ash ash TypeError V::sh(): Argument #1 ($q) must be of type Shape, array given, called in F on line 28 7
+osh 1
+iun iun TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, int given, called in F on line 27 7
+sun sun TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, string given, called in F on line 27 7
+fun fun TypeError V::un(): Argument #1 ($q) must be of type Shape|array|null, float given, called in F on line 28 7
+aun "arr"
+oun 1
+ics 1
+scs 1
+fcs 1
+acs acs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, array given, called in F on line 28 7
+ocs ocs TypeError V::cs(): Argument #1 ($q) must be of type callable|string, Sq given, called in F on line 28 7
+ifs 5
+sfs "a"
+ffs 1.5
+afs afs TypeError V::fs(): Argument #1 ($q) must be of type string|float, array given, called in F on line 28 8
+ofs ofs TypeError V::fs(): Argument #1 ($q) must be of type string|float, Sq given, called in F on line 28 8
+iib 5
+sib true
+fib 1
+aib aib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, array given, called in F on line 28 8
+oib oib TypeError V::ib(): Argument #1 ($q) must be of type int|bool, Sq given, called in F on line 28 8
+iit iit TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, int given, called in F on line 27 9
+sit sit TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, string given, called in F on line 27 9
+fit fit TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, float given, called in F on line 28 9
+ait 1
+oit oit TypeError V::it(): Argument #1 ($q) must be of type Traversable|array|null, Sq given, called in F on line 28 9
+ins 5
+sns "a"
+fns 1
+ans ans TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, array given, called in F on line 28 9
+ons ons TypeError V::ns(): Argument #1 ($q) must be of type string|int|null, Sq given, called in F on line 28 9
+two two TypeError V::two(): Argument #2 ($b) must be of type array, int given, called in F on line 30 9
+named named TypeError V::two(): Argument #2 ($b) must be of type array, int given, called in F on line 30 9

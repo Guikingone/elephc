@@ -309,6 +309,39 @@ impl Checker {
         }
     }
 
+    /// Types `name`, and every name `$a = &$b` links it to, as the boxed value they hold once an
+    /// array element shares their cell (`$list[] = &$v`, `[&$v]`).
+    ///
+    /// Any holder of the array can store a value of any type through the element, out of this
+    /// body's sight, so the type the last assignment gave the local proves nothing any more.
+    /// Lowering boxes these locals from their first store (`crate::ir_lower::array_ref_scan`).
+    pub(crate) fn note_element_shared_local(&mut self, name: &str, env: &mut crate::types::TypeEnv) {
+        if self.strict_locals || self.alias_group_holds_raw_array_ref_param(name) {
+            return;
+        }
+        let scope = &self.current_loop_storage_scope;
+        let mut group = vec![name.to_string()];
+        let mut index = 0;
+        while index < group.len() {
+            let current = group[index].clone();
+            index += 1;
+            for (pair_scope, a, b) in &self.ref_alias_pairs {
+                if pair_scope != scope {
+                    continue;
+                }
+                let other = if *a == current { b } else if *b == current { a } else { continue };
+                if !group.contains(other) {
+                    group.push(other.clone());
+                }
+            }
+        }
+        for name in group {
+            if let Some(ty) = env.get_mut(&name) {
+                *ty = PhpType::Mixed;
+            }
+        }
+    }
+
     /// Records the type a shared cell is first bound with, for [`Self::widen_cell_after_element_write`].
     pub(crate) fn note_cell_birth(&mut self, name: &str, ty: &PhpType) {
         self.cell_birth_types

@@ -119,7 +119,7 @@ mod builtin_special_args;
 mod call_arg_coercion;
 mod scalar_param_guards;
 mod argument_count_errors;
-pub(crate) use scalar_param_guards::{emit_scalar_guard, variant_public_name, ScalarGuardEmit};
+pub(crate) use scalar_param_guards::{emit_scalar_guard, variant_public_name, ScalarGuardEmit, RUNTIME_POSITION};
 pub(crate) use unary_logic::lower_truthy_bool;
 mod positional_spreads;
 mod dynamic_spreads;

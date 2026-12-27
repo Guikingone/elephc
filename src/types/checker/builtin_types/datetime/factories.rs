@@ -43,6 +43,7 @@ pub(super) const CREATE_FROM_OBJECT_SRC: &str = r#"<?php
 $d = new static();
 $d = $d->setTimestamp($object->getTimestamp());
 $d = $d->setTimezone($object->getTimezone());
+$d = $d->setMicrosecond((int) $object->format('u'));
 return $d;
 "#;
 

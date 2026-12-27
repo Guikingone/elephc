@@ -183,6 +183,20 @@ const TYPE_ERROR_MESSAGE: ClassNamedThrow = ClassNamedThrow {
     frame_name: None,
 };
 
+/// The same prebuilt-message entry for a catchable `Error`.
+const ERROR_MESSAGE: ClassNamedThrow = ClassNamedThrow {
+    label: None,
+    name_label: Some("__rt_throw_error_message"),
+    local: "__rt_error_message",
+    prefix_symbol: "_serialization_denied_prefix",
+    prefix_len: 0,
+    suffix_symbol: "_serializable_result_suffix",
+    suffix_len: 0,
+    class_id_symbol: "_spl_error_class_id",
+    what: "prebuilt-message Error",
+    frame_name: None,
+};
+
 /// Emits the object-pointer and class-name entries for a catchable non-ArrayAccess Error.
 pub fn emit_throw_object_not_array(emitter: &mut Emitter) {
     emit_class_named_throw(emitter, &OBJECT_NOT_ARRAY);
@@ -195,6 +209,7 @@ pub fn emit_throw_buffer_as_value(emitter: &mut Emitter) {
     emit_class_named_throw(emitter, &PACKED_AS_VALUE);
     emit_class_named_throw(emitter, &PACKED_FIELD_UNDEFINED);
     emit_class_named_throw(emitter, &TYPE_ERROR_MESSAGE);
+    emit_class_named_throw(emitter, &ERROR_MESSAGE);
     emitter.blank();
     // __rt_throw_packed_unknown_field: AArch64 x1/x2 = the requested field name, x3 = the class's
     // field table; x86_64 rsi/rdx = the name, rcx = the table. Builds `Class::field` and throws.

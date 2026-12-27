@@ -287,24 +287,41 @@ pub(super) fn store_value_through_ref_cell_slot(
     Ok(())
 }
 
+/// Resolves the typed-reference guard of the property a promotion names (`C::$p`).
+fn property_reference_guard(
+    ctx: &FunctionContext<'_>,
+    property: crate::ir::DataId,
+) -> Result<crate::types::PropertyReferenceGuard> {
+    let name = ctx
+        .module
+        .data
+        .strings
+        .get(property.as_raw() as usize)
+        .ok_or_else(|| CodegenIrError::missing_entry("data string", property.as_raw()))?;
+    name.split_once("::$")
+        .and_then(|(class, property)| {
+            crate::types::declared_property_reference_guard(&ctx.module.class_infos, class, property)
+        })
+        .ok_or_else(|| CodegenIrError::invalid_module("reference promotion names no typed property"))
+}
+
 /// Promotes an existing raw local slot into a heap ref-cell pointer.
 ///
 /// A typed-property promotion carries the extra diagnostic metadata in its immediate and uses
 /// the allocator that installs the reference-assignment guard; every other promotion keeps the
 /// ordinary two-word cell.
 pub(super) fn lower_promote_local_ref_cell(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
-    if let Some((first, second, suffix, type_code)) =
+    if let Some((first, second, property)) =
         inst.immediate.as_ref().and_then(Immediate::property_ref_cell_parts)
     {
-        let (suffix_label, suffix_len) = ctx.intern_string_data(suffix)?;
+        let guard = property_reference_guard(ctx, property)?;
+        let record = reference_guard_record(ctx, &guard);
         return promote_local_slot_for_property_ref(
             ctx,
             first,
             second,
             &inst.result_php_type,
-            &suffix_label,
-            suffix_len,
-            type_code,
+            &record,
         );
     }
     let (slot, owner_slot) = expect_local_slot_pair(inst)?;
@@ -933,88 +950,26 @@ fn value_is_in_place_increment(ctx: &FunctionContext<'_>, value: ValueId) -> Res
     Ok(false)
 }
 
-/// Rejects a wider callee write before it is coerced into a typed-property reference cell.
+/// Submits the owned box in the result register to the reference the slot addresses.
 ///
-/// The guard is a no-op for every unmanaged stack address and ordinary managed cell, so local
-/// and variadic references keep their existing fast path. It reloads the source afterwards
-/// because the coercion below still consumes the same boxed operand.
-fn guard_property_reference_store(
-    ctx: &mut FunctionContext<'_>,
-    slot: LocalSlotId,
-    value: ValueId,
-    source_ty: &PhpType,
-) -> Result<()> {
-    if !matches!(source_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_)) {
-        return Ok(());
-    }
-    // The store target is always addressable here, including a raw stack slot, so loading the
-    // slot word gives either the frame address or the managed cell pointer without dereferencing.
+/// The result register holds the box to store afterwards: the same one when the target accepts
+/// it as it stands (every local, element or untyped cell does), or the converted value of a
+/// typed property or typed static. A refused value throws php's `TypeError` before the store.
+fn admit_reference_store(ctx: &mut FunctionContext<'_>, slot: LocalSlotId) -> Result<()> {
+    // The slot word is the frame address, the static slot or the managed cell, never its payload.
     let offset = ctx.local_offset(slot)?;
-    // Inline pre-filter: the routine only ever acts on a typed-property reference cell, which
-    // is a heap reference-cell allocation carrying the property flag. A stack address, a global
-    // or an ordinary cell leaves here after a bounds test and two header tests, without the
-    // call, its frame or the allocator-identity lookup, so a plain `$r =& $x` write stays cheap.
-    let skip = ctx.next_label("property_ref_guard_skip");
-    // A program that aliases static slots also probes unmanaged addresses: a static slot is
-    // raw storage, so its typed-reference guard is found by address in the runtime routine.
-    let probe = ctx.next_label("property_ref_guard_probe");
-    let unmanaged = if ctx.module.typed_static_reference_guards { probe.clone() } else { skip.clone() };
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            abi::load_at_offset(ctx.emitter, "x10", offset);
-            abi::emit_symbol_address(ctx.emitter, "x11", "_heap_buf");
-            ctx.emitter.instruction("sub x12, x10, x11");                       // derive the cell's offset into the managed heap
-            ctx.emitter.instruction("cmp x12, #16");                            // exclude addresses below the first managed payload
-            ctx.emitter.instruction(&format!("b.lo {unmanaged}"));              // stack and global addresses carry no managed property guard
-            abi::emit_load_symbol_to_reg(ctx.emitter, "x11", "_heap_off", 0);
-            ctx.emitter.instruction("cmp x12, x11");                            // bound the offset by the allocator's current extent
-            ctx.emitter.instruction(&format!("b.hs {unmanaged}"));              // beyond the arena is not a managed cell
-            ctx.emitter.instruction("ldrb w11, [x10, #-8]");                    // read the allocation kind
-            ctx.emitter.instruction(&format!("cmp w11, #{}", crate::codegen_support::sentinels::REFERENCE_CELL_HEAP_KIND)); // is it a reference cell?
-            ctx.emitter.instruction(&format!("b.ne {skip}"));                   // other allocations have no typed-property metadata
-            ctx.emitter.instruction("ldr x11, [x10, #-8]");                     // reload the full cell header
-            ctx.emitter.instruction(&format!("tbz x11, #19, {skip}"));          // ordinary cells keep the fast path
-        }
-        Arch::X86_64 => {
-            abi::load_at_offset(ctx.emitter, "r11", offset);
-            abi::emit_symbol_address(ctx.emitter, "r10", "_heap_buf");
-            ctx.emitter.instruction("mov r9, r11");                             // keep the cell address for the header tests
-            ctx.emitter.instruction("sub r9, r10");                             // derive the cell's offset into the managed heap
-            ctx.emitter.instruction("cmp r9, 16");                              // exclude addresses below the first managed payload
-            ctx.emitter.instruction(&format!("jb {unmanaged}"));                // stack and global addresses carry no managed property guard
-            abi::emit_load_symbol_to_reg(ctx.emitter, "r10", "_heap_off", 0);
-            ctx.emitter.instruction("cmp r9, r10");                             // bound the offset by the allocator's current extent
-            ctx.emitter.instruction(&format!("jae {unmanaged}"));               // beyond the arena is not a managed cell
-            ctx.emitter.instruction(&format!("cmp BYTE PTR [r11 - 8], {}", crate::codegen_support::sentinels::REFERENCE_CELL_HEAP_KIND)); // is it a reference cell?
-            ctx.emitter.instruction(&format!("jne {skip}"));                    // other allocations have no typed-property metadata
-            ctx.emitter.instruction("test DWORD PTR [r11 - 8], 0x80000");       // does the cell carry the typed-property marker?
-            ctx.emitter.instruction(&format!("je {skip}"));                     // ordinary cells keep the fast path
-        }
-    }
-    ctx.emitter.label(&probe);
-    // A `declare(strict_types=1)` site enters the guard through its strict twin entry.
-    let guard_entry = if ctx.ref_store_strict {
-        "__rt_prop_ref_store_guard_strict"
+    let boxed = abi::int_arg_reg_name(ctx.emitter.target, 1);
+    let result = abi::int_result_reg(ctx.emitter);
+    abi::emit_reg_move(ctx.emitter, boxed, result);
+    abi::load_at_offset(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), offset);
+    // A `declare(strict_types=1)` site enters through the strict twin.
+    let entry = if ctx.ref_store_strict {
+        "__rt_reference_store_admit_strict"
     } else {
-        "__rt_property_reference_store_guard"
+        "__rt_reference_store_admit"
     };
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
-            abi::load_at_offset(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), offset);
-            abi::emit_pop_reg(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1));
-            abi::emit_call_label(ctx.emitter, guard_entry);
-        }
-        Arch::X86_64 => {
-            abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
-            abi::load_at_offset(ctx.emitter, "r11", offset);
-            ctx.emitter.instruction("mov rdi, r11");                            // pass the ref-cell address in the System V first argument
-            abi::emit_pop_reg(ctx.emitter, "rsi");                             // pass the boxed source in the second argument
-            abi::emit_call_label(ctx.emitter, guard_entry);
-        }
-    }
-    ctx.emitter.label(&skip);
-    ctx.load_value_to_result(value).map(|_| ())
+    abi::emit_call_label(ctx.emitter, entry);
+    Ok(())
 }
 
 /// Writes through a borrowed address or a managed cell whose payload uses the declared shape.
@@ -1027,9 +982,14 @@ fn store_value_to_raw_ref_cell_as(
 ) -> Result<()> {
     ctx.load_value_to_result(value)?;
     let source_ty = ctx.mixed_box_type(value)?;
-    guard_property_reference_store(ctx, slot, value, &source_ty)?;
     let target_ty = target_ty.codegen_repr();
     reject_multiword_ref_param_local(&target_ty, "store")?;
+    // The cell may be the one a declared typed property holds: the boxed value is submitted to
+    // the declaration before anything narrows or publishes it.
+    let source_is_boxed = matches!(source_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_));
+    if source_is_boxed {
+        admit_reference_store(ctx, slot)?;
+    }
     if target_ty == PhpType::Mixed
         && source_ty.codegen_repr() != PhpType::Mixed
         && ctx.value_can_own_mixed_box_source(value)?
@@ -1039,6 +999,9 @@ fn store_value_to_raw_ref_cell_as(
         emit_box_current_owned_value_as_mixed(ctx.emitter, &source_ty);
     } else {
         coerce_ref_cell_store_value(ctx, Some(value), &source_ty, &target_ty)?;
+    }
+    if target_ty == PhpType::Mixed && !source_is_boxed {
+        admit_reference_store(ctx, slot)?;
     }
     // An in-place increment returns a fresh owner even if its pointer is unchanged.
     let previous = if previous == RefCellStorePrevious::Retire
@@ -1052,25 +1015,7 @@ fn store_value_to_raw_ref_cell_as(
     } else {
         previous
     };
-    publish_current_ref_cell_value(ctx, slot, &target_ty, previous)?;
-    if target_ty == PhpType::Mixed && ctx.module.typed_static_reference_guards {
-        coerce_typed_static_after_store(ctx, slot)?;
-    }
-    Ok(())
-}
-
-/// Applies php's weak-mode coercion to a value just published into a boxed typed static.
-///
-/// The reference target word is the static slot's address; the shared runtime routine looks it up
-/// in the typed-static guard table and returns at once for any other address, so an ordinary
-/// Mixed reference store only pays the call. The store's result stays live across it.
-fn coerce_typed_static_after_store(ctx: &mut FunctionContext<'_>, slot: LocalSlotId) -> Result<()> {
-    let offset = ctx.local_offset(slot)?;
-    abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
-    abi::load_at_offset(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), offset);
-    abi::emit_call_label(ctx.emitter, "__rt_typed_static_coerce");
-    abi::emit_pop_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
-    Ok(())
+    publish_current_ref_cell_value(ctx, slot, &target_ty, previous)
 }
 
 /// Publishes an already owned ABI result through a reference before retiring its previous value.
@@ -1370,6 +1315,29 @@ pub(super) fn coerce_ref_cell_store_value(
                 abi::emit_load_temporary_stack_slot(ctx.emitter, result, 16);
                 abi::emit_call_label(ctx.emitter, "__rt_decref_mixed");
                 pop_ref_cell_store_value(ctx, &PhpType::Str);
+                abi::emit_release_temporary_stack(ctx.emitter, 16);
+                return Ok(());
+            }
+            // A container, object or descriptor cell holds the payload pointer itself, retained on
+            // its own; the box that carried it is released like the scalar arms release theirs.
+            PhpType::Array(_)
+            | PhpType::AssocArray { .. }
+            | PhpType::Object(_)
+            | PhpType::Callable
+            | PhpType::Iterable => {
+                let result = abi::int_result_reg(ctx.emitter);
+                abi::emit_push_reg(ctx.emitter, result);
+                move_int_result_to_first_arg(ctx);
+                match &target_ty {
+                    PhpType::Object(_) => property_values::emit_mixed_object_for_property_store(ctx),
+                    PhpType::Callable => property_values::emit_mixed_callable_for_property_store(ctx),
+                    PhpType::Iterable => objects::emit_mixed_iterable_for_property_store(ctx),
+                    _ => property_values::emit_mixed_array_for_property_store(ctx, &target_ty),
+                }
+                abi::emit_push_reg(ctx.emitter, result);
+                abi::emit_load_temporary_stack_slot(ctx.emitter, result, 16);
+                abi::emit_call_label(ctx.emitter, "__rt_decref_mixed");
+                abi::emit_pop_reg(ctx.emitter, result);
                 abi::emit_release_temporary_stack(ctx.emitter, 16);
                 return Ok(());
             }

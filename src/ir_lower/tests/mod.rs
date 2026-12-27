@@ -54,6 +54,7 @@ mod native_property_read_leases;
 mod runtime_property_setters;
 mod indexed_property_protocols;
 mod callable_argument_labels;
+mod callable_argument_types;
 mod object_property_indices;
 mod promoted_constructor_references;
 mod native_reference_validators;

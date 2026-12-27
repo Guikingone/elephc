@@ -1153,7 +1153,7 @@ pub(super) fn mixed_property_write_candidate(
                     "Cannot assign mixed to property {}::${} of type {}",
                     slot.class_name,
                     slot.property,
-                    crate::types::diagnostic_names::php_type_name(&slot.php_type),
+                    crate::types::diagnostic_names::php_property_type_name(&slot.php_type),
                 ))
             } else {
                 ensure_property_value_supported(ctx, &slot, value, value_ty, inst)?;

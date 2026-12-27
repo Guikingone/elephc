@@ -293,6 +293,7 @@ fn unset_property_probe_is_valid_on_class(
         );
         return Ok(true);
     }
+    let class_name = &checker.accessed_property_class(class_name, property);
     let Some(class_info) = checker.classes.get(class_name) else {
         return Ok(false);
     };

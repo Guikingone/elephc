@@ -1753,6 +1753,20 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.numeric_proof_sealed = snapshot.numeric_proof_sealed;
     }
 
+    /// Names the file a call written at `span` belongs to, for php's `called in FILE on line N`.
+    ///
+    /// A span the compiler made carries no file: the enclosing call's span answers for it, then
+    /// the entry script.
+    pub(crate) fn call_file(&self, span: crate::span::Span) -> String {
+        [Some(span), self.call_site_span]
+            .into_iter()
+            .flatten()
+            .find(|span| span.source_id() != 0)
+            .and_then(crate::source::canonical_span_source_path)
+            .or_else(|| self.source_path.clone())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+
     /// Returns the canonical PHP source path associated with this lowered body, if known.
     pub(crate) fn source_path(&self) -> Option<&str> {
         self.source_path.as_deref()
@@ -3841,6 +3855,15 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         self.closures.iter().find(|closure| closure.name == name)
     }
 
+    /// Returns the class the closure labelled `label` (`{closure:SCOPE:LINE}`) was declared in.
+    pub(crate) fn labelled_closure_class(&self, label: &str) -> Option<String> {
+        self.closures
+            .iter()
+            .chain(std::iter::once(self.builder.function()))
+            .find(|function| function.display_name.as_deref() == Some(label))
+            .and_then(|function| function.lexical_class.clone())
+    }
+
     /// Returns closure functions accumulated in this body once lowering has finished.
     pub(crate) fn into_closures(self) -> Vec<Function> {
         self.closures
@@ -4623,7 +4646,9 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         let ref_cell_store_type = self
             .is_ref_bound_local(name)
             .then(|| self.ref_cell_store_type(name, &previous_type));
-        let value = if ref_cell_store_type
+        // The alias of a typed property's cell is judged by the property's declaration instead.
+        let typed_cell_alias = self.typed_property_cell_aliases.contains(name);
+        let value = if !typed_cell_alias && ref_cell_store_type
             .as_ref()
             .is_some_and(|store_type| matches!(store_type.codegen_repr(), PhpType::Object(_)))
         {
@@ -4644,41 +4669,16 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         // property's type at run time, as it does for every write through such a reference. The
         // checker keeps the alias's declared representation, so the value travels boxed and the
         // reference-store guard (a no-op for every ordinary cell) decides before the narrowing.
-        let typed_cell_repr = ref_cell_store_type
-            .as_ref()
-            .map(PhpType::codegen_repr)
-            .filter(|repr| {
-                matches!(
-                    repr,
-                    PhpType::Int
-                        | PhpType::Float
-                        | PhpType::Str
-                        | PhpType::Bool
-                        | PhpType::Array(_)
-                        | PhpType::AssocArray { .. }
-                )
+        // A boxed cell receives the value boxed here too: the box then belongs to this function's
+        // cleanup while the guard may throw.
+        let boxes_for_typed_cell = typed_cell_alias
+            && ref_cell_store_type.as_ref().is_some_and(|store| {
+                let source = self.builder.value_php_type(value.value).codegen_repr();
+                source != PhpType::Mixed
+                    && source != store.codegen_repr()
+                    && (matches!(source, PhpType::TaggedScalar | PhpType::Callable)
+                        || crate::types::param_binding::property_reference_is_judged(&source))
             });
-        let boxes_for_typed_cell = typed_cell_repr.as_ref().is_some_and(|repr| {
-            let source = self.builder.value_php_type(value.value).codegen_repr();
-            self.typed_property_cell_aliases.contains(name)
-                && source != PhpType::Mixed
-                && source != *repr
-        }) || (
-            // A boxed typed static (or an alias of a call result that may name one) holds a
-            // Mixed cell: the store still travels boxed so the typed-reference guard sees it.
-            self.typed_property_cell_aliases.contains(name)
-                && ref_cell_store_type.as_ref().is_some_and(|store| store.codegen_repr() == PhpType::Mixed)
-                && self.builder.value_php_type(value.value).codegen_repr() != PhpType::Mixed
-                && matches!(
-                    self.builder.value_php_type(value.value).codegen_repr(),
-                    PhpType::Int
-                        | PhpType::Float
-                        | PhpType::Str
-                        | PhpType::Bool
-                        | PhpType::Array(_)
-                        | PhpType::AssocArray { .. }
-                )
-        );
         let value = if boxes_for_typed_cell {
             let boxed = self.emit_value(
                 Op::MixedBox,
@@ -6053,20 +6053,19 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         owner_slot
     }
 
-    /// Promotes a typed property's copy-in/copy-out temporary, attaching the runtime metadata
-    /// that lets a callee write enforce the property's declared type before coercing.
+    /// Promotes a typed property's copy-in/copy-out temporary into a cell that judges a callee's
+    /// writes against the declared type of `property` (`C::$p`).
     pub(crate) fn promote_local_property_ref_cell(
         &mut self,
         name: &str,
-        suffix: &str,
-        type_code: u8,
+        property: &str,
         span: Option<Span>,
     ) {
         let slot = self.declare_local(name, self.local_type(name));
         let fallback_ty = self.builder.local_php_type(slot);
         let owner_slot = self.declare_ref_cell_owner(name, fallback_ty.clone());
-        let suffix = self.intern_string(suffix);
-        let immediate = Immediate::property_ref_cell(slot, owner_slot, suffix, type_code);
+        let property = self.intern_string(property);
+        let immediate = Immediate::property_ref_cell(slot, owner_slot, property);
         self.builder.emit_with_effects(
             Op::PromoteLocalRefCell,
             Vec::new(),

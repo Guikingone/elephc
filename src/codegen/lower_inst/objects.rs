@@ -311,13 +311,14 @@ pub(super) use mixed_property_type_guard::lower_reference_property_coercion;
 /// The static slot is modelled as a declared property slot named after its declaring class; the
 /// guard, its refusal text and its out-of-line shared helper are the instance ones. Returns the
 /// label the caller emits after materializing the accepted value (see
-/// `emit_mixed_property_type_guard`).
+/// `emit_mixed_property_type_guard`). `strict` is the storing file's `strict_types`, judged first.
 pub(in crate::codegen::lower_inst) fn emit_static_slot_weak_guard(
     ctx: &mut FunctionContext<'_>,
     value: crate::ir::ValueId,
     declaring_class: &str,
     property: &str,
     php_type: &PhpType,
+    strict: bool,
 ) -> Result<Option<String>> {
     let slot = PropertySlot {
         class_name: declaring_class.to_string(),
@@ -332,6 +333,9 @@ pub(in crate::codegen::lower_inst) fn emit_static_slot_weak_guard(
         reference_declaration: None,
         boxed_declared: None,
     };
+    if strict {
+        mixed_property_type_guard::emit_strict_static_guard(ctx, value, &slot)?;
+    }
     mixed_property_type_guard::emit_mixed_property_type_guard(ctx, value, &slot)
 }
 pub(super) use mixed_property_type_guard::lower_argument_mixed_to_union;
@@ -411,6 +415,10 @@ use typed_property_guards::*;
 use instanceof_helpers::*;
 #[allow(unused_imports)]
 use mixed_property_type_guard::*;
+pub(in crate::codegen) use mixed_property_type_guard::{
+    declaration_verdict_helpers, reference_guard_record, register_class_reference_guard_records,
+    verdict_only_refusal_record,
+};
 use extern_fields::*;
 pub(in crate::codegen::lower_inst) use mixed_property_type_guard::emit_string_result_into_int_or_jump;
 #[allow(unused_imports)]

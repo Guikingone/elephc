@@ -88,6 +88,9 @@ impl Checker {
             | ExprKind::PtrCast { .. } | ExprKind::BufferNew { .. } => {},
             ExprKind::ArrayReference(inner) => {
                 self.infer_type_with_assignment_effects(inner, env)?;
+                if let ExprKind::Variable(name) = &inner.kind {
+                    self.note_element_shared_local(name, env);
+                }
             }
             // `Receiver::$$name`: the receiver names a class, only the property name evaluates.
             ExprKind::DynamicStaticPropertyAccess { property, .. } => {

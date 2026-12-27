@@ -342,6 +342,42 @@ fn spl_array_object_methods() -> Vec<ClassMethod> {
     methods
 }
 
+/// Builds the `__elephc_json()` projection `json_encode()` reads instead of the declared slots.
+///
+/// php encodes the wrapped storage as an object, even a list (`{"0":1}`), and leaves out the keys
+/// that start with a NUL byte. Under `STD_PROP_LIST` (flag 1) it encodes the object's own
+/// properties, which returning the receiver selects. The copy is spelled out because the
+/// `(object)` cast helper exists only in programs that write such a cast.
+fn json_projection_method(storage: Expr) -> ClassMethod {
+    use crate::synthetic_class::{e_assign, e_dyn_prop};
+    let name = || var_expr("name");
+    method_with_body(
+        "__elephc_json",
+        Vec::new(),
+        Some(named_type("mixed")),
+        vec![
+            if_stmt(
+                binary_expr(property_access(this_expr(), "flags"), BinOp::BitAnd, int_expr(1)),
+                return_body(this_expr()),
+                None,
+            ),
+            assign_stmt("object", new_object_expr("stdClass", Vec::new())),
+            foreach_stmt(storage, Some("key"), "element", vec![
+                assign_stmt("name", cast_expr(CastType::String, var_expr("key"))),
+                if_stmt(
+                    not_expr(function_call("str_starts_with", vec![name(), string_expr("\0")])),
+                    vec![expr_stmt(e_assign(
+                        e_dyn_prop(var_expr("object"), name()),
+                        var_expr("element"),
+                    ))],
+                    None,
+                ),
+            ]),
+            return_stmt(var_expr("object")),
+        ],
+    )
+}
+
 /// Builds PHP's `__serialize()` / `__unserialize()` pair for `ArrayObject` and `ArrayIterator`.
 ///
 /// The wire shape is PHP's `[flags, storage, members, iteratorClass]`. `__unserialize()` mirrors
@@ -358,6 +394,7 @@ fn array_serialization_methods(iterator: bool) -> Vec<ClassMethod> {
         property_access(this_expr(), "storage")
     };
     vec![
+        json_projection_method(storage.clone()),
         method_with_body(
             "__serialize",
             Vec::new(),

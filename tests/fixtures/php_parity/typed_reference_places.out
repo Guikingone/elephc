@@ -1,0 +1,165 @@
+l/0 Cannot assign int to reference held by property A::$l of type array array ()
+l/1 Cannot assign string to reference held by property A::$l of type array array ()
+l/2 Cannot assign string to reference held by property A::$l of type array array ()
+l/3 Cannot assign float to reference held by property A::$l of type array array ()
+l/4 Cannot assign true to reference held by property A::$l of type array array ()
+l/5 Cannot assign null to reference held by property A::$l of type array array ()
+l/6 ok array (  0 => 1,)
+l/7 Cannot assign B to reference held by property A::$l of type array array ()
+l/8 Cannot assign A to reference held by property A::$l of type array array ()
+l/9 Cannot assign T to reference held by property A::$l of type array array ()
+l/10 Cannot assign Closure to reference held by property A::$l of type array array ()
+o/0 Cannot assign int to reference held by property A::$o of type ?A NULL
+o/1 Cannot assign string to reference held by property A::$o of type ?A NULL
+o/2 Cannot assign string to reference held by property A::$o of type ?A NULL
+o/3 Cannot assign float to reference held by property A::$o of type ?A NULL
+o/4 Cannot assign true to reference held by property A::$o of type ?A NULL
+o/5 ok NULL
+o/6 Cannot assign array to reference held by property A::$o of type ?A NULL
+o/7 Cannot assign B to reference held by property A::$o of type ?A NULL
+o/8 ok A
+o/9 Cannot assign T to reference held by property A::$o of type ?A NULL
+o/10 Cannot assign Closure to reference held by property A::$o of type ?A NULL
+ni/0 ok 3
+ni/1 ok 7
+ni/2 Cannot assign string to reference held by property A::$ni of type ?int 1
+ni/3 ok 2
+ni/4 ok 1
+ni/5 ok NULL
+ni/6 Cannot assign array to reference held by property A::$ni of type ?int 1
+ni/7 Cannot assign B to reference held by property A::$ni of type ?int 1
+ni/8 Cannot assign A to reference held by property A::$ni of type ?int 1
+ni/9 Cannot assign T to reference held by property A::$ni of type ?int 1
+ni/10 Cannot assign Closure to reference held by property A::$ni of type ?int 1
+ns/0 ok '3'
+ns/1 ok '7'
+ns/2 ok 'abc'
+ns/3 ok '2'
+ns/4 ok '1'
+ns/5 ok NULL
+ns/6 Cannot assign array to reference held by property A::$ns of type ?string 's'
+ns/7 Cannot assign B to reference held by property A::$ns of type ?string 's'
+ns/8 Cannot assign A to reference held by property A::$ns of type ?string 's'
+ns/9 ok 'T!'
+ns/10 Cannot assign Closure to reference held by property A::$ns of type ?string 's'
+na/0 Cannot assign int to reference held by property A::$na of type ?array NULL
+na/1 Cannot assign string to reference held by property A::$na of type ?array NULL
+na/2 Cannot assign string to reference held by property A::$na of type ?array NULL
+na/3 Cannot assign float to reference held by property A::$na of type ?array NULL
+na/4 Cannot assign true to reference held by property A::$na of type ?array NULL
+na/5 ok NULL
+na/6 ok array (  0 => 1,)
+na/7 Cannot assign B to reference held by property A::$na of type ?array NULL
+na/8 Cannot assign A to reference held by property A::$na of type ?array NULL
+na/9 Cannot assign T to reference held by property A::$na of type ?array NULL
+na/10 Cannot assign Closure to reference held by property A::$na of type ?array NULL
+i/0 Cannot assign int to reference held by property A::$i of type I B
+i/1 Cannot assign string to reference held by property A::$i of type I B
+i/2 Cannot assign string to reference held by property A::$i of type I B
+i/3 Cannot assign float to reference held by property A::$i of type I B
+i/4 Cannot assign true to reference held by property A::$i of type I B
+i/5 Cannot assign null to reference held by property A::$i of type I B
+i/6 Cannot assign array to reference held by property A::$i of type I B
+i/7 ok B
+i/8 ok A
+i/9 Cannot assign T to reference held by property A::$i of type I B
+i/10 Cannot assign Closure to reference held by property A::$i of type I B
+u/0 ok 3
+u/1 ok '7'
+u/2 ok 'abc'
+u/3 ok 2
+u/4 ok 1
+u/5 Cannot assign null to reference held by property A::$u of type string|int 1
+u/6 Cannot assign array to reference held by property A::$u of type string|int 1
+u/7 Cannot assign B to reference held by property A::$u of type string|int 1
+u/8 Cannot assign A to reference held by property A::$u of type string|int 1
+u/9 ok 'T!'
+u/10 Cannot assign Closure to reference held by property A::$u of type string|int 1
+s/0 Cannot assign int to reference held by property A::$s of type A A
+s/1 Cannot assign string to reference held by property A::$s of type A A
+s/2 Cannot assign string to reference held by property A::$s of type A A
+s/3 Cannot assign float to reference held by property A::$s of type A A
+s/4 Cannot assign true to reference held by property A::$s of type A A
+s/5 Cannot assign null to reference held by property A::$s of type A A
+s/6 Cannot assign array to reference held by property A::$s of type A A
+s/7 Cannot assign B to reference held by property A::$s of type A A
+s/8 ok A
+s/9 Cannot assign T to reference held by property A::$s of type A A
+s/10 Cannot assign Closure to reference held by property A::$s of type A A
+ob/0 Cannot assign int to reference held by property A::$ob of type object A
+ob/1 Cannot assign string to reference held by property A::$ob of type object A
+ob/2 Cannot assign string to reference held by property A::$ob of type object A
+ob/3 Cannot assign float to reference held by property A::$ob of type object A
+ob/4 Cannot assign true to reference held by property A::$ob of type object A
+ob/5 Cannot assign null to reference held by property A::$ob of type object A
+ob/6 Cannot assign array to reference held by property A::$ob of type object A
+ob/7 ok B
+ob/8 ok A
+ob/9 ok T
+ob/10 ok Closure
+it/0 Cannot assign int to reference held by property A::$it of type Traversable|array array ()
+it/1 Cannot assign string to reference held by property A::$it of type Traversable|array array ()
+it/2 Cannot assign string to reference held by property A::$it of type Traversable|array array ()
+it/3 Cannot assign float to reference held by property A::$it of type Traversable|array array ()
+it/4 Cannot assign true to reference held by property A::$it of type Traversable|array array ()
+it/5 Cannot assign null to reference held by property A::$it of type Traversable|array array ()
+it/6 ok array (  0 => 1,)
+it/7 Cannot assign B to reference held by property A::$it of type Traversable|array array ()
+it/8 Cannot assign A to reference held by property A::$it of type Traversable|array array ()
+it/9 Cannot assign T to reference held by property A::$it of type Traversable|array array ()
+it/10 Cannot assign Closure to reference held by property A::$it of type Traversable|array array ()
+cl/0 Cannot assign int to reference held by property A::$cl of type ?Closure NULL
+cl/1 Cannot assign string to reference held by property A::$cl of type ?Closure NULL
+cl/2 Cannot assign string to reference held by property A::$cl of type ?Closure NULL
+cl/3 Cannot assign float to reference held by property A::$cl of type ?Closure NULL
+cl/4 Cannot assign true to reference held by property A::$cl of type ?Closure NULL
+cl/5 ok NULL
+cl/6 Cannot assign array to reference held by property A::$cl of type ?Closure NULL
+cl/7 Cannot assign B to reference held by property A::$cl of type ?Closure NULL
+cl/8 Cannot assign A to reference held by property A::$cl of type ?Closure NULL
+cl/9 Cannot assign T to reference held by property A::$cl of type ?Closure NULL
+cl/10 ok Closure
+id/0 ok 3
+id/1 ok 7
+id/2 Cannot assign string to reference held by property A::$id of type int 1
+id/3 ok 2
+id/4 ok 1
+id/5 Cannot assign null to reference held by property A::$id of type int 1
+id/6 Cannot assign array to reference held by property A::$id of type int 1
+id/7 Cannot assign B to reference held by property A::$id of type int 1
+id/8 Cannot assign A to reference held by property A::$id of type int 1
+id/9 Cannot assign T to reference held by property A::$id of type int 1
+id/10 Cannot assign Closure to reference held by property A::$id of type int 1
+st/0 ok '3'
+st/1 ok '7'
+st/2 ok 'abc'
+st/3 ok '2'
+st/4 ok '1'
+st/5 Cannot assign null to reference held by property A::$st of type string 'q'
+st/6 Cannot assign array to reference held by property A::$st of type string 'q'
+st/7 Cannot assign B to reference held by property A::$st of type string 'q'
+st/8 Cannot assign A to reference held by property A::$st of type string 'q'
+st/9 ok 'T!'
+st/10 Cannot assign Closure to reference held by property A::$st of type string 'q'
+f/0 ok 3.0
+f/1 ok 7.0
+f/2 Cannot assign string to reference held by property A::$f of type float 1.5
+f/3 ok 2.0
+f/4 ok 1.0
+f/5 Cannot assign null to reference held by property A::$f of type float 1.5
+f/6 Cannot assign array to reference held by property A::$f of type float 1.5
+f/7 Cannot assign B to reference held by property A::$f of type float 1.5
+f/8 Cannot assign A to reference held by property A::$f of type float 1.5
+f/9 Cannot assign T to reference held by property A::$f of type float 1.5
+f/10 Cannot assign Closure to reference held by property A::$f of type float 1.5
+b/0 ok true
+b/1 ok true
+b/2 ok true
+b/3 ok true
+b/4 ok true
+b/5 Cannot assign null to reference held by property A::$b of type bool true
+b/6 Cannot assign array to reference held by property A::$b of type bool true
+b/7 Cannot assign B to reference held by property A::$b of type bool true
+b/8 Cannot assign A to reference held by property A::$b of type bool true
+b/9 Cannot assign T to reference held by property A::$b of type bool true
+b/10 Cannot assign Closure to reference held by property A::$b of type bool true

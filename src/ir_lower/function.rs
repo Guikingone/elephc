@@ -582,7 +582,7 @@ pub(crate) fn lower_eval_aot_function(
     fiber_return_sigs: &crate::fast_hash::FastMap<String, FunctionSig>,
 ) {
     let return_type = PhpType::Mixed;
-    let signature = FunctionSig { decl_line: 0,
+    let signature = FunctionSig { decl_site: Default::default(),
         params: Vec::new(),
         param_type_exprs: Vec::new(),
         param_attributes: Vec::new(),
@@ -708,7 +708,7 @@ pub(crate) fn lower_eval_aot_scope_function(
     } else {
         vec![(EVAL_AOT_SCOPE_PARAM.to_string(), PhpType::Int)]
     };
-    let signature = FunctionSig { decl_line: 0,
+    let signature = FunctionSig { decl_site: Default::default(),
         params,
         param_type_exprs: Vec::new(),
         param_attributes: Vec::new(),
@@ -942,7 +942,7 @@ fn lower_property_default_thunk(
         by_ref: false,
         variadic: false,
     });
-    let sig = FunctionSig { decl_line: 0,
+    let sig = FunctionSig { decl_site: Default::default(),
         params: vec![("this".to_string(), this_type.clone())],
         param_type_exprs: vec![None],
         param_attributes: Vec::new(),
@@ -1343,7 +1343,7 @@ pub(crate) fn lower_dynamic_constructor_thunk(
             variadic: false,
         });
     }
-    let sig = FunctionSig { decl_line: 0,
+    let sig = FunctionSig { decl_site: Default::default(),
         params: params.clone(),
         param_type_exprs: vec![None; params.len()],
         param_attributes: Vec::new(),
@@ -1463,7 +1463,7 @@ pub(crate) fn lower_clone_override_function(
     constants: &crate::fast_hash::FastMap<String, (ExprKind, PhpType)>,
     fiber_return_sigs: &crate::fast_hash::FastMap<String, FunctionSig>,
 ) -> FunctionSig {
-    let sig = FunctionSig { decl_line: 0,
+    let sig = FunctionSig { decl_site: Default::default(),
         params: params.to_vec(),
         param_type_exprs: vec![None; params.len()],
         param_attributes: Vec::new(),
@@ -1764,7 +1764,7 @@ pub(crate) fn lower_eval_native_default_helpers(
         function.flags.is_synthetic = true;
         function.lexical_class = default_scope.clone();
         function.callable_default = Some(default.clone());
-        let signature = FunctionSig { decl_line: 0,
+        let signature = FunctionSig { decl_site: Default::default(),
             params: Vec::new(),
             param_type_exprs: Vec::new(),
             param_attributes: Vec::new(),
@@ -1983,6 +1983,7 @@ pub(crate) fn lower_closure_function(
     params: &AstParams,
     variadic: Option<&str>,
     variadic_by_ref: bool,
+    variadic_type: Option<&TypeExpr>,
     return_type: Option<&TypeExpr>,
     body: &[Stmt],
     captures: &[(String, PhpType, bool)],
@@ -2000,6 +2001,7 @@ pub(crate) fn lower_closure_function(
         params,
         variadic,
         variadic_by_ref,
+        variadic_type,
         return_type,
         body,
         signature_captures,
@@ -2039,6 +2041,7 @@ pub(crate) fn lower_closure_function_with_context(
     params: &AstParams,
     variadic: Option<&str>,
     variadic_by_ref: bool,
+    variadic_type: Option<&TypeExpr>,
     return_type: Option<&TypeExpr>,
     body: &[Stmt],
     captures: &[(String, PhpType, bool)],
@@ -2058,6 +2061,7 @@ pub(crate) fn lower_closure_function_with_context(
         params,
         variadic,
         variadic_by_ref,
+        variadic_type,
         return_type,
         body,
         signature_captures,
@@ -3551,6 +3555,7 @@ fn closure_signature_from_ast(
     params: &AstParams,
     variadic: Option<&str>,
     variadic_by_ref: bool,
+    variadic_type: Option<&TypeExpr>,
     return_type: Option<&TypeExpr>,
     body: &[Stmt],
     captures: &[(String, PhpType, bool)],
@@ -3592,6 +3597,19 @@ fn closure_signature_from_ast(
         variadic,
         variadic_by_ref,
     );
+    // The collector stays an `array<mixed>`; the element type it declares is kept as syntax.
+    if let (Some(_), Some(element)) = (variadic, variadic_type) {
+        let element = match current_class {
+            Some(class_name) => element.substitute_relative_class_types(class_name, parent_class),
+            None => element.clone(),
+        };
+        if let Some(slot) = signature.param_type_exprs.last_mut() {
+            *slot = Some(element);
+        }
+        if let Some(declared) = signature.declared_params.last_mut() {
+            *declared = true;
+        }
+    }
     for default in &mut signature.defaults {
         *default = crate::types::checker::normalize_lexical_callable_default(default, current_class, parent_class)
             .expect("closure defaults passed lexical validation before EIR lowering");
@@ -4311,7 +4329,7 @@ fn signature_from_ast_with_variadic(
     variadic: Option<&str>,
     variadic_by_ref: bool,
 ) -> FunctionSig {
-    let mut signature = FunctionSig { decl_line: 0,
+    let mut signature = FunctionSig { decl_site: Default::default(),
         params: params
             .iter()
             .map(|(name, ty, _, _)| {

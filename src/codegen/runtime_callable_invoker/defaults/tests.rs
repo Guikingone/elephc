@@ -59,7 +59,7 @@ fn signature(
     variadic: Option<&str>,
 ) -> FunctionSig {
     let len = params.len();
-    FunctionSig { decl_line: 0,
+    FunctionSig { decl_site: Default::default(),
         params,
         param_type_exprs: vec![None; len],
         param_attributes: vec![Vec::new(); len],

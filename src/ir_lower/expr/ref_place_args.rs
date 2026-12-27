@@ -286,19 +286,17 @@ fn rewrite_property_ref_args(
         // elements keep their own container write-back path.
         let temp_type = if promoted { PhpType::Mixed } else { value_type.clone() };
         let temp = ctx.declare_synthetic_php_local(temp_type.clone());
-        if promoted {
+        // The hidden cell stands for the property's own reference, so it carries the property's
+        // typed-reference guard: a value the declared type refuses throws from the callee's
+        // assignment, and a converted one is what the callee reads back.
+        let judged = property_place
+            && place_label.split_once("::$").is_some_and(|(class, property)| {
+                crate::types::declared_property_reference_guard(ctx.classes, class, property).is_some()
+            });
+        if judged {
+            ctx.promote_local_property_ref_cell(&temp, &place_label, Some(place_arg.span));
+        } else if promoted {
             ctx.promote_local_mixed_ref_cell(&temp, Some(place_arg.span));
-        } else if property_place {
-            if let Some(type_code) =
-                crate::types::param_binding::property_ref_type_code(&value_type)
-            {
-                let suffix = format!(
-                    " to reference held by property {} of type {}",
-                    place_label,
-                    crate::types::diagnostic_names::php_type_name(&value_type),
-                );
-                ctx.promote_local_property_ref_cell(&temp, &suffix, type_code, Some(place_arg.span));
-            }
         }
         // The snapshot and the hidden reference value are taken at THIS argument's source
         // position, not while planning the call: `g(noise(), $box->n)` must observe the

@@ -293,6 +293,14 @@ pub(super) fn lower_positional_spread_args_with_signature(
     ctx.scalar_guard_deferral = previous_deferral;
 
     if sig.variadic.is_some() {
+        // Collecting a typed tail can refuse a value: the regular parameters are bound first, as
+        // php binds them, which also roots what was read for them.
+        if !capture_values
+            && !super::variadic_args::variadic_param_is_by_ref(sig)
+            && super::variadic_args::variadic_collector(ctx, sig).constrains_elements()
+        {
+            check_bound_operands_before_default(ctx, sig, &mut operands, args[spread_idx].span);
+        }
         let tail_offset = regular_param_count.saturating_sub(spread_idx);
         let actual_count = positional_spread_actual_count_expr(
             &spread_expr,
@@ -612,10 +620,16 @@ fn lower_positional_spread_tail(
     {
         return super::variadic_args::lower_unpack_walk_variadic_tail(
             ctx,
+            sig,
             vec![(span, super::indexed_array_literals::SpreadItem::Spread(source))],
             span,
         );
     }
+    let collector = (!super::variadic_args::variadic_param_is_by_ref(sig))
+        .then(|| super::variadic_args::variadic_collector(ctx, sig))
+        .filter(|collector| collector.constrains_elements());
+    let bind_values = collector
+        .is_some_and(|collector| super::variadic_args::spread_needs_binding(ctx, &collector, source));
     let offset = emit_i64_at_span(ctx, offset as i64, span);
     let target = crate::ir::RuntimeFnId::ArraySlice;
     // The slice copies the SOURCE's slot layout. A gradual source (a declared `: array` return,
@@ -639,7 +653,9 @@ fn lower_positional_spread_tail(
         }
         _ => None,
     };
-    let result_ty = if gradual_into_typed.is_some() {
+    let result_ty = if bind_values && matches!(source_ty, PhpType::Array(_) | PhpType::AssocArray { .. }) {
+        source_ty.clone()
+    } else if gradual_into_typed.is_some() || bind_values {
         PhpType::Array(Box::new(PhpType::Mixed))
     } else {
         expected.clone()
@@ -654,6 +670,20 @@ fn lower_positional_spread_tail(
         target.effects(),
         Some(span),
     );
+    if bind_values {
+        // Each value beyond the regular parameters is bound to the declared element type.
+        let walked = super::variadic_args::lower_unpack_walk_variadic_tail(
+            ctx,
+            sig,
+            vec![(span, super::indexed_array_literals::SpreadItem::Spread(sliced))],
+            span,
+        );
+        return if super::variadic_args::variadic_param_is_iterable(sig) {
+            walked
+        } else {
+            super::variadic_args::collected_hash_as_list(ctx, sig, walked, span)
+        };
+    }
     let Some(element) = gradual_into_typed else {
         return sliced;
     };
@@ -998,7 +1028,7 @@ pub(super) fn emit_positional_spread_min_len_guard(
     } else {
         "exactly"
     };
-    let file = ctx.source_path().unwrap_or("unknown").to_string();
+    let file = ctx.call_file(span);
     let line = ctx.call_site_span.unwrap_or(span).line;
     for offset in 0..min_len {
         let passed = spread_idx + offset;

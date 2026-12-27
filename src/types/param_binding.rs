@@ -214,30 +214,28 @@ pub(crate) enum ParamBinding {
     Rejected,
 }
 
-/// Runtime acceptance classes carried by managed typed-property reference cells.
+/// Whether a reference held by a property declared `ty` judges the values written through it.
 ///
-/// The codes are shared by EIR lowering, which selects one from the property's declared type,
-/// and the runtime guard, which enforces it before a callee write is coerced into the cell.
-pub(crate) const PROPERTY_REF_TYPE_INT: u8 = 1;
-pub(crate) const PROPERTY_REF_TYPE_STRING: u8 = 2;
-pub(crate) const PROPERTY_REF_TYPE_FLOAT: u8 = 3;
-pub(crate) const PROPERTY_REF_TYPE_BOOL: u8 = 4;
-pub(crate) const PROPERTY_REF_TYPE_FALSE: u8 = 5;
-pub(crate) const PROPERTY_REF_TYPE_ARRAY: u8 = 6;
-
-/// Returns the runtime acceptance class for a property that supports typed-reference writes.
-pub(crate) fn property_ref_type_code(ty: &PhpType) -> Option<u8> {
-    if matches!(ty, PhpType::False) {
-        return Some(PROPERTY_REF_TYPE_FALSE);
+/// php attaches the property's declaration to every reference bound to it
+/// (`ZEND_REF_HAS_TYPE_SOURCES`). `mixed` accepts everything and needs no guard; a
+/// pointer, a buffer or a packed record is an elephc storage no boxed value stands for, so its references keep the compile-time rules.
+pub(crate) fn property_reference_is_judged(ty: &PhpType) -> bool {
+    match ty {
+        PhpType::Int
+        | PhpType::Float
+        | PhpType::Str
+        | PhpType::Bool
+        | PhpType::False
+        | PhpType::Void
+        | PhpType::Never
+        | PhpType::Array(_)
+        | PhpType::AssocArray { .. }
+        | PhpType::Iterable
+        | PhpType::Callable
+        | PhpType::Object(_) => true,
+        PhpType::Union(members) => members.iter().all(property_reference_is_judged),
+        _ => false,
     }
-    Some(match ty.codegen_repr() {
-        PhpType::Int | PhpType::Narrow(_) => PROPERTY_REF_TYPE_INT,
-        PhpType::Str => PROPERTY_REF_TYPE_STRING,
-        PhpType::Float => PROPERTY_REF_TYPE_FLOAT,
-        PhpType::Bool => PROPERTY_REF_TYPE_BOOL,
-        PhpType::Array(_) | PhpType::AssocArray { .. } => PROPERTY_REF_TYPE_ARRAY,
-        _ => return None,
-    })
 }
 
 /// Returns the declared scalar that a runtime-typed argument bound to parameter `index` is
@@ -252,6 +250,30 @@ pub(crate) fn runtime_scalar_guard_param(
     sig: &crate::types::FunctionSig,
     index: usize,
 ) -> Option<&PhpType> {
+    let declared = declared_scalar_param(sig, index)?;
+    (!has_null_default(sig, index)).then_some(declared)
+}
+
+/// The declared scalar a callable's invoker checks parameter `index` against.
+///
+/// Unlike [`runtime_scalar_guard_param`], a nullable scalar whose default is `null` still counts:
+/// the invoker has no other place to refuse `"zz"` for `?int $q = null`.
+pub(crate) fn invoker_scalar_guard_param(
+    sig: &crate::types::FunctionSig,
+    index: usize,
+) -> Option<&PhpType> {
+    let declared = declared_scalar_param(sig, index)?;
+    let nullable = matches!(declared, PhpType::Union(members) if members.contains(&PhpType::Void));
+    (nullable || !has_null_default(sig, index)).then_some(declared)
+}
+
+/// Whether parameter `index` defaults to `null`.
+fn has_null_default(sig: &crate::types::FunctionSig, index: usize) -> bool {
+    matches!(sig.defaults.get(index), Some(Some(default)) if matches!(default.kind, ExprKind::Null))
+}
+
+/// The declared scalar, nullable scalar or scalar union of by-value regular parameter `index`.
+fn declared_scalar_param(sig: &crate::types::FunctionSig, index: usize) -> Option<&PhpType> {
     if index >= crate::types::call_args::regular_param_count(sig)
         || !sig.declared_params.get(index).copied().unwrap_or(false)
         || sig.ref_params.get(index).copied().unwrap_or(false)
@@ -275,9 +297,6 @@ pub(crate) fn runtime_scalar_guard_param(
         PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool
     ) && !scalar_union
     {
-        return None;
-    }
-    if matches!(sig.defaults.get(index), Some(Some(default)) if matches!(default.kind, ExprKind::Null)) {
         return None;
     }
     Some(declared)

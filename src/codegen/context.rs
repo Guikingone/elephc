@@ -109,6 +109,16 @@ pub(super) fn body_label_scope(name: &str) -> u64 {
     hash & 0x0000_ffff_ffff_ffff
 }
 
+/// The entry symbol of the shared helper `key`, for a caller that holds no function context.
+pub(super) fn keyed_global_label(key: &str, prefix: &str) -> String {
+    format!(
+        "_eir_{}_{}_{:012x}_0",
+        SHARED_HELPER_FRAGMENT,
+        label_fragment(prefix),
+        body_label_scope(key)
+    )
+}
+
 /// Runtime representation known for one local slot at the current EIR instruction.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LocalSlotRepresentation {
@@ -386,7 +396,10 @@ impl<'a> FunctionContext<'a> {
                 | super::runtime_callable_invoker::CALLABLE_PROFILE_WARN_BY_REF
                 | super::runtime_callable_invoker::CALLABLE_PROFILE_LANGUAGE_CALL
         } else if self.current_inst.and_then(|id| self.function.instruction(id))
-            .is_some_and(|inst| inst.op == Op::CallableDescriptorInvoke)
+            .is_some_and(|inst| matches!(
+                // `new $class(...)` binds the constructor as a call written in the program does.
+                inst.op, Op::CallableDescriptorInvoke | Op::DynamicObjectNewMixed
+            ))
             && !crate::codegen::shared_mixed_callable::is_shared_helper_name(&self.function.name)
         {
             encoded | super::runtime_callable_invoker::CALLABLE_PROFILE_LANGUAGE_CALL
@@ -699,13 +712,7 @@ impl<'a> FunctionContext<'a> {
     /// bodies in other workers spell it to call it. It is the one label that must come from the
     /// key rather than from whoever happened to emit the helper.
     pub(super) fn keyed_global_label(&mut self, key: &str, prefix: &str) -> String {
-        let scope = body_label_scope(key);
-        format!(
-            "_eir_{}_{}_{:012x}_0",
-            SHARED_HELPER_FRAGMENT,
-            label_fragment(prefix),
-            scope
-        )
+        keyed_global_label(key, prefix)
     }
 
     /// Returns a module-unique label for an emitted entry point that must stay a real
@@ -1891,6 +1898,45 @@ impl<'a> FunctionContext<'a> {
             let offset = self.local_offset(slot)?;
             super::frame::emit_owned_local_cleanup(self, slot, offset, &target_ty);
         }
+        Ok(())
+    }
+
+    /// Prepares an element write that may throw, keeping the source local's box in its slot.
+    ///
+    /// Same ownership for the helper as `prepare_mutated_source_local_owner`, but a refused value
+    /// leaves the variable holding its container. Returns whether the caller owes
+    /// `settle_mutated_source_local_owner` once the helper is back, before it publishes the result.
+    pub(super) fn lend_mutated_source_local_owner(
+        &mut self,
+        slot: LocalSlotId,
+        value: ValueId,
+    ) -> Result<bool> {
+        if !self.mutated_source_local_owner_is_boxed(slot, value)?
+            || self.numeric_local_slots.contains(&slot)
+        {
+            self.prepare_mutated_source_local_owner(slot, value)?;
+            return Ok(false);
+        }
+        if self.needs_borrowed_container_lease(slot, value)? {
+            let ty = self.load_value_to_result(value)?;
+            abi::emit_incref_if_refcounted(self.emitter, &ty);
+        }
+        let container = abi::int_arg_reg_name(self.emitter.target, 1);
+        self.load_value_to_reg(value, container)?;
+        let offset = self.local_offset(slot)?;
+        abi::load_at_offset(self.emitter, abi::int_result_reg(self.emitter), offset);
+        abi::emit_call_label(self.emitter, "__rt_mixed_lend_container");
+        Ok(true)
+    }
+
+    /// Releases the box a completed element write was lent from and empties its slot.
+    ///
+    /// Clobbers the result register: the write's result must already be stored.
+    pub(super) fn settle_mutated_source_local_owner(&mut self, slot: LocalSlotId) -> Result<()> {
+        let offset = self.local_offset(slot)?;
+        abi::load_at_offset(self.emitter, abi::int_result_reg(self.emitter), offset);
+        abi::emit_store_zero_to_local_slot(self.emitter, offset);
+        abi::emit_call_label(self.emitter, "__rt_mixed_settle_container");
         Ok(())
     }
 

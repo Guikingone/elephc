@@ -4157,16 +4157,17 @@ fn emit_class_uninitialized_property_marker_tables(
 /// allocator reproduce the direct allocator's observable state exactly, the same way
 /// `_class_uninit_prop_offsets_*` does for typed-uninitialized slots.
 ///
-/// Each row is three words: the slot offset, the payload descriptor tag and a flag for a declared,
-/// default-less slot whose cell starts with the uninitialized sentinel. The rows come from
+/// Each row is four words: the slot offset, the payload descriptor tag, a flag for a declared,
+/// default-less slot whose cell starts with the uninitialized sentinel, and the typed-reference
+/// guard record of a declared slot (0 = an ordinary cell). The rows come from
 /// `ClassInfo::owned_reference_property_slots`, the same source the direct allocator uses, and the
-/// cell is built by `__rt_reference_cell_new` just as there.
+/// cell is built by the same allocators as there. The records name compiled helpers, so the
+/// code generator emits them (`property_reference_record_label`).
 fn emit_class_owned_reference_property_tables(
     out: &mut String,
     max_class_id: Option<u64>,
     class_info_by_id: &HashMap<u64, &ClassInfo>,
 ) {
-    let mut guard_rows = String::new();
     if let Some(max_class_id) = max_class_id {
         for class_id in 0..=max_class_id {
             let Some(class_info) = class_info_by_id.get(&class_id) else {
@@ -4180,28 +4181,20 @@ fn emit_class_owned_reference_property_tables(
                 ".globl _class_ref_prop_offsets_{0}\n_class_ref_prop_offsets_{0}:\n",
                 class_id
             ));
-            for (row, (offset, tag, starts_uninitialized, guard)) in offsets.into_iter().enumerate() {
-                // The last three words carry a typed property's reference guard: the diagnostic
-                // suffix pointer and length, and the acceptance code (0 = an ordinary cell).
-                let (suffix_symbol, suffix_len, code) = match &guard {
-                    Some((suffix, code)) => {
-                        let symbol = format!("_class_ref_prop_guard_{}_{}", class_id, row);
-                        let escaped = suffix.replace('\\', "\\\\").replace('"', "\\\"");
-                        guard_rows.push_str(&format!("{symbol}:\n    .ascii \"{escaped}\"\n"));
-                        (symbol, suffix.len(), *code)
-                    }
-                    None => ("0".to_string(), 0, 0),
+            for (offset, tag, starts_uninitialized, guarded) in offsets {
+                let record = if guarded {
+                    property_reference_record_label(class_id, offset)
+                } else {
+                    "0".to_string()
                 };
                 out.push_str(&format!(
-                    "    .quad {}, {}, {}, {}, {}, {}\n",
-                    offset, tag, starts_uninitialized as u8, suffix_symbol, suffix_len, code
+                    "    .quad {}, {}, {}, {}\n",
+                    offset, tag, starts_uninitialized as u8, record
                 ));
             }
         }
     }
 
-    out.push_str(&guard_rows);
-    out.push_str("    .balign 8\n"); // the byte strings above must not misalign the quad tables that follow
     out.push_str(".globl _class_ref_prop_counts\n_class_ref_prop_counts:\n");
     if let Some(max_class_id) = max_class_id {
         for class_id in 0..=max_class_id {
@@ -4228,11 +4221,20 @@ fn emit_class_owned_reference_property_tables(
     }
 }
 
-/// Returns `(slot offset, descriptor tag, starts uninitialized)` for the object-owned reference
-/// properties of one class layout, exactly what the direct allocator hands `__rt_reference_cell_new`.
+/// The symbol of the typed-reference guard record of one class layout's property slot.
+///
+/// The by-name allocation rows address it and the code generator defines it, because the record
+/// points at the declared type's compiled helpers.
+pub(crate) fn property_reference_record_label(class_id: u64, slot_offset: usize) -> String {
+    format!("_class_ref_prop_guard_{class_id}_{slot_offset}")
+}
+
+/// Returns `(slot offset, descriptor tag, starts uninitialized, typed-reference guarded)` for the
+/// object-owned reference properties of one class layout, what the direct allocator hands the
+/// reference-cell allocators.
 fn class_owned_reference_property_offsets(
     class_info: &ClassInfo,
-) -> Vec<(usize, i64, bool, Option<crate::types::PropertyReferenceGuard>)> {
+) -> Vec<(usize, i64, bool, bool)> {
     class_info
         .owned_reference_property_slots()
         .into_iter()
@@ -4241,7 +4243,7 @@ fn class_owned_reference_property_offsets(
                 offset,
                 crate::codegen_support::runtime::reference_cells::payload_tag(&php_type),
                 starts_uninitialized,
-                guard,
+                guard.is_some(),
             )
         })
         .collect()
@@ -6069,7 +6071,7 @@ mod boxed_result_mask_tests {
 
     /// Builds a signature carrying only the return type, which is all the mask reads.
     fn returning(return_type: PhpType) -> FunctionSig {
-        FunctionSig { decl_line: 0,
+        FunctionSig { decl_site: Default::default(),
             params: Vec::new(),
             param_type_exprs: Vec::new(),
             param_attributes: Vec::new(),
@@ -6221,7 +6223,7 @@ mod tests {
 
     /// Builds a direct physical method signature for source-entry lookup tests.
     fn direct_method_signature() -> FunctionSig {
-        FunctionSig { decl_line: 0,
+        FunctionSig { decl_site: Default::default(),
             params: Vec::new(),
             param_type_exprs: Vec::new(),
             param_attributes: Vec::new(),
@@ -6316,7 +6318,7 @@ mod tests {
     #[test]
     fn test_eval_hook_metadata_flags_on_every_supported_target() {
         let mut info = empty_class_info(1, "__propget_virtual");
-        let signature = crate::types::FunctionSig { decl_line: 0,
+        let signature = crate::types::FunctionSig { decl_site: Default::default(),
             params: Vec::new(), param_type_exprs: Vec::new(), param_attributes: Vec::new(),
             defaults: Vec::new(), return_type: PhpType::Int, declared_return: true,
             by_ref_return: false, ref_params: Vec::new(), declared_params: Vec::new(),

@@ -19,13 +19,19 @@ pub(in crate::codegen) fn function_signature_from_eir_with_param_count(
     function: &crate::ir::Function,
     param_count: usize,
 ) -> FunctionSig {
+    let decl_site = function.signature.as_ref().map(|signature| signature.decl_site.clone())
+        .filter(|site| site.line != 0)
+        .or_else(|| function.closure_origin.as_ref()
+            .filter(|origin| origin.span.is_from_source())
+            .map(|origin| crate::types::DeclSite::of(origin.span)))
+        .unwrap_or_default();
     let mut source = function.signature.clone();
     if let Some(signature) = &mut source {
         ensure_variadic_param_slot(signature);
     }
     if let Some(signature) = &function.signature {
         if signature.params.len() == param_count {
-            return source.unwrap();
+            return FunctionSig { decl_site, ..source.unwrap() };
         }
     }
     let source = source.as_ref();
@@ -35,7 +41,7 @@ pub(in crate::codegen) fn function_signature_from_eir_with_param_count(
         .collect();
     let is_generator = source.map_or(function.flags.is_generator, |signature| signature.is_generator);
 
-    FunctionSig { decl_line: 0,
+    FunctionSig { decl_site,
         params: function
             .params
             .iter()

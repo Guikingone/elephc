@@ -29,6 +29,8 @@ fn array_value_type_tag(elem_ty: &PhpType) -> Option<u8> {
         PhpType::Object(_) => 6,
         PhpType::Mixed => 7,
         PhpType::Union(_) => 7,
+        // `callable ...$q` keeps the PHP values it was given, boxed.
+        PhpType::DeclaredCallable => 7,
         PhpType::Void => 8,
         // Without this arm an array of closures kept tag 0 and every `mixed` reader boxed each
         // closure as an INT: `foreach ($pipes as $pipe)` behind a `mixed` parameter handed back

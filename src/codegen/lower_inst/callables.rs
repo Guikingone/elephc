@@ -3296,7 +3296,7 @@ fn runtime_extern_descriptor_cases(
 
 /// Converts an EIR extern declaration into the PHP-facing wrapper signature.
 fn extern_decl_signature(decl: &crate::ir::ExternDecl) -> FunctionSig {
-    FunctionSig { decl_line: 0,
+    FunctionSig { decl_site: Default::default(),
         params: decl
             .params
             .iter()

@@ -68,6 +68,15 @@ pub(super) fn lower_nested_array_assign(
     lower_nested_array_assign_dispatch(ctx, target, value, span);
 }
 
+/// Returns the local variable at the base of an array-access chain.
+fn local_array_root(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::ArrayAccess { array, .. } => local_array_root(array),
+        ExprKind::Variable(name) => Some(name),
+        _ => None,
+    }
+}
+
 /// Returns the `$GLOBALS['literal']` node at the base of an array-access chain.
 fn globals_array_root(expr: &Expr) -> Option<(&Expr, &str)> {
     match &expr.kind {
@@ -133,6 +142,9 @@ pub(crate) fn capture_globals_array_target(
 fn lower_nested_array_assign_dispatch(
     ctx: &mut LoweringContext<'_, '_>, target: &Expr, value: &Expr, span: Span,
 ) {
+    if let Some(root) = local_array_root(target) {
+        super::array_write_storage::box_scalar_local_for_array_write(ctx, root, span);
+    }
     let update = desugared_element_update(value, span, |read| read == target);
     if let Some(ElementUpdate::NullCoalesce { read, default }) = update {
         let mut snapshots = Vec::new();

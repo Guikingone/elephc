@@ -59,9 +59,10 @@ struct Redeclaration {
 /// subclass redeclares it.
 ///
 /// Returns `None` when the ordinary lowering already matches php-src: the receiver is not
-/// `static`, the scope's method is not private, or no subclass redeclares it. `$this->m()`
-/// reaches the static path with an object receiver and keeps the scope's private method, as
-/// php-src's instance-call lookup does.
+/// `static`, the scope's method is not private, or no subclass redeclares it. `$object->m()` and
+/// `$object::m()` arrive with an object receiver and the class it is typed with: a private method
+/// of that class is kept, as php-src's instance-call lookup does, and only an override that
+/// widens a parameter to `mixed` gets an arm, picked by the object's class.
 pub(super) fn try_lower_private_late_static_call(
     ctx: &mut LoweringContext<'_, '_>,
     receiver: &StaticReceiver,
@@ -70,7 +71,19 @@ pub(super) fn try_lower_private_late_static_call(
     expr: &Expr,
     object_receiver: Option<crate::ir::ValueId>,
 ) -> Option<LoweredValue> {
-    if object_receiver.is_some() || !matches!(receiver, StaticReceiver::Static) {
+    if let Some(object) = object_receiver {
+        if !matches!(ctx.builder.value_php_type(object).codegen_repr(), PhpType::Object(_)) {
+            return None;
+        }
+        let scope = static_receiver_class_name(ctx, receiver)?;
+        let private = ctx.classes.get(scope.as_str())?.static_method_visibilities
+            .get(&php_symbol_key(method)) == Some(&Visibility::Private);
+        let arms = if private { Vec::new() } else { private_late_static_arms(ctx, &scope, method) };
+        return (!arms.is_empty()).then(|| {
+            lower_private_late_static_dispatch(ctx, receiver, method, args, expr, &scope, arms, object_receiver)
+        });
+    }
+    if !matches!(receiver, StaticReceiver::Static) {
         return None;
     }
     let scope = ctx.current_class.clone()?;
@@ -83,7 +96,7 @@ pub(super) fn try_lower_private_late_static_call(
             ctx, receiver, method, args, expr, None, StaticCallBinding::Dispatched(&dispatch),
         ));
     }
-    Some(lower_private_late_static_dispatch(ctx, receiver, method, args, expr, &scope, arms))
+    Some(lower_private_late_static_dispatch(ctx, receiver, method, args, expr, &scope, arms, None))
 }
 
 /// Encodes the arms of a dispatch codegen can run inside one call, as `Class=id,id;Class=id`,
@@ -414,7 +427,9 @@ fn joined_result_type(
 }
 
 /// Emits the called-class dispatch: one compare per affected class, one arm per resolution,
-/// and the scope's own method for every other called class.
+/// and the scope's own method for every other called class. The called class is the frame's, or the
+/// class of `object` when the call was written on an object.
+#[allow(clippy::too_many_arguments)]
 fn lower_private_late_static_dispatch(
     ctx: &mut LoweringContext<'_, '_>,
     receiver: &StaticReceiver,
@@ -423,6 +438,7 @@ fn lower_private_late_static_dispatch(
     expr: &Expr,
     scope: &str,
     arms: Vec<(PrivateLateStaticArm, Vec<u64>)>,
+    object: Option<crate::ir::ValueId>,
 ) -> LoweredValue {
     let span = expr.span;
     let result_type = joined_result_type(ctx, receiver, method, &arms);
@@ -447,12 +463,13 @@ fn lower_private_late_static_dispatch(
         .then(|| ctx.declare_owned_hidden_temp(result_type.clone()));
     let split_initialized = ctx.initialized_slots_snapshot();
     let merge = ctx.builder.create_named_block("private_static.merge", Vec::new());
+    let class_id_op = if object.is_some() { Op::ObjectClassId } else { Op::LoadCalledClassId };
     let called_class_id = ctx.emit_value(
-        Op::LoadCalledClassId,
-        Vec::new(),
+        class_id_op,
+        object.into_iter().collect(),
         None,
         PhpType::Int,
-        Op::LoadCalledClassId.default_effects(),
+        class_id_op.default_effects(),
         Some(span),
     );
     let mut arm_blocks = Vec::new();
@@ -495,7 +512,7 @@ fn lower_private_late_static_dispatch(
         ctx.reference_call_context.as_mut().unwrap().adopted = false;
     }
     let value = lower_static_method_call_bound(
-        ctx, receiver, method, args, expr, None, StaticCallBinding::Resolved,
+        ctx, receiver, method, args, expr, object, StaticCallBinding::Resolved,
     );
     finish_private_late_static_arm(
         ctx, temp_name.as_deref(), &result_type, value, merge, &mut reachable_initialized,
@@ -562,7 +579,7 @@ fn lower_private_late_static_dispatch(
             ctx.reference_call_context.as_mut().unwrap().adopted = false;
         }
         let value = lower_static_method_call_bound(
-            ctx, &target, target_method, &call_args, expr, None, binding,
+            ctx, &target, target_method, &call_args, expr, object, binding,
         );
         finish_private_late_static_arm(
             ctx, temp_name.as_deref(), &result_type, value, merge,

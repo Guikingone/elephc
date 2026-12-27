@@ -1,0 +1,22 @@
+Cannot assign string to reference held by property A::$i of type int
+12
+Cannot assign array to reference held by property A::$s of type ?string
+"5"
+Cannot assign string to reference held by property A::$l of type array
+[2]
+Cannot assign int to reference held by property A::$c of type ?Closure
+Closure
+Cannot assign string to reference held by property A::$n of type ?int
+null
+Cannot assign string to reference held by property A::$f of type float
+float(3)
+Cannot assign string to reference held by property A::$i of type int
+44
+Cannot assign array to reference held by property A::$i of type int
+44
+Cannot assign string to reference held by property A::$i of type int
+5
+7
+Cannot assign string to reference held by property A::$i of type int
+7
+float(4)

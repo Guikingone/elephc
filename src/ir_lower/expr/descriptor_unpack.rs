@@ -50,6 +50,58 @@ pub(super) struct DescriptorUnpackState {
     next_index: String,
     /// Hidden boolean slot set once any named key has been bound.
     named_seen: String,
+    /// Set when the container is the by-value variadic parameter of a known callee.
+    collector: Option<VariadicCollector>,
+}
+
+/// The by-value variadic parameter an unpack walk fills directly, with no invoker behind it to
+/// read its entries through their references and to bind them to the declared element type.
+pub(super) struct VariadicCollector {
+    /// The declared scalar element (`int`, `?int`), with the signature and parameter index it is
+    /// declared at. The indexed parameter carries the scalar without its null.
+    pub(super) scalar: Option<(FunctionSig, usize)>,
+    /// Any other declared element type an entry has to belong to, or the nullable scalar.
+    pub(super) declared: Option<PhpType>,
+    /// The 1-based argument position of the first collected value.
+    pub(super) first_position: usize,
+}
+
+impl VariadicCollector {
+    /// Whether the declaration restricts or converts the values the variadic collects.
+    pub(super) fn constrains_elements(&self) -> bool {
+        self.scalar.is_some() || self.declared.is_some()
+    }
+}
+
+/// Runs `bind` over the boxed value in `slot` unless it is null, and stores the result back
+/// boxed. The current block afterwards is where both paths meet.
+pub(super) fn bind_nullable_scalar_slot(
+    ctx: &mut LoweringContext<'_, '_>,
+    slot: &str,
+    span: Span,
+    bind: impl FnOnce(&mut LoweringContext<'_, '_>, LoweredValue) -> LoweredValue,
+) {
+    let done = ctx.builder.create_named_block("collector.element.done", Vec::new());
+    let convert = ctx.builder.create_named_block("collector.element.convert", Vec::new());
+    let value = borrow_unpack_entry(ctx, slot, span);
+    let null = ctx.emit_value(
+        Op::IsNull, vec![value.value], None, PhpType::Bool, Op::IsNull.default_effects(), Some(span),
+    );
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: null.value,
+        then_target: done,
+        then_args: Vec::new(),
+        else_target: convert,
+        else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(convert);
+    let value = borrow_unpack_entry(ctx, slot, span);
+    let converted = bind(ctx, value);
+    let boxed = ctx.box_value_as_mixed(converted, PhpType::Mixed, Some(span));
+    clear_unpack_slot(ctx, slot, span);
+    ctx.store_local(slot, boxed, PhpType::Mixed, Some(span));
+    branch_to(ctx, done);
+    ctx.builder.position_at_end(done);
 }
 
 /// Opens unpack bookkeeping for one already published descriptor hash container.
@@ -57,6 +109,7 @@ pub(super) fn begin_descriptor_unpack(
     ctx: &mut LoweringContext<'_, '_>,
     owner: LocalSlotId,
     hash_ty: PhpType,
+    collector: Option<VariadicCollector>,
     span: Span,
 ) -> DescriptorUnpackState {
     let next_index = ctx.declare_hidden_temp(PhpType::Int);
@@ -75,7 +128,7 @@ pub(super) fn begin_descriptor_unpack(
         &Expr::new(ExprKind::BoolLiteral(false), span),
         span,
     );
-    DescriptorUnpackState { owner, hash_ty, next_index, named_seen }
+    DescriptorUnpackState { owner, hash_ty, next_index, named_seen, collector }
 }
 
 /// Forgets the named entries seen so far: php rejects a positional entry only after a name from
@@ -102,6 +155,11 @@ pub(super) fn bind_descriptor_unpack_positional(
     iterator_owner: Option<LocalSlotId>,
     span: Span,
 ) {
+    let value = if state.collector.as_ref().is_some_and(|collector| collector.declared.is_none()) {
+        bind_collected_element(ctx, state, value, span)
+    } else {
+        value
+    };
     let (value, owner) = root_descriptor_binding_value(ctx, value, span);
     reject_positional_after_named(ctx, state, iterator_owner, span);
     let key = ctx.load_local(&state.next_index, Some(span));
@@ -129,6 +187,11 @@ pub(super) fn bind_descriptor_unpack_named(
     iterator_owner: Option<LocalSlotId>,
     span: Span,
 ) {
+    let value = if state.collector.as_ref().is_some_and(|collector| collector.declared.is_none()) {
+        bind_collected_element(ctx, state, value, span)
+    } else {
+        value
+    };
     let (value, owner) = root_descriptor_binding_value(ctx, value, span);
     reject_duplicate_name(ctx, state, key, iterator_owner, span);
     insert_descriptor_entry(ctx, state, key, value, span);
@@ -255,13 +318,19 @@ pub(super) fn lower_descriptor_unpack_source(
         let current = ctx.emit_value(
             Op::IterCurrentValue,
             vec![iterator.value],
-            Some(if by_ref_origin.is_some() { Immediate::I64(1) } else { Immediate::Bool(true) }),
+            // A by-value variadic parameter holds the values, not the source's references.
+            match (by_ref_origin, &state.collector) {
+                (Some(_), _) => Some(Immediate::I64(1)),
+                (None, Some(_)) => None,
+                (None, None) => Some(Immediate::Bool(true)),
+            },
             PhpType::Mixed,
             Op::IterCurrentValue.default_effects(),
             Some(span),
         );
         ctx.store_local(&value_slot, current, PhpType::Mixed, Some(span));
     }
+    bind_unpacked_entry(ctx, state, &value_slot, iterator_owner, span);
     let named_key = ctx.builder.create_named_block("descriptor.unpack.key.named", Vec::new());
     let index_check = ctx.builder.create_named_block("descriptor.unpack.key.check", Vec::new());
     let positional_key =
@@ -340,6 +409,100 @@ pub(super) fn lower_descriptor_unpack_source(
     if let Some(slot) = source_owner {
         retire_owned_call_operand(ctx, slot, span);
     }
+}
+
+/// Binds one collected value to the variadic parameter's declared scalar, when it has one.
+///
+/// php numbers a collected argument by its position, which only the walk knows, and names no
+/// parameter; an entry with a string key takes the next positional number.
+fn bind_collected_element(
+    ctx: &mut LoweringContext<'_, '_>,
+    state: &DescriptorUnpackState,
+    value: LoweredValue,
+    span: Span,
+) -> LoweredValue {
+    let Some((sig, index)) = state.collector.as_ref().and_then(|collector| collector.scalar.as_ref()) else {
+        return value;
+    };
+    let next = ctx.load_local(&state.next_index, Some(span));
+    let collector = state.collector.as_ref().expect("a scalar element belongs to a collector");
+    let shown = collector.declared.as_ref().unwrap_or(&sig.params[*index].1);
+    super::variadic_args::bind_collected_scalar(
+        ctx, sig, *index, shown, collector.first_position, value, next, span,
+    )
+}
+
+/// Checks the unpacked entry in `value_slot` against a declared element type that is not a plain
+/// scalar, before the entry is stored, and converts the value of a nullable scalar in place.
+///
+/// The refusal leaves through a direct `Throw` like the walk's other guards, after the iterator
+/// owner: the entry, the source and the container stay published for the unwinder.
+fn bind_unpacked_entry(
+    ctx: &mut LoweringContext<'_, '_>,
+    state: &DescriptorUnpackState,
+    value_slot: &str,
+    iterator_owner: Option<LocalSlotId>,
+    span: Span,
+) {
+    let Some(collector) = &state.collector else { return };
+    let Some(declared) = &collector.declared else { return };
+    if collector.scalar.is_some() {
+        bind_nullable_scalar_slot(ctx, value_slot, span, |ctx, value| {
+            bind_collected_element(ctx, state, value, span)
+        });
+        return;
+    }
+    // The checks read the entry as an ordinary variable, several times: a hidden temporary hands
+    // its owner to each reader, so they get a local that holds a reference of its own.
+    let alias = ctx.declare_synthetic_php_local(PhpType::Mixed);
+    let element = Expr::new(ExprKind::Variable(alias.clone()), span);
+    let Some(accepted) = super::enum_argument_guards::accepts_type(declared, &element, span) else {
+        return;
+    };
+    let value = borrow_unpack_entry(ctx, value_slot, span);
+    store_value_into_temp(ctx, &alias, PhpType::Mixed, value, span);
+    let done = ctx.builder.create_named_block("collector.element.done", Vec::new());
+    let refused = ctx.builder.create_named_block("collector.element.refused", Vec::new());
+    let accepted = lower_expr(ctx, &accepted);
+    let accepted = lower_truthy_bool(ctx, accepted, Some(span));
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: accepted.value,
+        then_target: done,
+        then_args: Vec::new(),
+        else_target: refused,
+        else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(refused);
+    if let Some(slot) = iterator_owner {
+        ctx.retire_iter_start_owner(slot, span);
+    }
+    let literal = |text: String| Expr::new(ExprKind::StringLiteral(text), span);
+    let concat = super::enum_argument_guards::concat;
+    let position = Expr::new(ExprKind::BinaryOp {
+        left: Box::new(Expr::new(ExprKind::Variable(state.next_index.clone()), span)),
+        op: BinOp::Add,
+        right: Box::new(Expr::new(ExprKind::IntLiteral(collector.first_position as i64), span)),
+    }, span);
+    let (callee, called_in) = super::variadic_args::collected_refusal_texts(ctx, span);
+    let message = concat(
+        literal(format!("{callee}(): Argument #")),
+        concat(position, concat(
+            literal(format!(
+                " must be of type {}, ",
+                crate::types::diagnostic_names::php_type_name(declared),
+            )),
+            concat(
+                super::enum_argument_guards::runtime_debug_type(&element, span),
+                literal(called_in),
+                span,
+            ),
+            span,
+        ), span),
+        span,
+    );
+    super::enum_argument_guards::throw_message(ctx, "TypeError", message, span);
+    ctx.builder.position_at_end(done);
+    clear_unpack_slot(ctx, &alias, span);
 }
 
 /// Writes one borrowed entry into the published container.

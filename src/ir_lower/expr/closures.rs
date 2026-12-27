@@ -628,6 +628,10 @@ pub(super) fn lower_closure_with_context(
     let contextual_arg_types = hinted_param_types
         .as_deref()
         .unwrap_or(contextual_arg_types);
+    let variadic_type = match &expr.kind {
+        ExprKind::Closure { variadic_type, .. } => variadic_type.as_ref(),
+        _ => None,
+    };
     let signature = if contextual_arg_types.is_empty() && bound_this_context.is_none() {
         function::lower_closure_function(
             ctx,
@@ -635,6 +639,7 @@ pub(super) fn lower_closure_with_context(
             params,
             variadic,
             variadic_by_ref,
+            variadic_type,
             return_type,
             body,
             &capture_params,
@@ -653,6 +658,7 @@ pub(super) fn lower_closure_with_context(
             params,
             variadic,
             variadic_by_ref,
+            variadic_type,
             return_type,
             body,
             &capture_params,

@@ -383,7 +383,7 @@ mod tests {
     /// Builds a fully declared fixed signature for export validation tests.
     fn signature(params: Vec<(String, PhpType)>, return_type: PhpType) -> FunctionSig {
         let len = params.len();
-        FunctionSig { decl_line: 0,
+        FunctionSig { decl_site: Default::default(),
             params,
             param_type_exprs: vec![None; len],
             param_attributes: vec![Vec::new(); len],

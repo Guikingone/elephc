@@ -835,6 +835,8 @@ fn finalize_user_asm(
         &mut shared,
         regalloc_linear,
     )?;
+    // The by-name allocation rows point at the typed-reference guard records of their classes.
+    lower_inst::register_class_reference_guard_records(module, &mut data, &mut shared);
     // The module-level helpers above resolve callables too, so they can ask for a shared body.
     lower_inst::emit_pending_property_guard_helpers(module, &mut emitter, &mut data, &mut shared)?;
     // ...and reflect a class (an eval or callable wrapper that hands back a member reflector), so

@@ -210,7 +210,10 @@ pub(super) fn register_closure_param_lines(display_name: &str, span: Span) {
 }
 
 /// Returns where parameter `index` of `callee` is declared, if known.
+///
+/// Closures are recorded under their label alone, without the class errors name them with.
 pub(crate) fn param_decl_site(callee: &str, index: usize) -> Option<Span> {
+    let callee = callee.find("::{closure:").map_or(callee, |at| &callee[at + 2..]);
     PARAM_DECL_LINES.with(|slot| {
         slot.borrow().get(&crate::names::php_symbol_key(callee)).and_then(|sites| sites.get(index).copied())
     })
@@ -219,7 +222,15 @@ pub(crate) fn param_decl_site(callee: &str, index: usize) -> Option<Span> {
 /// Spells the callee of a parameter `TypeError`: an anonymous class's method is named by the
 /// class alone (`class@anonymous`, `Parent@anonymous`), as PHP prints it, because the NUL in
 /// the class's runtime name ends the string before `::method`.
+///
+/// A closure declared in a class is named with it: `C::{closure:C::m():3}`.
 pub(super) fn guard_callee_label(ctx: &LoweringContext<'_, '_>, callable: &str) -> String {
+    if callable.starts_with("{closure:") {
+        return match ctx.labelled_closure_class(callable) {
+            Some(class) => format!("{}::{callable}", ctx.php_class_label(class.trim_start_matches('\\'))),
+            None => callable.to_string(),
+        };
+    }
     match callable.split_once("::") {
         Some((class, _)) if crate::parser::is_anonymous_class_name(class) => ctx.php_class_label(class),
         _ => callable.to_string(),
@@ -465,7 +476,7 @@ pub(super) fn guard_scalar_param(
         name != crate::func_args::HIDDEN_ARGC_PARAM && name != crate::func_args::HIDDEN_ARGS_PARAM
     }).count() + 1;
     let callable = ctx.call_description.clone().unwrap_or_default();
-    let source_path = ctx.source_path().unwrap_or("unknown").to_string();
+    let source_path = ctx.call_file(span);
     // PHP's "called in" names the line where the call starts, not the argument's line. An
     // internal method's refusal (`Exception::__construct()`, a URI method under
     // `strict_types=1`) has no such suffix.
@@ -492,9 +503,13 @@ pub(super) fn guard_scalar_param(
     // guard whose operands the call already roots can raise from the thunk: the release-on-
     // refusal form keeps its inline throw, which frees the operands it owns first.
     let framed = match (source, ctx.binding_trace.clone()) {
-        (GuardSource::Recorded(arg_span), Some((all, failing)))
+        (GuardSource::Recorded(_) | GuardSource::Unrecorded, Some((all, failing)))
             if !release_on_refusal && also_release.is_empty() && !is_internal_uri_callee(&callable) =>
         {
+            let arg_span = match source {
+                GuardSource::Recorded(arg_span) => arg_span,
+                _ => span,
+            };
             super::call_arg_coercion::argument_declaration_span_at(ctx, arg_span, index).and_then(|decl| {
                 let (callee_label, _) = prefix.split_once("(): ")?;
                 let tail = suffix.strip_prefix(" given")?.to_string();
@@ -521,7 +536,7 @@ pub(super) fn guard_scalar_param(
         ctx, value, &declared, &prefix, &suffix, span,
         ScalarGuardEmit {
             release_on_refusal, also_release: also_release.to_vec(), diagnostic_span, complete: false,
-            framed,
+            framed, position: None,
         },
     )
 }
@@ -543,7 +558,7 @@ pub(crate) fn guard_reference_scalar_local(
         name != crate::func_args::HIDDEN_ARGC_PARAM && name != crate::func_args::HIDDEN_ARGS_PARAM
     }).count() + 1;
     let callable = ctx.call_description.clone().unwrap_or_else(|| "call".to_string());
-    let source_path = ctx.source_path().unwrap_or("unknown").to_string();
+    let source_path = ctx.call_file(span);
     let line = ctx.call_site_span.map_or(span.line, |call| call.line);
     let prefix = format!(
         "{}(): Argument #{argument} (${}) must be of type {}, ",
@@ -559,7 +574,7 @@ pub(crate) fn guard_reference_scalar_local(
     let value = ctx.load_local(local, Some(span));
     emit_scalar_guard(
         ctx, value, declared, &prefix, &suffix, span,
-        ScalarGuardEmit { release_on_refusal: false, also_release: Vec::new(), diagnostic_span, complete: false, framed: None },
+        ScalarGuardEmit { release_on_refusal: false, also_release: Vec::new(), diagnostic_span, complete: false, framed: None, position: None },
     );
 }
 
@@ -577,7 +592,13 @@ pub(crate) struct ScalarGuardEmit {
     pub(crate) complete: bool,
     /// Raise a refusal from the callee's frame instead of the caller's.
     pub(crate) framed: Option<FramedGuard>,
+    /// The argument's 1-based position when it is only known at run time (an element collected
+    /// from an unpacked source): it replaces [`RUNTIME_POSITION`] in `prefix`.
+    pub(crate) position: Option<crate::ir::ValueId>,
 }
+
+/// Stands in a guard's message prefix for the position [`ScalarGuardEmit::position`] holds.
+pub(crate) const RUNTIME_POSITION: char = '\u{2}';
 
 /// The callee-framed refusal of a guard: the thunk that throws from the callee's frame, the
 /// refused argument's position, the call's other (already rooted) operands, and the call site
@@ -625,6 +646,9 @@ pub(crate) fn emit_scalar_guard(
     let complete = if options.complete { "c" } else { "" };
     // Operand 0 is the checked value; with the `r` flag the rest are released on refusal.
     let mut guard_operands = vec![value.value];
+    // A runtime position is operand 1 instead: such a guard owns nothing to release.
+    debug_assert!(options.position.is_none() || releases.is_empty());
+    guard_operands.extend(options.position);
     guard_operands.extend(releases);
     let mut encoded = format!("{mode}{release}{complete}\u{1f}{prefix}\u{1f}{suffix}");
     // A callee-framed refusal appends its thunk, the failing position and the call site, and

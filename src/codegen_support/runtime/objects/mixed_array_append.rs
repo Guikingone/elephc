@@ -9,6 +9,7 @@
 //! - The helper consumes the owned boxed Mixed value on every path.
 //! - Indexed arrays derive the append key once and delegate COW/slot conversion
 //!   to `__rt_mixed_array_set`; associative arrays use `__rt_hash_append`.
+//! - A scalar receiver goes to `__rt_mixed_scalar_array_write`.
 //! - Tag 8 and legacy tag-4/tag-5 null-container payloads autovivify through
 //!   `__rt_mixed_cell_autovivify_array` before the append.
 
@@ -47,7 +48,13 @@ fn emit_mixed_array_append_aarch64(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_mixed_array_append_object");                 // preserve PHP append as a boxed null offset
     emitter.instruction("cmp x9, #8");                                          // is the receiver PHP null?
     emitter.instruction("b.eq __rt_mixed_array_append_autovivify");             // PHP `$x[]` autovivifies null to an indexed array
-    emitter.instruction("b __rt_mixed_array_append_drop");                      // incompatible scalar receivers drop this write
+    // -- a scalar is refused or, for false, converted by the shared helper --
+    emitter.instruction("mov x1, #0");                                          // the first append key of a converted false is zero
+    emitter.instruction("mov x2, #-1");                                         // key_hi = -1 marks an integer array key
+    emitter.instruction("ldr x3, [sp, #8]");                                    // transfer the owned value
+    emitter.instruction("ldp x29, x30, [sp, #16]");                             // restore the caller frame before the tail call
+    emitter.instruction("add sp, sp, #32");                                     // release the append frame
+    emitter.instruction("b __rt_mixed_scalar_array_write");                     // apply PHP's rule for a receiver that is no container
 
     emitter.label("__rt_mixed_array_append_indexed");
     emitter.instruction("ldr x10, [x0, #8]");                                   // load the indexed-array payload pointer
@@ -146,7 +153,13 @@ fn emit_mixed_array_append_x86_64(emitter: &mut Emitter) {
     emitter.instruction("je __rt_mixed_array_append_object");                   // preserve PHP append as a boxed null offset
     emitter.instruction("cmp r10, 8");                                          // is the receiver PHP null?
     emitter.instruction("je __rt_mixed_array_append_autovivify");               // PHP `$x[]` autovivifies null to an indexed array
-    emitter.instruction("jmp __rt_mixed_array_append_drop");                    // incompatible scalar receivers drop this write
+    // -- a scalar is refused or, for false, converted by the shared helper --
+    emitter.instruction("xor esi, esi");                                        // the first append key of a converted false is zero
+    emitter.instruction("mov rdx, -1");                                         // key_hi = -1 marks an integer array key
+    emitter.instruction("mov rcx, QWORD PTR [rbp - 16]");                       // transfer the owned value
+    emitter.instruction("mov rsp, rbp");                                        // release the append frame
+    emitter.instruction("pop rbp");                                             // restore the caller frame before the tail call
+    emitter.instruction("jmp __rt_mixed_scalar_array_write");                   // apply PHP's rule for a receiver that is no container
 
     emitter.label("__rt_mixed_array_append_indexed");
     emitter.instruction("mov r10, QWORD PTR [rdi + 8]");                        // load the indexed-array payload pointer

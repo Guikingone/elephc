@@ -205,7 +205,7 @@ fn sparse_callable_reference_and_scope_writes_invalidate_facts() {
         (Op::BindRefCellPtr, Some(Immediate::LocalSlot(first)), false),
         (Op::IterCurrentValueRef, Some(Immediate::LocalSlot(first)), false),
         (Op::PromoteLocalRefCell, Some(Immediate::LocalSlotPair { first, second }), true),
-        (Op::PromoteLocalRefCell, Some(Immediate::PropertyRefCell { first, second, suffix_and_type: 0 }), true),
+        (Op::PromoteLocalRefCell, Some(Immediate::PropertyRefCell { first, second, property: crate::ir::DataId::from_raw(0) }), true),
         (Op::AliasLocalRefCell, Some(Immediate::LocalSlotPair { first, second }), true),
         (Op::RetainLocalRefCell, Some(Immediate::LocalSlotPair { first, second }), true),
         (Op::BindRefCellPtr, Some(Immediate::LocalSlotPair { first, second }), true),

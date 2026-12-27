@@ -628,7 +628,11 @@ fn emit_planned_new_candidate_test(
         .and_then(|class_info| class_info.methods.get(&php_symbol_key("__construct")))
         .and_then(|sig| static_new_droppable_surplus_args(sig, args))
         .map_or(args, |keep| &args[..keep]);
+    // The checker resolved no constructor for this site, so it recorded no argument to check: the
+    // arm decides from the value types against the constructor it selected.
+    ctx.scalar_guards_unrecorded = true;
     let object = lower_new_object(ctx, &class, branch_args, branches.expr);
+    ctx.scalar_guards_unrecorded = false;
     store_value_into_temp(
         ctx,
         branches.result_temp,

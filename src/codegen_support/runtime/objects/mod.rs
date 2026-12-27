@@ -31,6 +31,7 @@ mod object_not_array;
 mod mixed_array_set;
 mod mixed_buffer_access;
 mod mixed_cell_autovivify;
+mod mixed_scalar_array_write;
 mod new_by_name;
 mod class_id_by_name;
 mod native_debug;
@@ -82,6 +83,9 @@ mod incomplete_view;
 pub(crate) use incomplete_view::emit_incomplete_view;
 pub(crate) use mixed_buffer_access::emit_mixed_buffer_access;
 pub(crate) use mixed_cell_autovivify::emit_mixed_cell_autovivify_array;
+pub(crate) use mixed_scalar_array_write::{
+    emit_mixed_scalar_array_write, FALSE_TO_ARRAY_DEPRECATION, SCALAR_ARRAY_WRITE_MESSAGE,
+};
 pub(crate) use new_by_name::{
     emit_hidden_private_property_inits, emit_new_by_name, emit_object_init_reference_cells,
 };

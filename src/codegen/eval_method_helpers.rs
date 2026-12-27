@@ -3172,7 +3172,7 @@ mod tests {
             IrType::I64,
             PhpType::Object("ConcreteResolver".to_string()),
         ));
-        let signature = FunctionSig { decl_line: 0,
+        let signature = FunctionSig { decl_site: Default::default(),
             params: Vec::new(),
             param_type_exprs: Vec::new(),
             param_attributes: Vec::new(),
@@ -3368,7 +3368,7 @@ mod source_entry_tests {
     /// Builds a fixed-arity signature with the given parameter types.
     fn signature(params: Vec<(String, PhpType)>) -> FunctionSig {
         let len = params.len();
-        FunctionSig { decl_line: 0,
+        FunctionSig { decl_site: Default::default(),
             params,
             param_type_exprs: vec![None; len],
             param_attributes: vec![Vec::new(); len],

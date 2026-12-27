@@ -1,5 +1,5 @@
 //! Purpose:
-//! Registers, at program start, the typed-reference guard of every declared scalar/array static
+//! Registers, at program start, the typed-reference guard of every declared typed static
 //! property, so a write through a reference to a typed static slot is judged like php judges a
 //! write through a reference held by a typed property.
 //!
@@ -9,10 +9,9 @@
 //! Key details:
 //! - A static slot is raw `.comm` storage with no managed header, so unlike an instance
 //!   property's typed reference cell it cannot carry its constraint; the constraint lives in a
-//!   table keyed by slot address that `__rt_property_reference_store_guard` scans.
-//! - An entry is 48 bytes laid out like the metadata of a typed-property cell: slot address,
-//!   a spare word, diagnostic suffix pointer, suffix length, acceptance code, a spare word.
-//!   The runtime guard then shares one acceptance dispatch and one TypeError tail.
+//!   table keyed by slot address that `__rt_reference_store_admit` scans.
+//! - An entry is three words laid out like a typed-property cell: slot address, a spare word,
+//!   guard record. The runtime routine then reads the record at the same offset for both.
 //! - Only programs that take a static slot's address as a reference register the table
 //!   (`Module::typed_static_reference_guards`); every other program leaves the runtime header
 //!   zero and its guard probes return immediately.
@@ -22,10 +21,7 @@ use crate::codegen::context::FunctionContext;
 use crate::codegen_support::abi;
 use crate::codegen_support::data_section::DataWord;
 use crate::names::static_property_symbol;
-use crate::types::param_binding::property_ref_type_code;
-
-/// Words in one guard entry (48 bytes, the runtime guard's scan stride).
-const ENTRY_WORDS: usize = 6;
+use crate::types::PropertyReferenceGuard;
 
 /// Emits the guard table for the module's declared typed statics and stores its address and
 /// entry count into the runtime header (`_typed_static_guards`).
@@ -47,13 +43,10 @@ pub(super) fn register(ctx: &mut FunctionContext<'_>) {
         .filter(|name| referenced.contains(*name))
         .collect();
     classes.sort();
-    let mut entries: Vec<(String, String, u8)> = Vec::new();
+    let mut entries: Vec<(String, PropertyReferenceGuard)> = Vec::new();
     for class_name in classes {
         let info = &ctx.module.class_infos[class_name];
-        for (property, php_type) in &info.static_properties {
-            if !info.declared_static_properties.contains(property) {
-                continue;
-            }
+        for (property, _) in &info.static_properties {
             let declaring = info
                 .static_property_declaring_classes
                 .get(property)
@@ -63,34 +56,18 @@ pub(super) fn register(ctx: &mut FunctionContext<'_>) {
             if declaring != class_name.as_str() {
                 continue;
             }
-            // A slot stored boxed keeps its declaration in `boxed_static_declared_types`.
-            let php_type = info.boxed_static_declared_types.get(property).unwrap_or(php_type);
-            let Some(code) = property_ref_type_code(php_type) else {
-                continue;
-            };
-            let suffix = format!(
-                " to reference held by property {}::${} of type {}",
-                declaring.trim_start_matches('\\'),
-                property,
-                crate::types::diagnostic_names::php_type_name(php_type),
-            );
-            entries.push((static_property_symbol(declaring, property), suffix, code));
+            if let Some(guard) = info.static_property_reference_guard(class_name, property) {
+                entries.push((static_property_symbol(declaring, property), guard));
+            }
         }
     }
     if entries.is_empty() {
         return;
     }
-    let mut words = Vec::with_capacity(entries.len() * ENTRY_WORDS);
-    for (symbol, suffix, code) in &entries {
-        let (label, length) = ctx.data.add_string(suffix.as_bytes());
-        words.extend([
-            DataWord::Symbol(symbol.clone()),
-            DataWord::U64(0),
-            DataWord::Symbol(label),
-            DataWord::U64(length as u64),
-            DataWord::U64(u64::from(*code)),
-            DataWord::U64(0),
-        ]);
+    let mut words = Vec::with_capacity(entries.len() * 3);
+    for (symbol, guard) in &entries {
+        let record = super::lower_inst::reference_guard_record(ctx, guard);
+        words.extend([DataWord::Symbol(symbol.clone()), DataWord::U64(0), DataWord::Symbol(record)]);
     }
     let table = ctx.data.add_words(words);
     ctx.emitter.comment("register the typed-static reference guards");

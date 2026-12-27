@@ -43,6 +43,8 @@ pub(super) mod reference_return;
 mod shared_tails;
 mod string_return;
 mod scalar_param_args;
+mod type_guard_args;
+pub(super) use type_guard_args::{judged_declaration, parameter_type_guard, ParameterTypeGuard};
 mod tagged_args;
 
 pub(in crate::codegen) use scalar_param_args::InvokerScalarGuards;
@@ -167,6 +169,9 @@ pub(super) struct RuntimeCallableInvoker<'a> {
     /// Set for a user callable: boxed arguments bound to its declared non-nullable scalar
     /// parameters are checked like a direct call's (`scalar_param_args`).
     pub(super) scalar_guards: Option<InvokerScalarGuards>,
+    /// Set for a user callable: how a boxed argument of each parameter declared with a class,
+    /// container, `callable` or union type is judged, indexed like `sig.params`.
+    pub(super) type_guards: &'a [Option<ParameterTypeGuard>],
     /// Set for a builtin reached through a descriptor: a wrong argument count raises php's
     /// `ArgumentCountError` (`strlen() expects exactly 1 argument, 0 given`) instead of the generic one.
     pub(super) internal_arity: Option<InternalArity<'a>>,
@@ -215,6 +220,8 @@ struct InvokerEmitContext {
     internal_arity: Option<(String, usize, Option<usize>, bool)>,
     /// Module facts for the scalar-parameter checks, when this invoker performs them.
     scalar_guards: Option<InvokerScalarGuards>,
+    /// Type checks of the non-scalar parameters, indexed like `FunctionSig::params`.
+    type_guards: Vec<Option<ParameterTypeGuard>>,
     /// The declared scalar parameter currently being decoded, when it is checked.
     scalar_parameter: Option<scalar_param_args::ScalarParameter>,
     /// Declaration line of the user callable this body adapts, `0` when it has none: php converts
@@ -246,6 +253,7 @@ impl InvokerEmitContext {
             normalizes_assoc: false,
             internal_arity: None,
             scalar_guards: None,
+            type_guards: Vec::new(),
             scalar_parameter: None,
             decl_line: 0,
         }
@@ -472,6 +480,10 @@ fn emit_invoker_name_table(data: &mut DataSection, sig: &FunctionSig) -> Option<
                 crate::codegen::lower_inst::declared_parameter_contract(ty)
                     .map(|(_, type_name)| type_name)
                     .or_else(|| crate::codegen::lower_inst::nullable_scalar_type_name(ty))
+                    .or_else(|| {
+                        judged_declaration(ty)
+                            .map(|_| crate::types::diagnostic_names::php_property_type_name(ty))
+                    })
             })
             .flatten()
             .map(|type_name| {
@@ -572,7 +584,8 @@ fn emit_runtime_callable_invoker_impl(
     ctx.normalizes_assoc = normalizes_assoc;
     ctx.mbstring_operation = invoker.mbstring_operation;
     ctx.scalar_guards = invoker.scalar_guards.clone();
-    ctx.decl_line = invoker.sig.decl_line;
+    ctx.type_guards = invoker.type_guards.to_vec();
+    ctx.decl_line = invoker.sig.decl_site.line;
     ctx.mbstring_variable_ref_warnings = invoker.mbstring_variable_ref_warnings;
     ctx.internal_arity = invoker.internal_arity.as_ref().map(|arity| {
         (arity.name.to_string(), arity.min, arity.max, arity.helper_collector)
@@ -1274,6 +1287,8 @@ fn emit_loaded_indexed_array_callback_call(
         let marker_aware = matches!(elem_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
             && variadic_elem_ty.codegen_repr() == PhpType::Mixed
             && !variadic_param_is_by_ref(sig);
+        let element_guard = crate::types::signatures::variadic_param_index(sig)
+            .and_then(|index| ctx.type_guards.get(index).cloned().flatten());
         let stored_ty;
         if marker_aware {
             let marker_label = ctx.next_label("invoker_variadic_ref_value");
@@ -1293,15 +1308,57 @@ fn emit_loaded_indexed_array_callback_call(
             // The materialized value is already one owned Mixed cell: no extra retain.
             emit_box_loaded_invoker_ref_cell_value_as_mixed(emitter, ctx);
             emitter.label(&stored_label);
+            if let Some(guard) = &element_guard {
+                // The value is owned here: it is rooted while the declaration judges it, and a
+                // converted replacement takes its place.
+                ctx.argument_owners.record_coercion_source(emitter);
+                abi::emit_push_reg(emitter, result_reg);
+                if emit_variadic_element_guard(emitter, ctx, data, guard, tail_index_reg, source_base + 1) {
+                    ctx.argument_owners.clear_coercion_source(emitter);
+                    release_preserved_mixed_after_arg_coercion(emitter, &PhpType::Mixed);
+                } else {
+                    ctx.argument_owners.clear_coercion_source(emitter);
+                    abi::emit_pop_reg(emitter, result_reg);
+                }
+            }
             stored_ty = PhpType::Mixed;
         } else {
+            let owns_source = matches!(elem_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+                && !variadic_param_is_by_ref(sig);
+            if owns_source {
+                // The same marker can arrive here: the value it references is judged and stored.
+                // Either way the element is owned and rooted until its storage form is built.
+                let marker_label = ctx.next_label("invoker_variadic_ref_value");
+                let ready_label = ctx.next_label("invoker_variadic_value_ready");
+                let result_reg = abi::int_result_reg(emitter);
+                let tag_reg = abi::secondary_scratch_reg(emitter);
+                abi::emit_load_from_address(emitter, tag_reg, result_reg, 0);
+                emit_branch_if_invoker_ref_cell_tag(tag_reg, &marker_label, emitter);
+                abi::emit_incref_if_refcounted(emitter, &PhpType::Mixed);
+                abi::emit_jump(emitter, &ready_label);
+                emitter.label(&marker_label);
+                emit_box_loaded_invoker_ref_cell_value_as_mixed(emitter, ctx);
+                emitter.label(&ready_label);
+                ctx.argument_owners.record_coercion_source(emitter);
+                abi::emit_push_reg(emitter, result_reg);
+            }
             // A declared collector (`int ...$xs`) refuses what its element type refuses, each
             // element as the argument at its own position, exactly as php checks it: the cast
             // alone turned `"x"` into 0 and constructed the object.
             let declared_variadic = crate::types::signatures::variadic_param_index(sig)
                 .is_some_and(|index| sig.declared_params.get(index).copied().unwrap_or(false));
             if declared_variadic && matches!(elem_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_)) {
-                if let Some((tags, type_name)) =
+                if let Some(guard) = &element_guard {
+                    if emit_variadic_element_guard(emitter, ctx, data, guard, tail_index_reg, source_base + 1)
+                        && owns_source
+                    {
+                        // The converted replacement becomes the rooted source of the storage form.
+                        ctx.argument_owners.clear_coercion_source(emitter);
+                        release_preserved_mixed_after_arg_coercion(emitter, &PhpType::Mixed);
+                        ctx.argument_owners.record_coercion_source(emitter);
+                        abi::emit_push_reg(emitter, abi::int_result_reg(emitter));
+                    }
+                } else if let Some((tags, type_name)) =
                     crate::codegen::lower_inst::declared_parameter_contract(&variadic_elem_ty)
                 {
                     let labels = ctx.next_label("variadic_parameter");
@@ -1317,11 +1374,20 @@ fn emit_loaded_indexed_array_callback_call(
                     );
                 }
             }
-            let (coerced_ty, boxed_to_mixed) = coerce_current_value_to_target(
-                emitter, ctx, data, &elem_ty, Some(&variadic_elem_ty),
-            );
+            let (coerced_ty, boxed_to_mixed) = if owns_source && variadic_elem_ty.codegen_repr() == PhpType::Str {
+                let copy = ctx.next_label("invoker_variadic_string");
+                let persist = ctx.next_label("invoker_variadic_string_persist");
+                abi::emit_owned_mixed_string(emitter, &copy, &persist);
+                (PhpType::Str, true)
+            } else {
+                coerce_current_value_to_target(emitter, ctx, data, &elem_ty, Some(&variadic_elem_ty))
+            };
             if !boxed_to_mixed {
                 abi::emit_incref_if_refcounted(emitter, &coerced_ty);
+            }
+            if owns_source {
+                ctx.argument_owners.clear_coercion_source(emitter);
+                release_preserved_mixed_after_arg_coercion(emitter, &coerced_ty);
             }
             stored_ty = coerced_ty;
         }
@@ -1513,6 +1579,23 @@ fn callback_arg_target_ty<'a>(
     } else {
         None
     }
+}
+
+/// Judges one boxed collected argument against the collector's element type, refusing it as the
+/// argument at `tail_index_reg + position_bias`. Answers as [`type_guard_args::emit_guard`].
+fn emit_variadic_element_guard(
+    emitter: &mut Emitter,
+    ctx: &mut InvokerEmitContext,
+    data: &mut DataSection,
+    guard: &ParameterTypeGuard,
+    tail_index_reg: &str,
+    position_bias: usize,
+) -> bool {
+    type_guard_args::emit_guard(emitter, ctx, guard, |emitter, _| {
+        crate::codegen::lower_inst::emit_variadic_parameter_refusal(
+            emitter, data, guard.type_name(), tail_index_reg, position_bias,
+        );
+    })
 }
 
 /// Returns whether the visible variadic parameter is declared by-reference.
@@ -3264,28 +3347,30 @@ fn push_materialized_mixed_hash_value_arg(
     ctx: &mut InvokerEmitContext,
     data: &mut DataSection,
 ) -> PhpType {
-    let release_mixed_after_coerce = release_source_mixed_after_coerce
-        && target_ty.is_some_and(|target_ty| {
-            !matches!(target_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
-                && can_coerce_result_to_type(&PhpType::Mixed, target_ty)
-        });
-    if release_mixed_after_coerce {
+    if release_source_mixed_after_coerce {
+        // Rooted while the declaration judges it: a refusal unwinds past this function.
         ctx.argument_owners.record_coercion_source(emitter);
         abi::emit_push_reg(emitter, abi::int_result_reg(emitter));
     }
     let (pushed_ty, owns_coerced) =
         owned_value_args::coerce(emitter, ctx, data, &PhpType::Mixed, target_ty);
+    let binds_source = !owns_coerced && matches!(pushed_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_));
     // A borrowed hash cell and every unboxed heap payload need their own invoker lease.
     // Newly boxed Mixed results and normalized callable descriptors already carry that owner.
     if !owns_coerced
         && (pushed_ty.is_refcounted() || pushed_ty == PhpType::Callable)
-        && (!release_source_mixed_after_coerce || pushed_ty.codegen_repr() != PhpType::Mixed)
+        && !(release_source_mixed_after_coerce && binds_source)
     {
         abi::emit_incref_if_refcounted(emitter, &pushed_ty);
     }
-    if release_mixed_after_coerce {
+    if release_source_mixed_after_coerce {
         ctx.argument_owners.clear_coercion_source(emitter);
-        release_preserved_mixed_after_arg_coercion(emitter, &pushed_ty);
+        if binds_source {
+            // The parameter takes the box itself, with its owner.
+            abi::emit_pop_reg(emitter, abi::int_result_reg(emitter));
+        } else {
+            release_preserved_mixed_after_arg_coercion(emitter, &pushed_ty);
+        }
     }
     abi::emit_push_result_value(emitter, &pushed_ty);
     pushed_ty
@@ -4153,9 +4238,15 @@ fn emit_loaded_assoc_variadic_array_arg(
     if shape.collector_needs_count {
         public_args::insert_assoc_count_prefix(emitter, count_reg, &variadic_elem_ty);
     }
+    let owner = (!variadic_param_is_by_ref(sig)).then(|| shape.variadic_owner_index());
+    if let Some(owner) = owner {
+        // A refused entry unwinds from the middle of the loop: the partial hash is owned already.
+        ctx.argument_owners.record_pushed(owner, &variadic_ty, emitter);
+    }
     emit_loaded_assoc_variadic_entries(
         source_hash_reg,
         sig,
+        owner,
         shape.visible_regular,
         shape.visible_regular,
         shape.collector_prefix(),
@@ -4171,14 +4262,15 @@ fn emit_loaded_assoc_variadic_array_arg(
 #[allow(clippy::too_many_arguments)]
 fn emit_loaded_assoc_variadic_entries(
     source_hash_reg: &str,
-    _sig: &FunctionSig,
+    sig: &FunctionSig,
+    owner: Option<usize>,
     skip_numeric_before: usize,
     skip_param_names_before: usize,
     first_numeric_key: usize,
     preserve_references: bool,
     emitter: &mut Emitter,
     ctx: &mut InvokerEmitContext,
-    _data: &mut DataSection,
+    data: &mut DataSection,
 ) {
     const SCRATCH_BYTES: usize = 96;
     const CURSOR_OFF: usize = 0;
@@ -4189,7 +4281,12 @@ fn emit_loaded_assoc_variadic_entries(
     const VALUE_HI_OFF: usize = 40;
     const VALUE_TAG_OFF: usize = 48;
     const NUMERIC_KEY_OFF: usize = 56;
+    // 1-based position of the last argument collected, which a refusal names.
+    const POSITION_OFF: usize = 64;
 
+    let element_guard = crate::types::signatures::variadic_param_index(sig)
+        .filter(|_| !preserve_references)
+        .and_then(|index| ctx.type_guards.get(index).cloned().flatten());
     let loop_label = ctx.next_label("assoc_variadic_loop");
     let done_label = ctx.next_label("assoc_variadic_done");
     let skip_label = ctx.next_label("assoc_variadic_skip");
@@ -4220,6 +4317,12 @@ fn emit_loaded_assoc_variadic_entries(
                 abi::emit_store_to_address(emitter, "r10", "rsp", NUMERIC_KEY_OFF);
             }
         }
+    }
+
+    if element_guard.is_some() {
+        let scratch = abi::secondary_scratch_reg(emitter);
+        abi::emit_load_int_immediate(emitter, scratch, skip_numeric_before as i64);
+        abi::emit_store_to_address(emitter, scratch, invoker_stack_reg(emitter), POSITION_OFF);
     }
 
     // -- fetch the next source entry and classify its key --
@@ -4281,6 +4384,21 @@ fn emit_loaded_assoc_variadic_entries(
 
     // -- insert the surviving entry into the variadic hash --
     emitter.label(&insert_label);
+    if let Some(guard) = &element_guard {
+        emit_box_assoc_variadic_entry(VALUE_LO_OFF, VALUE_HI_OFF, VALUE_TAG_OFF, emitter, ctx);
+        emit_guard_boxed_assoc_variadic_entry(guard, POSITION_OFF, emitter, ctx, data);
+        emit_insert_owned_assoc_variadic_box(SCRATCH_BYTES, KEY_PTR_OFF, KEY_LEN_OFF, emitter);
+        if let Some(owner) = owner {
+            // The insertion may have moved the hash.
+            ctx.argument_owners.record_normalized_container(owner, emitter);
+        }
+        abi::emit_jump(emitter, &loop_label);
+        emitter.label(&skip_label);
+        abi::emit_jump(emitter, &loop_label);
+        emitter.label(&done_label);
+        abi::emit_release_temporary_stack(emitter, SCRATCH_BYTES);
+        return;
+    }
     emit_insert_assoc_variadic_entry(
         SCRATCH_BYTES,
         KEY_PTR_OFF,
@@ -4367,6 +4485,116 @@ fn emit_skip_if_key_in_name_table(
             emitter.instruction(&format!("jne {}", skip_label));                // skip entries consumed by a named fixed parameter
         }
     }
+}
+
+/// The stack pointer of the invoker's target.
+fn invoker_stack_reg(emitter: &Emitter) -> &'static str {
+    match emitter.target.arch {
+        Arch::AArch64 => "sp",
+        Arch::X86_64 => "rsp",
+    }
+}
+
+/// Leaves the saved hash entry in the integer result register as one owned boxed cell.
+fn emit_box_assoc_variadic_entry(
+    value_lo_off: usize,
+    value_hi_off: usize,
+    value_tag_off: usize,
+    emitter: &mut Emitter,
+    ctx: &mut InvokerEmitContext,
+) {
+    let raw = ctx.next_label("assoc_variadic_box_raw");
+    let ready = ctx.next_label("assoc_variadic_boxed");
+    let (tag, lo, hi) = match emitter.target.arch {
+        Arch::AArch64 => ("x0", "x1", "x2"),
+        Arch::X86_64 => ("rax", "rdi", "rsi"),
+    };
+    abi::emit_load_temporary_stack_slot(emitter, tag, value_tag_off);
+    abi::emit_load_temporary_stack_slot(emitter, lo, value_lo_off);
+    abi::emit_load_temporary_stack_slot(emitter, hi, value_hi_off);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("cmp x0, #7");                                  // is the entry already a boxed cell?
+            emitter.instruction(&format!("b.ne {raw}"));                        // no: box the raw payload
+        }
+        Arch::X86_64 => {
+            emitter.instruction("cmp rax, 7");                                  // is the entry already a boxed cell?
+            emitter.instruction(&format!("jne {raw}"));                         // no: box the raw payload
+        }
+    }
+    abi::emit_reg_move(emitter, tag, lo);
+    abi::emit_call_label(emitter, "__rt_incref");
+    abi::emit_load_temporary_stack_slot(emitter, tag, value_lo_off);
+    abi::emit_jump(emitter, &ready);
+    emitter.label(&raw);
+    abi::emit_call_label(emitter, "__rt_mixed_from_value");
+    emitter.label(&ready);
+}
+
+/// Judges the owned box in the integer result register against the collector's element type and
+/// leaves the owned box to collect there. `position_off` counts the arguments collected so far.
+fn emit_guard_boxed_assoc_variadic_entry(
+    guard: &ParameterTypeGuard,
+    position_off: usize,
+    emitter: &mut Emitter,
+    ctx: &mut InvokerEmitContext,
+    data: &mut DataSection,
+) {
+    let stack = invoker_stack_reg(emitter);
+    let position = abi::secondary_scratch_reg(emitter);
+    abi::emit_load_temporary_stack_slot(emitter, position, position_off);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("add {position}, {position}, #1"));    // one more argument collected
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("add {position}, 1"));                 // one more argument collected
+        }
+    }
+    abi::emit_store_to_address(emitter, position, stack, position_off);
+    // The box is rooted while the declaration judges it.
+    ctx.argument_owners.record_coercion_source(emitter);
+    abi::emit_push_reg(emitter, abi::int_result_reg(emitter));
+    let replaced = type_guard_args::emit_guard(emitter, ctx, guard, |emitter, _| {
+        // Never returns, so a callee-saved register may carry the position; the guard and this
+        // function each hold one pushed slot above the scratch area.
+        let position = match emitter.target.arch {
+            Arch::AArch64 => "x21",
+            Arch::X86_64 => "r14",
+        };
+        abi::emit_load_temporary_stack_slot(emitter, position, position_off + 32);
+        crate::codegen::lower_inst::emit_variadic_parameter_refusal(
+            emitter, data, guard.type_name(), position, 0,
+        );
+    });
+    ctx.argument_owners.clear_coercion_source(emitter);
+    if replaced {
+        release_preserved_mixed_after_arg_coercion(emitter, &PhpType::Mixed);
+    } else {
+        abi::emit_pop_reg(emitter, abi::int_result_reg(emitter));
+    }
+}
+
+/// Moves the owned box in the integer result register into the variadic hash under the saved key.
+fn emit_insert_owned_assoc_variadic_box(
+    hash_slot_off: usize,
+    key_ptr_off: usize,
+    key_len_off: usize,
+    emitter: &mut Emitter,
+) {
+    let (hash, key_ptr, key_len, lo, hi, tag) = match emitter.target.arch {
+        Arch::AArch64 => ("x0", "x1", "x2", "x3", "x4", "x5"),
+        Arch::X86_64 => ("rdi", "rsi", "rdx", "rcx", "r8", "r9"),
+    };
+    abi::emit_reg_move(emitter, lo, abi::int_result_reg(emitter));
+    abi::emit_load_int_immediate(emitter, hi, 0);
+    abi::emit_load_int_immediate(emitter, tag, 7);
+    abi::emit_load_temporary_stack_slot(emitter, hash, hash_slot_off);
+    abi::emit_load_temporary_stack_slot(emitter, key_ptr, key_ptr_off);
+    abi::emit_load_temporary_stack_slot(emitter, key_len, key_len_off);
+    abi::emit_call_label(emitter, "__rt_hash_set");
+    let result = abi::int_result_reg(emitter);
+    abi::emit_store_to_address(emitter, result, invoker_stack_reg(emitter), hash_slot_off);
 }
 
 /// Inserts the current saved hash iterator entry into the variadic hash.
@@ -4628,6 +4856,7 @@ mod tests {
                     mbstring_variable_ref_warnings: false, owns_string_return: false,
                     php_return_status: false, defaults: &defaults,
                     scalar_guards: None,
+                    type_guards: &[],
                 };
                 emit_runtime_callable_invoker_impl(&mut emitter, &mut data, &invoker, true, None);
             }
@@ -4766,7 +4995,7 @@ mod tests {
     /// Native and eval invokers both catch cleanup failures but preserve their distinct escape ABIs.
     #[test]
     fn invoker_exception_cleanup_covers_native_and_eval_calls_on_all_targets() {
-        let sig = FunctionSig { decl_line: 0,
+        let sig = FunctionSig { decl_site: Default::default(),
             params: vec![("value".to_string(), PhpType::Str)],
             param_type_exprs: vec![None],
             param_attributes: vec![Vec::new()],
@@ -4791,6 +5020,7 @@ mod tests {
             php_return_status: false,
             defaults: &[None],
             scalar_guards: None,
+            type_guards: &[],
         };
         for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
             let target = Target::parse(name).unwrap();
@@ -5129,7 +5359,7 @@ mod tests {
     /// Builds a source-variadic signature with a hidden `__elephc_func_argc` slot after `$a`.
     fn hidden_argc_signature() -> FunctionSig {
         let count = 3;
-        FunctionSig { decl_line: 0,
+        FunctionSig { decl_site: Default::default(),
             params: vec![
                 ("a".to_string(), PhpType::Int),
                 (crate::func_args::HIDDEN_ARGC_PARAM.to_string(), PhpType::Int),
@@ -5159,7 +5389,7 @@ mod tests {
     /// Builds a hidden-collector signature whose first collector element is the actual count.
     fn hidden_collector_signature() -> FunctionSig {
         let count = 2;
-        FunctionSig { decl_line: 0,
+        FunctionSig { decl_site: Default::default(),
             params: vec![
                 ("a".to_string(), PhpType::Int),
                 (
@@ -5204,6 +5434,7 @@ mod tests {
             php_return_status: false,
             defaults: &defaults,
             scalar_guards: None,
+            type_guards: &[],
         };
         // The shared entry/exit routines come first, as the module emits them before any body, so
         // textual order checks still see the frame setup before the target call.

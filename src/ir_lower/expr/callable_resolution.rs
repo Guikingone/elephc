@@ -271,7 +271,7 @@ fn callable_user_function_arity_message(
     format!(
         "Too few arguments to function {}(), {given} passed in {} on line {} and {bound} {required} expected",
         function_name.trim_start_matches('\\'),
-        ctx.source_path().unwrap_or("unknown"),
+        ctx.call_file(span),
         span.line,
     )
 }
@@ -780,6 +780,7 @@ pub(super) fn lower_static_callable_call(
                 .or_else(|| (ctx.builder.function().name == name)
                     .then(|| ctx.builder.function().display_name.clone()).flatten())
                 .unwrap_or_else(|| "{closure}".to_string());
+            let label = super::scalar_param_guards::guard_callee_label(ctx, &label);
             let previous_description = ctx.call_description.replace(label);
             let previous_call_site = ctx.call_site_span.replace(expr.span);
             let mut arg_values = lower_callable_value_args(ctx, Some(&signature), callback_args);

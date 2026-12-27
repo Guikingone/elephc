@@ -164,6 +164,7 @@ pub(super) fn is_supported_builtin_spl_method(class_name: &str, method_key: &str
                 | "getarraycopy"
                 | "getflags"
                 | "setflags"
+                | "__elephc_json"
                 | "__serialize"
                 | "__unserialize"
         ),
@@ -184,6 +185,7 @@ pub(super) fn is_supported_builtin_spl_method(class_name: &str, method_key: &str
                 | "exchangearray"
                 | "getflags"
                 | "setflags"
+                | "__elephc_json"
                 | "__serialize"
                 | "__unserialize"
         ),

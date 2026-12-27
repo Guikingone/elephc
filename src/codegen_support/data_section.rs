@@ -608,6 +608,13 @@ impl DataSection {
         self.word_entries.push((name.to_string(), words.into()));
     }
 
+    /// Emits `words` under `name` without looking for an earlier definition, for a family of names
+    /// its caller mints once each (one record per property slot): the lookup of
+    /// [`Self::add_named_words`] walks every table of the program.
+    pub fn add_unique_named_words(&mut self, name: String, words: Vec<DataWord>) {
+        self.word_entries.push((name, words.into()));
+    }
+
     /// Looks up `label` in the common-symbol deduplication map; if found, returns the existing label.
     /// Otherwise inserts `label` into `comm_entries` with the given `size` and returns `label` unchanged.
     pub fn add_comm(&mut self, label: String, size: usize) -> String {

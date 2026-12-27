@@ -307,7 +307,7 @@ mod tests {
     /// Builds a resolved export fixture for deterministic header tests.
     fn export(name: &str, params: Vec<(&str, PhpType)>, return_type: PhpType) -> ExportedFunction {
         let len = params.len();
-        let source_sig = FunctionSig { decl_line: 0,
+        let source_sig = FunctionSig { decl_site: Default::default(),
             params: params.into_iter().map(|(name, ty)| (name.to_string(), ty)).collect(),
             param_type_exprs: vec![None; len],
             param_attributes: vec![Vec::new(); len],

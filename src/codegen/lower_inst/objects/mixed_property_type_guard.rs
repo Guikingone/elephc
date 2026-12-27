@@ -42,6 +42,11 @@
 //!   the string is never scanned twice.
 
 mod outlined;
+mod reference_guard_records;
+pub(in crate::codegen) use reference_guard_records::{
+    declaration_verdict_helpers, reference_guard_record, register_class_reference_guard_records,
+    verdict_only_refusal_record,
+};
 
 pub(in crate::codegen) use outlined::emit_pending_property_guard_helpers;
 pub(in crate::codegen) use outlined::lower_argument_mixed_to_union;
@@ -50,7 +55,7 @@ pub(in crate::codegen::lower_inst) use outlined::emit_lazy_get_result_binding;
 use super::*;
 use crate::codegen::lower_inst::runtime_class_messages;
 use crate::codegen_support::emit::Emitter;
-use crate::types::diagnostic_names::php_type_name;
+use crate::types::diagnostic_names::php_property_type_name;
 #[cfg(test)]
 use crate::types::diagnostic_names::php_union_type_name;
 
@@ -69,6 +74,8 @@ pub(in crate::codegen) const RUNTIME_TAGS: [(u8, &str); 10] = [
     (10, "Closure"),
 ];
 
+/// The runtime tag of a callable descriptor, which is a `Closure` object.
+const CLOSURE_TAG: u8 = 10;
 /// The runtime tag carrying a PHP string payload.
 const STRING_TAG: u8 = 1;
 /// The runtime tag carrying a PHP float payload.
@@ -112,6 +119,8 @@ enum TagAction {
     NumericStringIntOrFloat { fallback_bool: bool },
     /// An exact false member wins before a true source tries another scalar member.
     FalseOrScalar(Option<PhpType>),
+    /// PHP accepts exactly `false` here and refuses `true`; nothing is converted.
+    ExactFalse,
     /// PHP decides this object by its runtime class.
     ObjectClasses(ObjectPlan),
     /// PHP coerces this source to another union member; the arm produces the boxed result.
@@ -302,6 +311,21 @@ fn emit_guard_for_actions(
         return Ok(None);
     }
     outlined::emit_outlined_guard(ctx, value, slot, &actions, shared_arms)
+}
+
+/// Judges a boxed value stored into a declared static property under `strict_types`, before the
+/// weak-mode guard of the store itself.
+pub(super) fn emit_strict_static_guard(
+    ctx: &mut FunctionContext<'_>,
+    value: ValueId,
+    slot: &PropertySlot,
+) -> Result<()> {
+    match plan_strict_tag_actions(ctx, slot)? {
+        Some(actions) if !actions.iter().all(|action| matches!(action, TagAction::Accept)) => {
+            outlined::emit_guard_call(ctx, value, slot, true, false)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Returns true when the arm produces a replacement value instead of only judging the source.
@@ -1008,7 +1032,7 @@ fn property_diagnostic_suffix(slot: &PropertySlot) -> String {
     let reference = if slot.reference_declaration.is_some() { "reference held by " } else { "" };
     let declared = slot.reference_declaration.as_ref().unwrap_or(&slot.php_type);
     format!(" to {reference}property {}::${} of type {}",
-        slot.class_name, slot.property, php_type_name(declared))
+        slot.class_name, slot.property, php_property_type_name(declared))
 }
 
 /// Throws the same `TypeError` for an object, naming the class the value actually holds.
@@ -1074,6 +1098,8 @@ fn plan_tag_actions(
         PhpType::Object(class_name) => {
             Some(object_actions(ctx, std::slice::from_ref(class_name)))
         }
+        // A property's descriptor storage is a `Closure`: php has no `callable` property type.
+        PhpType::Callable => Some(object_actions(ctx, &["Closure".to_string()])),
         PhpType::Union(members) => union_actions(ctx, members, &slot.php_type)?,
         _ => None,
     })
@@ -1500,6 +1526,7 @@ fn classify_member(member: &PhpType) -> Option<MemberKind> {
         PhpType::Array(_) | PhpType::AssocArray { .. } => Some(MemberKind::Array),
         PhpType::Object(class_name) if class_name.is_empty() => Some(MemberKind::AnyObject),
         PhpType::Object(class_name) => Some(MemberKind::Object(class_name.clone())),
+        PhpType::Callable => Some(MemberKind::Object("Closure".to_string())),
         _ => None,
     }
 }
@@ -1513,7 +1540,7 @@ fn classify_member(member: &PhpType) -> Option<MemberKind> {
 fn types_the_guard_does_not_model() -> Vec<(PhpType, &'static str)> {
     vec![
         (
-            PhpType::Callable,
+            PhpType::DeclaredCallable,
             "`callable` is not a legal PHP property type and the checker already refuses it with \
              `Property C::$p cannot use type callable`, so there is no assignment to guard",
         ),
@@ -1848,9 +1875,10 @@ mod tests {
     /// The bare `object` type and `mixed` print the way PHP prints them.
     #[test]
     fn bare_object_and_mixed_type_names_match_php() {
-        assert_eq!(php_type_name(&PhpType::Object(String::new())), "object");
-        assert_eq!(php_type_name(&PhpType::Mixed), "mixed");
-        assert_eq!(php_type_name(&PhpType::Iterable), "Traversable|array");
+        assert_eq!(php_property_type_name(&PhpType::Object(String::new())), "object");
+        assert_eq!(php_property_type_name(&PhpType::Mixed), "mixed");
+        assert_eq!(php_property_type_name(&PhpType::Iterable), "Traversable|array");
+        assert_eq!(php_property_type_name(&PhpType::Callable), "Closure");
     }
 
     /// Every declared type the guard declines to model is a recorded decision with a reason.
@@ -1950,7 +1978,7 @@ pub(in crate::codegen::lower_inst) fn lower_property_store_guard(
     if !slot.is_declared || slot.is_packed {
         return Ok(());
     }
-    let planned = if strict { plan_strict_tag_actions(&slot) } else { plan_tag_actions(ctx, &slot)? };
+    let planned = if strict { plan_strict_tag_actions(ctx, &slot)? } else { plan_tag_actions(ctx, &slot)? };
     let Some(actions) = planned else {
         return Ok(());
     };
@@ -1960,28 +1988,23 @@ pub(in crate::codegen::lower_inst) fn lower_property_store_guard(
     outlined::emit_guard_call(ctx, value, &slot, strict, via_reference)
 }
 
-/// The strict-types table of a declared scalar slot: the tags its own kinds accept without
-/// conversion (an `int` also fits a `float` slot) accept, every other tag is refused with the
-/// weak-mode message. `None` when a member is not a plain scalar (a class, an array, `mixed`):
-/// the weak-mode guard that judges the store itself keeps the whole decision.
-fn plan_strict_tag_actions(slot: &PropertySlot) -> Option<Vec<TagAction>> {
-    let mut allowed: Vec<u8> = Vec::new();
-    let members: Vec<&PhpType> = match &slot.php_type {
-        PhpType::Union(members) => members.iter().collect(),
-        other => vec![other],
-    };
-    for member in members {
-        match member {
-            PhpType::Int => allowed.push(0),
-            PhpType::Float => allowed.extend([0, 2]),
-            PhpType::Str => allowed.push(STRING_TAG),
-            PhpType::Bool | PhpType::False => allowed.push(BOOL_TAG),
-            PhpType::Void => allowed.push(8),
-            _ => return None,
-        }
+/// The judge-only `strict_types` table of a declared slot: a scalar of another kind is refused
+/// where weak mode converts it (an `int` still fits a `float` slot), and an object is accepted by
+/// its class alone, never through `__toString`. The weak-mode guard of the store that follows
+/// builds the only conversion left, `int` to `float`.
+fn plan_strict_tag_actions(ctx: &FunctionContext<'_>, slot: &PropertySlot) -> Result<Option<Vec<TagAction>>> {
+    if slot.php_type == PhpType::False {
+        return Ok(Some(actions_for(|tag| {
+            if tag == BOOL_TAG { TagAction::ExactFalse } else { TagAction::Reject }
+        })));
     }
-    Some(actions_for(|tag| {
-        if allowed.contains(&tag) { TagAction::Accept } else { TagAction::Reject }
-    }))
+    let Some(weak) = plan_tag_actions(ctx, slot)? else {
+        return Ok(None);
+    };
+    Ok(Some(reference_coercion::strict_actions(&slot.php_type, &weak).into_iter().map(|action| match action {
+        TagAction::CoerceScalar { .. } => TagAction::Accept,
+        TagAction::FalseOrScalar(_) => TagAction::ExactFalse,
+        other => other,
+    }).collect()))
 }
 

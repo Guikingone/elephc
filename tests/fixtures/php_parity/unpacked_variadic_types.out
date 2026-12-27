@@ -1,0 +1,27 @@
+[30,5,20]
+[30,7,20]
+ints(): Argument #2 must be of type int, string given
+[30,"abc",20]
+[1,2,3,1]
+{"a":4,"b":2}
+{"0":1,"a":4,"b":2}
+ints(): Argument #2 must be of type int, string given
+Calls::m(): Argument #2 must be of type int, string given
+["1","x"]
+["q",[1,2.5]]
+floats(): Argument #2 must be of type float, array given
+["dot","1","2.5",""]
+bools(): Argument #4 must be of type bool, null given
+[1,2,null]
+maybe(): Argument #3 must be of type ?int, string given
+either(): Argument #3 must be of type string|int, null given
+lists(): Argument #2 must be of type array, int given
+2
+shapes(): Argument #1 must be of type Shape, int given
+2
+maybeShapes(): Argument #2 must be of type ?Shape, int given
+walk(): Argument #2 must be of type Traversable|array, string given
+[1,2]
+ints(): Argument #2 must be of type int, string given
+[1,null,3]
+[1,null,3]

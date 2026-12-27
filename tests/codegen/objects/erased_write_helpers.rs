@@ -68,9 +68,10 @@ fn test_erased_property_writes_do_not_grow_with_classes_or_simplexml() {
         let (few, many, xml_few, xml_many) = (few[at].1, many[at].1, xml_few[at].1, xml_many[at].1);
         assert!(many < few + 512, "{form}: grew with __set classes: {few} -> {many}");
         assert!(xml_many < xml_few + 512, "{form}: grew with __set classes beside SimpleXML: {xml_few} -> {xml_many}");
-        // `??=` also holds the quiet element read of its probe, whose native XML arm is the read
-        // side's own (flat in the number of classes, as the assertion above shows).
-        let xml_allowance = if *form == "coalesce" { 12_288 } else { 1_024 };
+        // `??=` also holds the quiet element read of its probe: the native XML arm of the read side,
+        // and the `offsetExists()` then `offsetGet()` calls php makes on an `ArrayAccess` value, which
+        // only a program holding such a class emits (flat in the number of classes, as shown above).
+        let xml_allowance = if *form == "coalesce" { 16_384 } else { 1_024 };
         assert!(xml_few < few + xml_allowance, "{form}: SimpleXML in the program grew the site: {few} -> {xml_few}");
         assert!(xml_many < MAX_SITE_BYTES, "{form}: a write site is {xml_many} bytes");
     }

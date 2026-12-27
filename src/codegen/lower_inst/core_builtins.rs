@@ -18,6 +18,8 @@ use crate::codegen::{CodegenIrError, Result};
 
 mod backtrace;
 mod backtrace_sensitive;
+
+pub(in crate::codegen::lower_inst) use backtrace::closure_call_type;
 mod constants;
 mod handlers;
 mod header_callback;

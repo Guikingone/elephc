@@ -118,6 +118,7 @@ pub(super) fn emit_eval_runtime_bridge_entry(
         php_return_status: true,
         defaults: &defaults,
         scalar_guards: None,
+        type_guards: &[],
         internal_arity: None,
     };
     // See `Emitter::begin_out_of_line` for the branch-range failure that splicing caused.

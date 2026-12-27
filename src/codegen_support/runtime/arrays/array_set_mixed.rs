@@ -59,6 +59,7 @@ pub fn emit_array_set_mixed(emitter: &mut Emitter) {
     emitter.instruction("cmp x9, #3");                                          // kind 3 = an earlier write already promoted this destination to a hash
     emitter.instruction("b.eq __rt_array_set_mixed_already_hash");              // insert directly; __rt_hash_set performs its own COW split
 
+    super::ref_marker_store::emit_shared_marker_store(emitter, "__rt_array_set_mixed_done");
     // -- indexed destination: split shared storage before mutating --
     emitter.instruction("bl __rt_array_ensure_unique");                        // split shared indexed arrays before mutating boxed Mixed slots
     emitter.instruction("str x0, [sp, #24]");                                   // save the unique indexed-array pointer
@@ -214,6 +215,7 @@ fn emit_array_set_mixed_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp r10, 3");                                          // kind 3 = an earlier write already promoted this destination to a hash
     emitter.instruction("je __rt_array_set_mixed_already_hash");                // insert directly; __rt_hash_set performs its own COW split
 
+    super::ref_marker_store::emit_shared_marker_store(emitter, "__rt_array_set_mixed_done");
     // -- indexed destination: split shared storage before mutating --
     emitter.instruction("call __rt_array_ensure_unique");                       // split shared indexed arrays before mutating boxed Mixed slots
     emitter.instruction("mov QWORD PTR [rbp - 32], rax");                       // save the unique indexed-array pointer

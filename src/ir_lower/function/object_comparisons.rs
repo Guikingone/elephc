@@ -19,7 +19,8 @@ use crate::synthetic_class::*;
 pub(in crate::ir_lower) fn lower_object_comparison_dispatch(module: &mut Module) {
     let mut classes = module.class_infos.keys().collect::<Vec<_>>();
     classes.sort();
-    let mut statements = Vec::new();
+    // The operators catalog lists classes; the date handler belongs to an interface's family.
+    let mut statements = datetime_pair_comparison(module).into_iter().collect::<Vec<_>>();
     for name in classes {
         let compare = elephc_builtin_contract::lookup_class(name)
             .and_then(|class| class.operators.and_then(|operators| operators.compare))
@@ -32,7 +33,7 @@ pub(in crate::ir_lower) fn lower_object_comparison_dispatch(module: &mut Module)
     }
     let has_handlers = !statements.is_empty();
     statements.push(s_return(e_int(3)));
-    let signature = FunctionSig { decl_line: 0,
+    let signature = FunctionSig { decl_site: Default::default(),
         params: vec![("left".into(), PhpType::Mixed), ("right".into(), PhpType::Mixed)],
         param_type_exprs: vec![Some(t_mixed()); 2], param_attributes: vec![Vec::new(); 2],
         defaults: vec![None; 2], return_type: PhpType::Int, declared_return: true,
@@ -55,6 +56,38 @@ pub(in crate::ir_lower) fn lower_object_comparison_dispatch(module: &mut Module)
 /// php-src gives a `compare_objects` handler are listed.
 fn internal_compare_method(name: &str) -> Option<&'static str> {
     matches!(name, "DateTimeZone" | "IntlBreakIterator" | "IntlTimeZone").then_some("__elephc_compare")
+}
+
+/// php's `date_object_compare_dates` for the two operands of a comparator: two
+/// `DateTimeInterface` objects of any classes compare by their instant, to the microsecond.
+/// `None` when the program can hold no date.
+fn datetime_pair_comparison(module: &Module) -> Option<Stmt> {
+    if !module.interface_infos.contains_key("DateTimeInterface")
+        || !crate::ir_lower::builtin_datetime::module_may_hold_datetimes(module)
+    {
+        return None;
+    }
+    let instant = |side: &str| e_method_call(e_var(side), "getTimestamp", vec![]);
+    let micros = |side: &str| e_cast(CastType::Int, e_method_call(e_var(side), "format", vec![e_str("u")]));
+    Some(s_if(
+        e_binop(
+            e_instance_of(e_var("left"), "DateTimeInterface"),
+            BinOp::And,
+            e_instance_of(e_var("right"), "DateTimeInterface"),
+        ),
+        vec![
+            s_assign("seconds", e_binop(instant("left"), BinOp::Spaceship, instant("right"))),
+            s_if(
+                e_binop(e_var("seconds"), BinOp::StrictNotEq, e_int(0)),
+                vec![s_return(e_var("seconds"))],
+                Vec::new(),
+                None,
+            ),
+            s_return(e_binop(micros("left"), BinOp::Spaceship, micros("right"))),
+        ],
+        Vec::new(),
+        None,
+    ))
 }
 
 /// Symbol of the ordering comparator `__rt_php_compare` calls for two non-scalar operands.
@@ -83,33 +116,7 @@ pub(in crate::ir_lower) fn lower_order_comparison_dispatch(module: &mut Module) 
         return;
     }
     let mut statements = Vec::new();
-    if module.interface_infos.contains_key("DateTimeInterface")
-        && crate::ir_lower::builtin_datetime::module_may_hold_datetimes(module)
-    {
-        let instant = |side: &str, method: &str| {
-            e_method_call(e_var(side), method, vec![])
-        };
-        let micros = |side: &str| e_cast(CastType::Int, e_method_call(e_var(side), "format", vec![e_str("u")]));
-        statements.push(s_if(
-            e_binop(
-                e_instance_of(e_var("left"), "DateTimeInterface"),
-                BinOp::And,
-                e_instance_of(e_var("right"), "DateTimeInterface"),
-            ),
-            vec![
-                s_assign("seconds", e_binop(instant("left", "getTimestamp"), BinOp::Spaceship, instant("right", "getTimestamp"))),
-                s_if(
-                    e_binop(e_var("seconds"), BinOp::StrictNotEq, e_int(0)),
-                    vec![s_return(e_var("seconds"))],
-                    Vec::new(),
-                    None,
-                ),
-                s_return(e_binop(micros("left"), BinOp::Spaceship, micros("right"))),
-            ],
-            Vec::new(),
-            None,
-        ));
-    }
+    statements.extend(datetime_pair_comparison(module));
     if module.class_infos.contains_key("DateTimeZone") {
         statements.push(s_if(
             e_binop(
@@ -240,7 +247,7 @@ fn lower_no_handler_stub(name: &str, signature: &FunctionSig) -> Function {
 
 /// Signature of the two-operand comparators the shared runtime calls: `(mixed, mixed): int`.
 fn order_signature() -> FunctionSig {
-    FunctionSig { decl_line: 0,
+    FunctionSig { decl_site: Default::default(),
         params: vec![("left".into(), PhpType::Mixed), ("right".into(), PhpType::Mixed)],
         param_type_exprs: vec![Some(t_mixed()); 2], param_attributes: vec![Vec::new(); 2],
         defaults: vec![None; 2], return_type: PhpType::Int, declared_return: true,

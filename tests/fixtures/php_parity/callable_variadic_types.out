@@ -1,0 +1,171 @@
+ones "abab"
+manys "abab,abab"
+cufs "abab,abab"
+ones "5"
+manys "5,5"
+cufs "5,5"
+onei 7
+manyi 14
+cufi 14
+onei 0
+manyi 0
+cufi 0
+oneo "11"
+manyo "21"
+cufo "21"
+onea 3
+manya 3
+cufa 3
+onecl 0
+manycl 0
+cufcl 0
+onef [3]
+manyf [3,3]
+cuff [3,3]
+oneit 3
+manyit 6
+cufit 6
+oneit 9
+manyit 18
+cufit 18
+oneb [true]
+manyb [true,true]
+cufb [true,true]
+oneca 1
+manyca 2
+cufca 2
+oneca 1
+manyca 2
+cufca 2
+oner []
+manyr [4]
+cufr [4]
+onei onei V::i(): Argument #1 must be of type int, string given, called in F on line 74
+manyi manyi V::i(): Argument #1 must be of type int, string given, called in F on line 84
+cufi cufi V::i(): Argument #1 must be of type int, string given, called in F on line 94
+ones ones V::s(): Argument #1 must be of type string, array given, called in F on line 74
+manys manys V::s(): Argument #1 must be of type string, array given, called in F on line 84
+cufs cufs V::s(): Argument #1 must be of type string, array given, called in F on line 94
+oneo oneo V::o(): Argument #1 must be of type Shape, V given, called in F on line 74
+manyo manyo V::o(): Argument #1 must be of type Shape, V given, called in F on line 84
+cufo cufo V::o(): Argument #1 must be of type Shape, V given, called in F on line 94
+onecl onecl V::cl(): Argument #1 must be of type Closure, string given, called in F on line 75
+manycl manycl V::cl(): Argument #1 must be of type Closure, string given, called in F on line 85
+cufcl cufcl V::cl(): Argument #1 must be of type Closure, string given, called in F on line 95
+oneit oneit V::it(): Argument #1 must be of type Traversable|array, int given, called in F on line 75
+manyit manyit V::it(): Argument #1 must be of type Traversable|array, int given, called in F on line 85
+cufit cufit V::it(): Argument #1 must be of type Traversable|array, int given, called in F on line 95
+ones "ababab"
+manys "ababab,ababab"
+cufs "ababab,ababab"
+ones "5"
+manys "5,5"
+cufs "5,5"
+onei 7
+manyi 14
+cufi 14
+onei 1
+manyi 2
+cufi 2
+oneo "11"
+manyo "21"
+cufo "21"
+onea 3
+manya 3
+cufa 3
+onecl 1
+manycl 1
+cufcl 1
+onef [3]
+manyf [3,3]
+cuff [3,3]
+oneit 3
+manyit 6
+cufit 6
+oneit 9
+manyit 18
+cufit 18
+oneb [true]
+manyb [true,true]
+cufb [true,true]
+oneca 1
+manyca 2
+cufca 2
+oneca 1
+manyca 2
+cufca 2
+oner []
+manyr [4]
+cufr [4]
+onei onei V::i(): Argument #1 must be of type int, string given, called in F on line 74
+manyi manyi V::i(): Argument #1 must be of type int, string given, called in F on line 84
+cufi cufi V::i(): Argument #1 must be of type int, string given, called in F on line 94
+ones ones V::s(): Argument #1 must be of type string, array given, called in F on line 74
+manys manys V::s(): Argument #1 must be of type string, array given, called in F on line 84
+cufs cufs V::s(): Argument #1 must be of type string, array given, called in F on line 94
+oneo oneo V::o(): Argument #1 must be of type Shape, V given, called in F on line 74
+manyo manyo V::o(): Argument #1 must be of type Shape, V given, called in F on line 84
+cufo cufo V::o(): Argument #1 must be of type Shape, V given, called in F on line 94
+onecl onecl V::cl(): Argument #1 must be of type Closure, string given, called in F on line 75
+manycl manycl V::cl(): Argument #1 must be of type Closure, string given, called in F on line 85
+cufcl cufcl V::cl(): Argument #1 must be of type Closure, string given, called in F on line 95
+oneit oneit V::it(): Argument #1 must be of type Traversable|array, int given, called in F on line 75
+manyit manyit V::it(): Argument #1 must be of type Traversable|array, int given, called in F on line 85
+cufit cufit V::it(): Argument #1 must be of type Traversable|array, int given, called in F on line 95
+ones "abababab"
+manys "abababab,abababab"
+cufs "abababab,abababab"
+ones "5"
+manys "5,5"
+cufs "5,5"
+onei 7
+manyi 14
+cufi 14
+onei 2
+manyi 4
+cufi 4
+oneo "11"
+manyo "21"
+cufo "21"
+onea 3
+manya 3
+cufa 3
+onecl 2
+manycl 2
+cufcl 2
+onef [3]
+manyf [3,3]
+cuff [3,3]
+oneit 3
+manyit 6
+cufit 6
+oneit 9
+manyit 18
+cufit 18
+oneb [true]
+manyb [true,true]
+cufb [true,true]
+oneca 1
+manyca 2
+cufca 2
+oneca 1
+manyca 2
+cufca 2
+oner []
+manyr [4]
+cufr [4]
+onei onei V::i(): Argument #1 must be of type int, string given, called in F on line 74
+manyi manyi V::i(): Argument #1 must be of type int, string given, called in F on line 84
+cufi cufi V::i(): Argument #1 must be of type int, string given, called in F on line 94
+ones ones V::s(): Argument #1 must be of type string, array given, called in F on line 74
+manys manys V::s(): Argument #1 must be of type string, array given, called in F on line 84
+cufs cufs V::s(): Argument #1 must be of type string, array given, called in F on line 94
+oneo oneo V::o(): Argument #1 must be of type Shape, V given, called in F on line 74
+manyo manyo V::o(): Argument #1 must be of type Shape, V given, called in F on line 84
+cufo cufo V::o(): Argument #1 must be of type Shape, V given, called in F on line 94
+onecl onecl V::cl(): Argument #1 must be of type Closure, string given, called in F on line 75
+manycl manycl V::cl(): Argument #1 must be of type Closure, string given, called in F on line 85
+cufcl cufcl V::cl(): Argument #1 must be of type Closure, string given, called in F on line 95
+oneit oneit V::it(): Argument #1 must be of type Traversable|array, int given, called in F on line 75
+manyit manyit V::it(): Argument #1 must be of type Traversable|array, int given, called in F on line 85
+cufit cufit V::it(): Argument #1 must be of type Traversable|array, int given, called in F on line 95

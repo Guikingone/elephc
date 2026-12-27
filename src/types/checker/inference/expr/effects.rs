@@ -145,6 +145,21 @@ impl Checker {
         result
     }
 
+    /// Applies the effects of one array literal element; `&$v` makes `$v` share the element's cell.
+    fn infer_literal_element_effects(
+        &mut self,
+        element: &Expr,
+        env: &mut TypeEnv,
+    ) -> Result<(), CompileError> {
+        self.infer_type_with_assignment_effects(element, env)?;
+        if let ExprKind::Reference(inner) = &element.kind {
+            if let ExprKind::Variable(name) = &inner.kind {
+                self.note_element_shared_local(name, env);
+            }
+        }
+        Ok(())
+    }
+
     fn infer_type_with_assignment_effects_pass(
         &mut self,
         expr: &Expr,
@@ -384,21 +399,21 @@ impl Checker {
             }
             ExprKind::ArrayLiteral(elems) => {
                 for elem in elems {
-                    self.infer_type_with_assignment_effects(elem, env)?;
+                    self.infer_literal_element_effects(elem, env)?;
                 }
                 self.infer_type(expr, env)
             }
             ExprKind::ArrayLiteralAssoc(pairs) => {
                 for (key, value) in pairs {
                     self.infer_type_with_assignment_effects(key, env)?;
-                    self.infer_type_with_assignment_effects(value, env)?;
+                    self.infer_literal_element_effects(value, env)?;
                 }
                 self.infer_type(expr, env)
             }
             ExprKind::ArrayLiteralMixed(entries) => {
                 for entry in entries {
                     for inner in entry.exprs() {
-                        self.infer_type_with_assignment_effects(inner, env)?;
+                        self.infer_literal_element_effects(inner, env)?;
                     }
                 }
                 self.infer_type(expr, env)
@@ -1229,7 +1244,7 @@ impl Checker {
                 (name.clone(), PhpType::Array(Box::new(element)))
             }))
             .collect();
-        Some(crate::types::FunctionSig { decl_line: 0,
+        Some(crate::types::FunctionSig { decl_site: Default::default(),
             params,
             param_type_exprs: declaration
                 .param_types

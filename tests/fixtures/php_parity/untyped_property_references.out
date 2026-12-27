@@ -1,0 +1,9 @@
+q
+[2]
+Cannot assign string to reference held by property R::$n of type int
+1
+5{"free":1,"n":1,"s":5,"z":[1,2],"l":[1],"f":1.5,"b":false}string(1) "x"
+NULL
+2
+{"0":1,"a":"q"}
+2.52

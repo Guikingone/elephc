@@ -287,13 +287,11 @@ pub(super) fn emit_owned_reference_property_cell(
     abi::emit_push_reg(ctx.emitter, object_reg);
     abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0),
         crate::codegen_support::runtime::reference_cells::payload_tag(php_type));
-    if let Some((suffix, code)) = guard {
+    if let Some(guard) = guard {
         // A declared typed property keeps php's typed-reference rule on its own cell: every
         // write through an alias of it is judged against the declared type.
-        let (label, len) = ctx.data.add_string(suffix.as_bytes());
-        abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1), &label);
-        abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 2), len as i64);
-        abi::emit_load_int_immediate(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 3), i64::from(*code));
+        let record = reference_guard_record(ctx, guard);
+        abi::emit_symbol_address(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1), &record);
         abi::emit_call_label(ctx.emitter, "__rt_property_reference_cell_new");
     } else {
         abi::emit_call_label(ctx.emitter, "__rt_reference_cell_new");

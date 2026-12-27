@@ -1,0 +1,32 @@
+TypeError N\R::{closure:N\R::a():5}(): Argument #1 ($z) must be of type int, string given, called in F on line 5 5
+   F:5 N\R->{closure:N\R::a():5} 1
+   F:17 N\R->a 1
+TypeError N\R::{closure:N\R::b():6}(): Argument #1 ($z) must be of type int, string given, called in F on line 6 6
+   F:6 N\R::{closure:N\R::b():6} 1
+   F:17 N\R->b 1
+TypeError N\R::{closure:N\R::d():8}(): Argument #1 ($z) must be of type DateTime, string given, called in F on line 11 8
+   F:11 N\R->{closure:N\R::d():8} 1
+   F:8 N\R->run 2
+   F:17 N\R->d 1
+TypeError N\R::{closure:N\R::e():9}(): Argument #1 ($z) must be of type array, string given, called in F on line 9 9
+   F:9 N\R::{closure:N\R::e():9} 1
+   F:17 N\R::e 1
+TypeError N\R::{closure:N\R::f():10}(): Argument #2 must be of type int, string given, called in F on line 11 10
+   F:11 N\R::{closure:N\R::f():10} 2
+   F:10 N\R->run 3
+   F:17 N\R->f 1
+TypeError N\R::{closure:N\R::g():12}(): Argument #1 ($z) must be of type int, string given, called in F on line 12 12
+   F:12 N\R->{closure:N\R::g():12} 1
+   F:18 N\R->g 1
+TypeError {closure:N\h():14}(): Argument #1 ($z) must be of type int, string given, called in F on line 14 14
+   F:14 {closure:N\h():14} 1
+   F:19 N\h 1
+TypeError {closure:N\i():15}(): Argument #1 ($z) must be of type int, string given, called in F on line 11 15
+   F:11 {closure:N\i():15} 1
+   F:15 N\R->run 2
+   F:20 N\i 1
+TypeError {closure:F:21}(): Argument #1 ($z) must be of type int, string given, called in F on line 21 21
+   F:21 {closure:F:21} 1
+TypeError {closure:F:21}(): Argument #1 ($z) must be of type int, string given, called in F on line 11 21
+   F:11 {closure:F:21} 1
+   F:22 N\R->run 2

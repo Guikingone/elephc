@@ -355,6 +355,27 @@ impl Checker {
         getter.return_type.clone()
     }
 
+    /// The class whose slot `property` names on a `class_name` receiver from the current scope.
+    ///
+    /// Usually `class_name` itself. A method of an ancestor that declares a private `property`
+    /// reaches its own slot, even when `class_name` redeclares the name
+    /// (`function f(Child $c) { return $c->p; }` in `Base`).
+    pub(in crate::types::checker) fn accessed_property_class(
+        &self,
+        class_name: &str,
+        property: &str,
+    ) -> String {
+        match crate::types::resolve_property_name(
+            &self.classes,
+            class_name.trim_start_matches('\\'),
+            property,
+            self.current_class.as_deref(),
+        ) {
+            crate::types::PropertyNameResolution::ScopePrivate { scope, .. } => scope,
+            _ => class_name.to_string(),
+        }
+    }
+
     /// Resolves a property name against a known class's schema.
     ///
     /// Returns the property type after checking visibility, or errors on
@@ -424,6 +445,7 @@ impl Checker {
                 &format!("Undefined property: {}::{}", class_name, property),
             ));
         }
+        let class_name = &self.accessed_property_class(class_name, property);
         if let Some(class_info) = self.classes.get(class_name) {
             if !property.starts_with("__elephc_")
                 && crate::types::builtin_classes::has_native_dimensions(class_name, &self.classes)

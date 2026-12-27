@@ -98,6 +98,7 @@ mod array_push_str;
 mod array_set_callable;
 mod array_set_int;
 mod array_set_mixed;
+mod mixed_container_loan;
 mod ref_marker_store;
 mod elem_ref_cell;
 mod array_set_mixed_key;
@@ -433,6 +434,7 @@ pub use array_set_callable::emit_array_set_callable;
 pub use array_set_int::emit_array_set_int;
 /// Emit scalar indexed-array set helper.
 pub use array_set_mixed::emit_array_set_mixed;
+pub use mixed_container_loan::emit_mixed_container_loan;
 pub use ref_marker_store::emit_ref_marker_store;
 pub use elem_ref_cell::emit_elem_ref_cell;
 #[cfg(test)]

@@ -462,6 +462,12 @@ pub(super) fn lower_static_call_user_func(
                 if signature.as_ref().is_some_and(|sig| sig.ref_params.iter().any(|is_ref| *is_ref)) {
                     return None;
                 }
+                // The checker resolves no target for a literal `[$object, 'method']` callback, so
+                // nobody compared these arguments with its parameters: the descriptor invoker
+                // binds them, as `call_user_func()` does.
+                if matches!(callback_arg.kind, ExprKind::ArrayLiteral(_)) {
+                    return None;
+                }
                 // Nothing this signature takes is by reference, so a `&$x` element passes its
                 // value: a direct call has no expression for an array-reference node.
                 let callback_args = callback_args

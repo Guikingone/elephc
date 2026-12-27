@@ -406,8 +406,10 @@ pub(super) fn widen_property_unset_storage(checker: &mut Checker) {
                 continue;
             }
             for (slot, (slot_name, _)) in info.properties.iter().enumerate() {
+                // A named `unset($child->p)` in the class that declares a private `$p` removes the
+                // slot this class hides behind its own `$p`, so every slot of that name counts.
                 if property.as_ref().is_some_and(|name| name != slot_name)
-                    || info.visible_property_index(slot_name) != Some(slot)
+                    || (property.is_none() && info.visible_property_index(slot_name) != Some(slot))
                     || info.property_slot_is_reference(slot, slot_name)
                     || !view.widenable.get(slot).copied().unwrap_or(false)
                 {

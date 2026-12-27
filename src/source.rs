@@ -32,8 +32,20 @@ pub(crate) fn canonical_source_path(path: &std::path::Path) -> String {
 /// Runtime diagnostics must name the same file as `_script_source_file` and `__FILE__`, which
 /// use the canonical entry path even when the CLI named it through a symlink.
 pub(crate) fn canonical_span_source_path(span: crate::span::Span) -> Option<String> {
-    span.source_path()
-        .map(|path| canonical_source_path(std::path::Path::new(&path)))
+    thread_local! {
+        /// Canonical spelling of each path already resolved on this thread: lowering names the
+        /// file of every argument check, far more often than there are files.
+        static CANONICAL: std::cell::RefCell<crate::fast_hash::FastMap<String, String>> =
+            std::cell::RefCell::new(crate::fast_hash::FastMap::default());
+    }
+    let path = span.source_path()?;
+    Some(CANONICAL.with(|known| {
+        known
+            .borrow_mut()
+            .entry(path)
+            .or_insert_with_key(|path| canonical_source_path(std::path::Path::new(path)))
+            .clone()
+    }))
 }
 
 #[allow(unused_imports)]

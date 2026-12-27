@@ -41,7 +41,7 @@ pub(super) fn load_property_store_value_to_result(
             format!("{prefix}null given")
         } else {
             format!("Cannot assign null to property {}::${} of type {}", slot.class_name, slot.property,
-                crate::types::diagnostic_names::php_type_name(slot_ty))
+                crate::types::diagnostic_names::php_property_type_name(slot_ty))
         };
         property_values::emit_nonnull_object_store_guard(ctx, value, slot_ty, &message)?;
         // A boxed value reaches the shared weak guard below, which refuses a null source with the

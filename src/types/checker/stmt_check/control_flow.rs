@@ -217,7 +217,15 @@ pub(in crate::types::checker) fn widen_property_for_element_reference(
     let Some(access_class) = crate::types::checker::single_object_class_name(&object_ty) else {
         return Ok(widen_property_for_unknown_receiver_reference(checker, property));
     };
-    let access_class = access_class.trim_start_matches('\\').to_string();
+    let mut access_class = access_class.trim_start_matches('\\').to_string();
+    if let crate::types::PropertyNameResolution::ScopePrivate { scope, .. } =
+        crate::types::resolve_property_name(
+            &checker.classes, &access_class, property, checker.current_class.as_deref(),
+        )
+    {
+        // `&$child->p` written in the parent's method names the parent's private slot.
+        access_class = scope;
+    }
     let Some(info) = checker.classes.get(&access_class) else {
         return Ok(false);
     };
@@ -232,8 +240,7 @@ pub(in crate::types::checker) fn widen_property_for_element_reference(
     // A scalar-typed property is widened too (`private int $cursor`, which Symfony's
     // `OrderedHashMapIterator` shares as `$this->managedCursors[$id] = &$this->cursor`): the
     // element markers' readers (the `array_splice()` prelude among them) only follow boxed cells.
-    // The one php behaviour this gives up is the TypeError for a wrong-typed write through the
-    // reference.
+    // The declaration stays on the cell, which judges every write through the reference.
     // A nullable scalar (`private ?int $remaining`, a tagged scalar) and an array
     // (`private array $info`) are widened the same way: symfony/http-client's `NativeResponse`
     // shares both with `[&$this->pauseExpiry, ..., &$this->remaining, &$this->info, ...]`.
@@ -268,11 +275,13 @@ pub(in crate::types::checker) fn widen_property_for_element_reference(
         .reference_property_promotions
         .insert((access_class, property.to_string()));
     for info in checker.classes.values_mut() {
-        if info.property_declaring_classes.get(property) != Some(&declaring_class) {
-            continue;
-        }
-        if let Some(slot) = info.visible_property_index(property) {
-            info.properties[slot].1 = PhpType::Mixed;
+        for slot in 0..info.properties.len() {
+            // A subclass's own private `$property` hides this slot, which its parent's methods use.
+            if info.properties[slot].0 == property
+                && info.property_slot_declarer(slot) == Some(&declaring_class)
+            {
+                info.box_property_slot(slot);
+            }
         }
     }
     Ok(true)
@@ -364,27 +373,11 @@ pub(in crate::types::checker) fn widen_properties_for_receiver_reference(
     }
     for info in checker.classes.values_mut() {
         for slot in 0..info.properties.len() {
-            let property = &info.properties[slot].0;
-            let shares_declarer = info
-                .property_declaring_classes
-                .get(property)
-                .is_some_and(|declaring| declarers.contains(&(property.clone(), declaring.clone())));
-            if shares_declarer && info.visible_property_index(property) == Some(slot) {
-                // The storage becomes a box, but the declared constraint stays on the slot's
-                // reference cell: a write through the alias is coerced or refused like php's.
-                let declared = info.properties[slot].1.clone();
-                if info.property_slot_is_declared(slot, &info.properties[slot].0.clone())
-                    && declared != PhpType::Mixed
-                    && crate::types::param_binding::property_ref_type_code(&declared).is_some()
-                {
-                    info.boxed_property_declared_types.entry(slot).or_insert(declared.clone());
-                }
-                if declared != PhpType::Mixed
-                    && info.property_slot_is_declared(slot, &info.properties[slot].0.clone())
-                {
-                    info.widened_property_declarations.entry(slot).or_insert(declared);
-                }
-                info.properties[slot].1 = PhpType::Mixed;
+            let shares_declarer = info.property_slot_declarer(slot).is_some_and(|declaring| {
+                declarers.contains(&(info.properties[slot].0.clone(), declaring.clone()))
+            });
+            if shares_declarer {
+                info.box_property_slot(slot);
             }
         }
     }

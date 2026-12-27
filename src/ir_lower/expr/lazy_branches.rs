@@ -1027,7 +1027,8 @@ pub(super) fn lower_array_access_offset_exists_coalesce(
     });
 
     ctx.builder.position_at_end(access_block);
-    let exists = lower_method_call_with_receiver(
+    // Every `ArrayAccess` class has the method: no `__call` can answer, so no class is selected.
+    let exists = super::nullable_method_calls::lower_method_call_with_receiver_direct(
         ctx,
         receiver,
         "offsetExists",
@@ -1046,7 +1047,7 @@ pub(super) fn lower_array_access_offset_exists_coalesce(
 
     ctx.builder.position_at_end(get_block);
     ctx.restore_initialized_slots(split_initialized.clone());
-    let got = lower_method_call_with_receiver(
+    let got = super::nullable_method_calls::lower_method_call_with_receiver_direct(
         ctx,
         pin,
         "offsetGet",

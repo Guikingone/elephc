@@ -66,7 +66,7 @@ pub(crate) const TAGGED_REFERENCE_ASSIGNMENT_MSG: &str =
 pub(super) fn emit_reference_cells(emitter: &mut Emitter, native_validation: bool) {
     emit_new(emitter);
     super::property_ref_cells::emit(emitter);
-    super::typed_static_coerce::emit(emitter);
+    super::mixed_cast_string_owned::emit(emitter);
     emit_value_release(emitter);
     emit_release(emitter);
     emit_clone(emitter);
@@ -251,9 +251,7 @@ fn emit_clone(emitter: &mut Emitter) {
             emitter.instruction("ldr x9, [x10, #-8]");                          // read the source cell's header
             emitter.instruction("ubfx x9, x9, #19, #1");                        // isolate the typed-property marker
             emitter.instruction("cbz x9, __rt_reference_cell_clone_plain");     // ordinary cells clone as ordinary cells
-            emitter.instruction("ldr x1, [x10, #16]");                          // the source's diagnostic suffix pointer
-            emitter.instruction("ldr x2, [x10, #24]");                          // the source's diagnostic suffix length
-            emitter.instruction("ldr x3, [x10, #32]");                          // the source's acceptance code
+            emitter.instruction("ldr x1, [x10, #16]");                          // the source's typed-reference guard record
             emitter.instruction("bl __rt_property_reference_cell_new");         // allocate the clone's typed cell
             emitter.instruction("b __rt_reference_cell_clone_built");           // join the ordinary clone path
         }
@@ -263,9 +261,7 @@ fn emit_clone(emitter: &mut Emitter) {
             emitter.instruction("shr r9, 19");                                  // position the typed-property marker
             emitter.instruction("and r9d, 1");                                  // isolate the typed-property marker
             emitter.instruction("jz __rt_reference_cell_clone_plain");          // ordinary cells clone as ordinary cells
-            emitter.instruction("mov rsi, QWORD PTR [r10 + 16]");               // the source's diagnostic suffix pointer
-            emitter.instruction("mov rdx, QWORD PTR [r10 + 24]");               // the source's diagnostic suffix length
-            emitter.instruction("mov rcx, QWORD PTR [r10 + 32]");               // the source's acceptance code
+            emitter.instruction("mov rsi, QWORD PTR [r10 + 16]");               // the source's typed-reference guard record
             emitter.instruction("call __rt_property_reference_cell_new");       // allocate the clone's typed cell
             emitter.instruction("jmp __rt_reference_cell_clone_built");         // join the ordinary clone path
         }

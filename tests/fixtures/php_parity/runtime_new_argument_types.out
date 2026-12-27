@@ -1,0 +1,85 @@
+A {"v":null}
+A {"v":null}
+A TypeError A::__construct(): Argument #1 ($q) must be of type ?int, string given, called in F on line 9 2
+A TypeError A::__construct(): Argument #1 ($q) must be of type ?int, string given, called in F on line 8 2
+A {"v":12}
+A {"v":12}
+A {"v":4}
+A {"v":4}
+A TypeError A::__construct(): Argument #1 ($q) must be of type ?int, array given, called in F on line 9 2
+A TypeError A::__construct(): Argument #1 ($q) must be of type ?int, array given, called in F on line 8 2
+A {"v":1}
+A {"v":1}
+A TypeError A::__construct(): Argument #1 ($q) must be of type ?int, stdClass given, called in F on line 9 2
+A TypeError A::__construct(): Argument #1 ($q) must be of type ?int, stdClass given, called in F on line 8 2
+B TypeError B::__construct(): Argument #1 ($q) must be of type int, null given, called in F on line 9 3
+B TypeError B::__construct(): Argument #1 ($q) must be of type int, null given, called in F on line 8 3
+B TypeError B::__construct(): Argument #1 ($q) must be of type int, string given, called in F on line 9 3
+B TypeError B::__construct(): Argument #1 ($q) must be of type int, string given, called in F on line 8 3
+B {"v":12}
+B {"v":12}
+B {"v":4}
+B {"v":4}
+B TypeError B::__construct(): Argument #1 ($q) must be of type int, array given, called in F on line 9 3
+B TypeError B::__construct(): Argument #1 ($q) must be of type int, array given, called in F on line 8 3
+B {"v":1}
+B {"v":1}
+B TypeError B::__construct(): Argument #1 ($q) must be of type int, stdClass given, called in F on line 9 3
+B TypeError B::__construct(): Argument #1 ($q) must be of type int, stdClass given, called in F on line 8 3
+C TypeError C::__construct(): Argument #1 ($s) must be of type string, null given, called in F on line 9 4
+C TypeError C::__construct(): Argument #1 ($s) must be of type string, null given, called in F on line 8 4
+C {"v":["zz",3]}
+C {"v":["zz",3]}
+C {"v":["12",3]}
+C {"v":["12",3]}
+C {"v":["4",3]}
+C {"v":["4",3]}
+C TypeError C::__construct(): Argument #1 ($s) must be of type string, array given, called in F on line 9 4
+C TypeError C::__construct(): Argument #1 ($s) must be of type string, array given, called in F on line 8 4
+C {"v":["1",3]}
+C {"v":["1",3]}
+C TypeError C::__construct(): Argument #1 ($s) must be of type string, stdClass given, called in F on line 9 4
+C TypeError C::__construct(): Argument #1 ($s) must be of type string, stdClass given, called in F on line 8 4
+D TypeError D::__construct(): Argument #1 ($s) must be of type string|int, null given, called in F on line 9 5
+D TypeError D::__construct(): Argument #1 ($s) must be of type string|int, null given, called in F on line 8 5
+D {"v":["zz",null]}
+D {"v":["zz",null]}
+D {"v":["12",null]}
+D {"v":["12",null]}
+D {"v":[4,null]}
+D {"v":[4,null]}
+D TypeError D::__construct(): Argument #1 ($s) must be of type string|int, array given, called in F on line 9 5
+D TypeError D::__construct(): Argument #1 ($s) must be of type string|int, array given, called in F on line 8 5
+D {"v":[1,null]}
+D {"v":[1,null]}
+D TypeError D::__construct(): Argument #1 ($s) must be of type string|int, stdClass given, called in F on line 9 5
+D TypeError D::__construct(): Argument #1 ($s) must be of type string|int, stdClass given, called in F on line 8 5
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, null given, called in F on line 9 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, null given, called in F on line 8 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, string given, called in F on line 9 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, string given, called in F on line 8 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, string given, called in F on line 9 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, string given, called in F on line 8 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, float given, called in F on line 9 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, float given, called in F on line 8 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, array given, called in F on line 9 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, array given, called in F on line 8 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, true given, called in F on line 9 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, true given, called in F on line 8 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, stdClass given, called in F on line 9 6
+E TypeError E::__construct(): Argument #1 ($s) must be of type DateTime, stdClass given, called in F on line 8 6
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, null given, called in F on line 9 7
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, null given, called in F on line 8 7
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, string given, called in F on line 9 7
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, string given, called in F on line 8 7
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, string given, called in F on line 9 7
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, string given, called in F on line 8 7
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, float given, called in F on line 9 7
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, float given, called in F on line 8 7
+F {"v":[1]}
+F {"v":[1]}
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, true given, called in F on line 9 7
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, true given, called in F on line 8 7
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, stdClass given, called in F on line 9 7
+F TypeError F::__construct(): Argument #1 ($s) must be of type array, stdClass given, called in F on line 8 7
+ok

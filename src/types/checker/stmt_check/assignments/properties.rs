@@ -810,6 +810,7 @@ fn check_object_property_write(
     span: Span,
     compound_property_update: bool,
 ) -> Result<(), CompileError> {
+    let class_name = &checker.accessed_property_class(class_name, property);
     if crate::types::checker::builtin_stdclass::is_stdclass(class_name) {
         return Ok(());
     }
@@ -1821,6 +1822,7 @@ fn resolve_object_array_property(
     {
         return Ok((PhpType::Mixed, false));
     }
+    let class_name = &checker.accessed_property_class(class_name, property);
     let class_info = checker
         .classes
         .get(class_name)
@@ -1966,6 +1968,11 @@ fn updated_array_property_push_type(
                 ) =>
         {
             Ok(prop_ty.clone())
+        }
+        // An untyped slot holding a scalar is boxed: `null` and `false` become an array when the
+        // write runs, any other scalar raises php's Error there.
+        other if !property_has_declared_type && crate::types::checker::loop_storage::is_scalar_write_receiver(other) => {
+            Ok(PhpType::Mixed)
         }
         other => Err(CompileError::new(
             span,
@@ -2150,6 +2157,11 @@ pub(super) fn updated_array_property_assign_type(
                     .any(|member| matches!(member, PhpType::Array(_) | PhpType::AssocArray { .. })) =>
         {
             Ok(prop_ty.clone())
+        }
+        // An untyped slot holding a scalar is boxed: `null` and `false` become an array when the
+        // write runs, any other scalar raises php's Error there.
+        other if !property_has_declared_type && crate::types::checker::loop_storage::is_scalar_write_receiver(other) => {
+            Ok(PhpType::Mixed)
         }
         other => Err(CompileError::new(
             span,

@@ -1668,6 +1668,8 @@ pub(crate) fn emit_runtime_data_fixed(
         ("_diag_sqrt_nan_warning", crate::codegen_support::runtime::numeric::SQRT_NAN_WARNING),
         ("_diag_incdec_inc", crate::codegen_support::runtime::strings::INC_NON_NUMERIC),
         ("_diag_incdec_dec", crate::codegen_support::runtime::strings::DEC_NON_NUMERIC),
+        ("_false_to_array_deprecation", crate::codegen_support::runtime::objects::FALSE_TO_ARRAY_DEPRECATION),
+        ("_scalar_array_write_message", crate::codegen_support::runtime::objects::SCALAR_ARRAY_WRITE_MESSAGE),
         ("_diag_incdec_dec_empty", crate::codegen_support::runtime::strings::DEC_EMPTY),
         ("_diag_incdec_dec_null", crate::codegen_support::runtime::strings::DEC_NULL),
         ("_diag_incdec_inc_bool", crate::codegen_support::runtime::strings::INC_BOOL),

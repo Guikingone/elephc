@@ -206,7 +206,7 @@ fn callback_sig_for_binding(
     match target {
         StaticCallableBinding::UserFunction(name) => ctx.functions.get(name.as_str()).cloned(),
         StaticCallableBinding::ExternFunction(name) => {
-            ctx.extern_functions.get(name.as_str()).map(|sig| FunctionSig { decl_line: 0,
+            ctx.extern_functions.get(name.as_str()).map(|sig| FunctionSig { decl_site: Default::default(),
                 params: sig.params.clone(),
                 param_type_exprs: vec![None; sig.params.len()],
                 param_attributes: Vec::new(),
@@ -323,7 +323,7 @@ fn callback_sig_from_closure_params(
     variadic: Option<&str>,
     variadic_by_ref: bool,
 ) -> FunctionSig {
-    let mut sig = FunctionSig { decl_line: 0,
+    let mut sig = FunctionSig { decl_site: Default::default(),
         params: params
             .iter()
             .map(|(name, ty, _, _)| {
@@ -371,7 +371,7 @@ fn start_sig_from_callback_sig(sig: &FunctionSig) -> Option<FunctionSig> {
     if sig.variadic.is_some() {
         return None;
     }
-    Some(FunctionSig { decl_line: 0,
+    Some(FunctionSig { decl_site: Default::default(),
         params: sig
             .params
             .iter()

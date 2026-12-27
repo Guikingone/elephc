@@ -30,6 +30,22 @@ pub(crate) fn php_type_name(php_type: &PhpType) -> String {
     }
 }
 
+/// Spells a declared PROPERTY type: php has no `callable` property, so the descriptor storage of a
+/// property is always a `Closure`.
+pub fn php_property_type_name(php_type: &PhpType) -> String {
+    let closure = || PhpType::Object("Closure".to_string());
+    match php_type {
+        PhpType::Callable => php_type_name(&closure()),
+        PhpType::Union(members) if members.contains(&PhpType::Callable) => {
+            php_union_type_name(&members.iter().map(|member| match member {
+                PhpType::Callable => closure(),
+                other => other.clone(),
+            }).collect::<Vec<_>>())
+        }
+        other => php_type_name(other),
+    }
+}
+
 /// The order php-src prints built-in union members in, after the class names.
 ///
 /// `zend_type_to_string` walks a fixed type mask, so a union is NEVER printed in declaration

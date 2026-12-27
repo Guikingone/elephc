@@ -187,12 +187,16 @@ pub(super) fn lower_variadic_tail_array(
     // hold a list or a hash); every source is evaluated first, in order, and the tail is built as
     // a hash when any of them is keyed, exactly like an array literal that spreads one.
     let mut prelowered: Option<Vec<SpreadItem>> = None;
-    if variadic_param_is_iterable(sig)
+    let iterable = variadic_param_is_iterable(sig);
+    let collector = (!variadic_param_is_by_ref(sig)).then(|| variadic_collector(ctx, sig));
+    let declared = collector.as_ref().filter(|collector| collector.constrains_elements());
+    if (iterable || declared.is_some())
         && !variadic_param_is_by_ref(sig)
         && tail.iter().any(is_spread_arg)
     {
         let mut lowered = Vec::with_capacity(tail.len());
         let mut any_keyed = false;
+        let mut any_unbound = false;
         for item in tail {
             if let ExprKind::Spread(inner) = &item.kind {
                 let source = lower_expr(ctx, inner);
@@ -203,16 +207,24 @@ pub(super) fn lower_variadic_tail_array(
                     PhpType::Array(element) => element.codegen_repr() == PhpType::Mixed,
                     _ => false,
                 };
+                any_unbound |= declared.is_some_and(|declared| spread_needs_binding(ctx, declared, source));
                 lowered.push(SpreadItem::Spread(source));
             } else {
                 let value = lower_array_reference_or_value(ctx, item);
+                let value = match declared {
+                    Some(declared) => {
+                        bind_nullable_scalar_element(ctx, declared, value, lowered.len(), item.span)
+                    }
+                    None => value,
+                };
                 lowered.push(SpreadItem::Element(value));
             }
         }
-        if any_keyed {
+        if (iterable && any_keyed) || any_unbound {
             let entries: Vec<(crate::span::Span, SpreadItem)> =
                 tail.iter().map(|item| item.span).zip(lowered).collect();
-            return lower_unpack_walk_variadic_tail(ctx, entries, span);
+            let walked = lower_unpack_walk_variadic_tail(ctx, sig, entries, span);
+            return if iterable { walked } else { collected_hash_as_list(ctx, sig, walked, span) };
         }
         prelowered = Some(lowered);
     }
@@ -258,14 +270,24 @@ pub(super) fn lower_variadic_tail_array(
             Some(SpreadItem::Element(value)) => Some(value.value),
             _ => None,
         };
-        let value = lower_variadic_tail_source_value(
-            ctx,
-            sig,
-            item,
-            by_ref_variadic,
-            prelowered_value,
-            &array_ty,
-        );
+        let value = match declared {
+            Some(declared) if declared.declared.is_some() && declared.scalar.is_some() => {
+                let value = match prelowered_value {
+                    Some(value) => lowered_value_from_id(ctx, value),
+                    None => lower_expr(ctx, item),
+                };
+                let value = bind_nullable_scalar_element(ctx, declared, value, index, item.span);
+                coerce_variadic_tail_value(ctx, value, &array_ty, item.span)
+            }
+            _ => lower_variadic_tail_source_value(
+                ctx,
+                sig,
+                item,
+                by_ref_variadic,
+                prelowered_value,
+                &array_ty,
+            ),
+        };
         ctx.emit_void(
             Op::ArrayPush,
             vec![array.value, value.value],
@@ -276,6 +298,87 @@ pub(super) fn lower_variadic_tail_array(
         crate::ir_lower::stmt::release_indexed_array_write_operand(ctx, elem_ty.as_ref(), value, item.span);
     }
     array
+}
+
+/// Whether the values of an unpacked `source` still have to be bound to the variadic's declared
+/// element type one by one: always, unless its static element type is already an accepted one.
+pub(super) fn spread_needs_binding(
+    ctx: &LoweringContext<'_, '_>,
+    collector: &super::descriptor_unpack::VariadicCollector,
+    source: LoweredValue,
+) -> bool {
+    let element = match ctx.builder.value_php_type(source.value).codegen_repr() {
+        PhpType::Array(element) => element.codegen_repr(),
+        PhpType::AssocArray { value, .. } => value.codegen_repr(),
+        PhpType::Iterable | PhpType::Mixed | PhpType::Union(_) | PhpType::Object(_) => return true,
+        _ => return false,
+    };
+    match element {
+        PhpType::Mixed | PhpType::Union(_) | PhpType::TaggedScalar => true,
+        PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool => {
+            match (&collector.declared, &collector.scalar) {
+                (Some(PhpType::Union(members)), _) => !members.contains(&element),
+                (Some(declared), _) => *declared != element,
+                (None, Some((sig, index))) => sig.params[*index].1 != element,
+                (None, None) => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Moves values an unpack walk collected and bound into the list storage of a variadic slot
+/// that is not `iterable`.
+pub(super) fn collected_hash_as_list(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    walked: LoweredValue,
+    span: crate::span::Span,
+) -> LoweredValue {
+    let array_ty = variadic_array_type(sig);
+    let list = ctx.emit_value(
+        Op::ArrayNew,
+        Vec::new(),
+        Some(Immediate::Capacity(0)),
+        array_ty.clone(),
+        Op::ArrayNew.default_effects(),
+        Some(span),
+    );
+    let element = indexed_array_literal_element_type(&array_ty);
+    lower_indexed_array_spread_into_array(ctx, list, walked, element.as_ref(), span);
+    list
+}
+
+/// Binds the collected argument at `offset` of the tail to a nullable scalar element (`?int`):
+/// null stays null, any other value binds as the scalar does.
+fn bind_nullable_scalar_element(
+    ctx: &mut LoweringContext<'_, '_>,
+    collector: &super::descriptor_unpack::VariadicCollector,
+    value: LoweredValue,
+    offset: usize,
+    span: crate::span::Span,
+) -> LoweredValue {
+    let (Some((sig, index)), Some(shown)) = (&collector.scalar, &collector.declared) else {
+        return value;
+    };
+    let source = ctx.builder.value_php_type(value.value).codegen_repr();
+    if source == PhpType::Void || source == sig.params[*index].1 {
+        return value;
+    }
+    let boxed = if source == PhpType::Mixed {
+        value
+    } else {
+        ctx.box_value_as_mixed(value, PhpType::Mixed, Some(span))
+    };
+    let slot = ctx.declare_owned_hidden_temp(PhpType::Mixed);
+    store_value_into_temp(ctx, &slot, PhpType::Mixed, boxed, span);
+    let next = emit_i64_at_span(ctx, offset as i64, span);
+    super::descriptor_unpack::bind_nullable_scalar_slot(ctx, &slot, span, |ctx, value| {
+        bind_collected_scalar(
+            ctx, sig, *index, shown, collector.first_position, value, next, span,
+        )
+    });
+    take_owned_temp(ctx, &slot, span)
 }
 
 /// Computes the PHP positional count represented by a named call plan.
@@ -455,6 +558,134 @@ fn bind_variadic_scalar_element(
         _ => CastType::Bool,
     };
     super::call_arg_coercion::apply_scalar_param_cast(ctx, cast, boxed, &element, Some(span))
+}
+
+/// Binds one value collected from an unpacked source to the declared scalar of the variadic
+/// parameter `index` (spelled `shown` in a refusal), `next` being the count of positional values
+/// collected before it. The value stays the caller's; a refused one raises php's `TypeError`, numbered by its position.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bind_collected_scalar(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    index: usize,
+    shown: &PhpType,
+    first_position: usize,
+    value: LoweredValue,
+    next: LoweredValue,
+    span: crate::span::Span,
+) -> LoweredValue {
+    let element = sig.params[index].1.clone();
+    let source = ctx.builder.value_php_type(value.value).codegen_repr();
+    if source == element {
+        return value;
+    }
+    let boxed = if source == PhpType::Mixed {
+        value
+    } else {
+        ctx.box_value_as_mixed(value, PhpType::Mixed, Some(span))
+    };
+    let first = emit_i64_at_span(ctx, first_position as i64, span);
+    let position = ctx.emit_value(
+        Op::IAdd,
+        vec![next.value, first.value],
+        None,
+        PhpType::Int,
+        Op::IAdd.default_effects(),
+        Some(span),
+    );
+    let callable = ctx.call_description.clone().unwrap_or_else(|| "call".to_string());
+    let (callee, suffix) = collected_refusal_texts(ctx, span);
+    let prefix = format!(
+        "{callee}(): Argument #{} must be of type {}, ",
+        super::scalar_param_guards::RUNTIME_POSITION,
+        crate::types::diagnostic_names::php_type_name(shown),
+    );
+    let diagnostic_span = super::scalar_param_guards::param_decl_site(&callable, index).unwrap_or(span);
+    let converted = super::scalar_param_guards::emit_scalar_guard(
+        ctx, boxed, &element, &prefix, &suffix, span,
+        super::scalar_param_guards::ScalarGuardEmit {
+            release_on_refusal: false,
+            also_release: Vec::new(),
+            diagnostic_span,
+            complete: false,
+            framed: None,
+            position: Some(position.value),
+        },
+    );
+    if let Some(converted) = converted {
+        return converted;
+    }
+    let cast = if element == PhpType::Str { CastType::String } else { CastType::Bool };
+    super::call_arg_coercion::apply_scalar_param_cast(ctx, cast, boxed, &element, Some(span))
+}
+
+/// The callee's name and the ` given, called in ...` ending of a collected argument's refusal.
+pub(super) fn collected_refusal_texts(
+    ctx: &LoweringContext<'_, '_>,
+    span: crate::span::Span,
+) -> (String, String) {
+    let callable = ctx.call_description.clone().unwrap_or_else(|| "call".to_string());
+    let line = ctx.call_site_span.map_or(span.line, |call| call.line);
+    (
+        super::scalar_param_guards::guard_callee_label(ctx, &callable),
+        format!(" given, called in {} on line {line}", ctx.call_file(span)),
+    )
+}
+
+/// Describes how an unpack walk binds the values it collects for the by-value variadic of `sig`.
+///
+/// A `callable` element is left to the callee, which checks it in its own scope, and a relative
+/// class name to the class it is relative to.
+pub(super) fn variadic_collector(
+    ctx: &LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+) -> super::descriptor_unpack::VariadicCollector {
+    let index = sig.variadic.as_ref()
+        .and_then(|name| sig.params.iter().position(|(param, _)| param == name))
+        .unwrap_or(sig.params.len());
+    let first_position = 1 + sig.params.iter().take(index).filter(|(name, _)| {
+        name != crate::func_args::HIDDEN_ARGC_PARAM && name != crate::func_args::HIDDEN_ARGS_PARAM
+    }).count();
+    let scalar = declared_scalar_element(ctx, sig);
+    let mut collector = super::descriptor_unpack::VariadicCollector {
+        scalar, declared: None, first_position,
+    };
+    if collector.scalar.is_some() || index == sig.params.len() {
+        return collector;
+    }
+    let Some(element) = crate::types::signatures::variadic_source_element_type_expr(sig)
+        .map(|declared| ctx.type_expr_to_php_type_for_value(declared))
+    else {
+        return collector;
+    };
+    let checked = |member: &PhpType| match member {
+        PhpType::Object(class) => !["self", "static", "parent"]
+            .iter()
+            .any(|relative| class.eq_ignore_ascii_case(relative)),
+        PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::False
+        | PhpType::Void | PhpType::Array(_) | PhpType::AssocArray { .. } | PhpType::Iterable => true,
+        _ => false,
+    };
+    let members = match &element {
+        PhpType::Union(members) => members.clone(),
+        single => vec![single.clone()],
+    };
+    if !members.iter().all(checked) {
+        return collector;
+    }
+    if let [first, second] = members.as_slice() {
+        let scalar = if *second == PhpType::Void { first } else { second };
+        if (*first == PhpType::Void || *second == PhpType::Void)
+            && matches!(scalar, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)
+        {
+            let mut element_sig = sig.clone();
+            element_sig.params[index].1 = scalar.clone();
+            element_sig.variadic = None;
+            collector.scalar = Some((element_sig, index));
+        }
+    }
+    collector.declared = Some(element);
+    collector
 }
 
 /// Returns a signature whose variadic slot takes one declared scalar element, with that slot's
@@ -656,6 +887,7 @@ pub(super) fn expand_static_indexed_spread_args(args: &[Expr]) -> Vec<Expr> {
 /// argument during unpacking" Error, and a repeated name is "Named parameter overwrites".
 pub(super) fn lower_unpack_walk_variadic_tail(
     ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
     entries: Vec<(crate::span::Span, SpreadItem)>,
     span: crate::span::Span,
 ) -> LoweredValue {
@@ -672,7 +904,8 @@ pub(super) fn lower_unpack_walk_variadic_tail(
         Some(span),
     );
     let owner = publish_constructed_container(ctx, hash, span);
-    let state = begin_descriptor_unpack(ctx, owner, hash_ty.clone(), span);
+    let collector = (!variadic_param_is_by_ref(sig)).then(|| variadic_collector(ctx, sig));
+    let state = begin_descriptor_unpack(ctx, owner, hash_ty.clone(), collector, span);
     let source_count = entries.len();
     for (item_span, entry) in entries {
         // Only a name from the SAME source rejects a positional entry; an element here is a
