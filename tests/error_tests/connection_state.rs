@@ -23,9 +23,8 @@ fn test_connection_state_arity_errors() {
     }
 }
 
-/// `ignore_user_abort()` refuses what php's `?bool` parameter throws `TypeError` for.
+/// A value php's `?bool` parameter refuses compiles: its `TypeError` is thrown at run time.
 #[test]
-fn test_ignore_user_abort_argument_type_error() {
-    let error = check_source_strict("<?php ignore_user_abort([]);").expect_err("php throws TypeError");
-    assert!(error.contains("ignore_user_abort"), "{error}");
+fn test_ignore_user_abort_argument_type_is_judged_at_run_time() {
+    check_source_strict("<?php ignore_user_abort([]);").expect("php throws a catchable TypeError");
 }

@@ -113,6 +113,13 @@ fn check_source_with_defines_and_options(
         &elephc::codegen_support::ini_overrides(),
         &mut prelude_inventory,
     );
+    // `ignore_user_abort()`, `connection_status()` and the version probes are prelude functions.
+    let ast = elephc::version_prelude::inject_if_used(
+        ast,
+        elephc::web_prelude::PhpVersion::default(),
+        &Default::default(),
+        &mut prelude_inventory,
+    );
     let ast = elephc::dom_modern_prelude::inject_if_used(
         ast,
         elephc::php_version::PhpVersion::default(),
@@ -521,16 +528,15 @@ mod tokenizer;
 
 // --- Iterator-related errors ---
 
-/// A by-value `foreach` over a plain object walks its accessible properties, as in php, so it is
-/// accepted; a by-reference walk over a plain object outside its declaring scope is still rejected.
+/// A `foreach` over a plain object walks its accessible properties, as in php, by value and by
+/// reference, inside and outside its declaring scope.
 #[test]
-fn test_foreach_over_plain_object_by_value_is_accepted_by_reference_rejected() {
+fn test_foreach_over_plain_object_is_accepted_by_value_and_by_reference() {
     expect_no_error(
         "<?php class Plain { public int $x = 1; } foreach (new Plain() as $v) { echo $v; }",
     );
-    expect_error(
+    expect_no_error(
         "<?php class Plain { public int $x = 1; } $o = new Plain(); foreach ($o as &$v) { echo $v; }",
-        "foreach over object requires Plain to implement Iterator",
     );
 }
 

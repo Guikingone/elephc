@@ -179,41 +179,56 @@ fn test_attribute_on_promoted_constructor_property() {
     );
 }
 
+/// Asserts `$f = <closure>` carries exactly `#[Pure]` and equals its unattributed form otherwise.
+fn assert_closure_attribute_is_recorded(mut with_attr: Vec<Stmt>, without: Vec<Stmt>) {
+    let StmtKind::Assign { value, .. } = &mut with_attr[0].kind else {
+        panic!("expected an assignment, got {with_attr:?}");
+    };
+    let ExprKind::Closure { attributes, .. } = &mut value.kind else {
+        panic!("expected a closure, got {value:?}");
+    };
+    let recorded = std::mem::take(attributes);
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].attributes.len(), 1);
+    assert_eq!(recorded[0].attributes[0].name.as_str(), "Pure");
+    assert_eq!(with_attr, without);
+}
+
 /// Verifies attribute on closure expression.
 #[test]
 fn test_attribute_on_closure_expression() {
-    // `#[Pure]` on a closure expression parses without error and does not alter the AST.
+    // `#[Pure]` on a closure expression is recorded on the closure and changes nothing else.
     let with_attr = parse_source("<?php $f = #[Pure] function (int $x): int { return $x + 1; };");
     let without = parse_source("<?php $f = function (int $x): int { return $x + 1; };");
-    assert_eq!(with_attr, without);
+    assert_closure_attribute_is_recorded(with_attr, without);
 }
 
 /// Verifies attribute on arrow function.
 #[test]
 fn test_attribute_on_arrow_function() {
-    // `#[Pure]` on an arrow function (`fn`) parses without error and does not alter the AST.
+    // `#[Pure]` on an arrow function (`fn`) is recorded on the closure and changes nothing else.
     let with_attr = parse_source("<?php $f = #[Pure] fn ($x) => $x + 1;");
     let without = parse_source("<?php $f = fn ($x) => $x + 1;");
-    assert_eq!(with_attr, without);
+    assert_closure_attribute_is_recorded(with_attr, without);
 }
 
 /// Verifies attribute on static closure.
 #[test]
 fn test_attribute_on_static_closure() {
-    // `#[Pure]` on a static closure parses without error and does not alter the AST.
+    // `#[Pure]` on a static closure is recorded on the closure and changes nothing else.
     let with_attr =
         parse_source("<?php $f = #[Pure] static function (int $x): int { return $x; };");
     let without = parse_source("<?php $f = static function (int $x): int { return $x; };");
-    assert_eq!(with_attr, without);
+    assert_closure_attribute_is_recorded(with_attr, without);
 }
 
 /// Verifies attribute on static arrow function.
 #[test]
 fn test_attribute_on_static_arrow_function() {
-    // `#[Pure]` on a static arrow function parses without error and does not alter the AST.
+    // `#[Pure]` on a static arrow function is recorded on the closure and changes nothing else.
     let with_attr = parse_source("<?php $f = #[Pure] static fn ($x) => $x;");
     let without = parse_source("<?php $f = static fn ($x) => $x;");
-    assert_eq!(with_attr, without);
+    assert_closure_attribute_is_recorded(with_attr, without);
 }
 
 /// Verifies attribute on closure parameter.

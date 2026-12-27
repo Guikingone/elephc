@@ -376,6 +376,24 @@ pub(crate) fn startup_errors_shown() -> Option<bool> {
     None
 }
 
+/// Raises the program's `headers_sent()` flag for output the bridge wrote itself: a program that
+/// was told its headers are still open would then be refused every one of them.
+#[cfg(not(test))]
+pub(crate) fn note_output_sent() {
+    extern "C" {
+        // Spelled like `_rt_display_errors` above.
+        #[cfg_attr(target_vendor = "apple", link_name = "headers_sent")]
+        #[cfg_attr(not(target_vendor = "apple"), link_name = "_headers_sent")]
+        static mut runtime_headers_sent: u64;
+    }
+    // SAFETY: a quad in the program's runtime data, written only by the serving thread.
+    unsafe { core::ptr::write(core::ptr::addr_of_mut!(runtime_headers_sent), 1) }
+}
+
+/// The unit tests link no program, so there is no flag to raise.
+#[cfg(test)]
+pub(crate) fn note_output_sent() {}
+
 /// Sets a failed request's status as php does: a 500 only while `display_errors` is off and
 /// nothing has chosen another status, so a response that shows its error keeps its status.
 ///

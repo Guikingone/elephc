@@ -41,7 +41,10 @@ const LEAVE: &str = "__elephc_magic_leave";
 /// Answers a refused access: `(int $kind, mixed $object, string $name): mixed`.
 const REFUSED: &str = "__elephc_magic_refused";
 /// Holds the keys of the guarded methods that run.
-const STATE: &str = "__ElephcMagicGuards";
+pub(crate) const STATE: &str = "__ElephcMagicGuards";
+/// Static flag of [`STATE`]: the access being evaluated is an `isset()`, `empty()` or `??` operand,
+/// so a refused read answers null without a diagnostic, as php's `BP_VAR_IS` fetch does.
+pub(crate) const QUIET: &str = "quiet";
 
 /// php would not call the method.
 const ENTRY_REFUSED: i64 = 0;
@@ -49,6 +52,9 @@ const ENTRY_REFUSED: i64 = 0;
 const ENTRY_GUARDED: i64 = 1;
 /// An explicit call, which php does not guard.
 const ENTRY_DIRECT: i64 = 2;
+/// Added to the two entries above when the call came from a quiet fetch. The body of the method is
+/// not part of that fetch: the mode is off while it runs and comes back when it leaves.
+const ENTRY_FROM_QUIET: i64 = 2;
 
 /// The methods that take the guard, with the number that names the kind of access.
 const GUARDED: [(&str, i64); 3] = [("__get", READ), ("__isset", ISSET), ("__unset", UNSET)];
@@ -178,6 +184,7 @@ pub(crate) fn declarations() -> Program {
                 .final_()
                 .static_prop("running", t_array(), Some(e_array(vec![])))
                 .static_prop("direct", TypeExpr::Bool, Some(e_bool(false)))
+                .static_prop(QUIET, TypeExpr::Bool, Some(e_bool(false)))
                 .build(),
             function(DIRECT)
                 .param("name", t_mixed())
@@ -189,12 +196,28 @@ pub(crate) fn declarations() -> Program {
                 .param("entry", TypeExpr::Int)
                 .param("key", TypeExpr::Str)
                 .returns(TypeExpr::Void)
-                .body(vec![s_if(
-                    e_binop(e_var("entry"), BinOp::StrictEq, e_int(ENTRY_GUARDED)),
-                    vec![s_expr(e_call("unset", vec![running()]))],
-                    vec![],
-                    None,
-                )])
+                .body(vec![
+                    // Written even when the mode was off: a throw may have left it on.
+                    s_static_prop_assign(
+                        STATE,
+                        QUIET,
+                        e_binop(e_var("entry"), BinOp::Gt, e_int(ENTRY_FROM_QUIET)),
+                    ),
+                    s_if(
+                        e_binop(
+                            e_binop(e_var("entry"), BinOp::StrictEq, e_int(ENTRY_GUARDED)),
+                            BinOp::Or,
+                            e_binop(
+                                e_var("entry"),
+                                BinOp::StrictEq,
+                                e_int(ENTRY_GUARDED + ENTRY_FROM_QUIET),
+                            ),
+                        ),
+                        vec![s_expr(e_call("unset", vec![running()]))],
+                        vec![],
+                        None,
+                    ),
+                ])
                 .build(),
             refused(),
         ]
@@ -203,21 +226,29 @@ pub(crate) fn declarations() -> Program {
 
 /// Builds [`ENTER`].
 fn enter() -> Stmt {
-    function(ENTER)
-        .param("key", TypeExpr::Str)
-        .returns(TypeExpr::Int)
-        .body(vec![
+    let entered = |entry: i64| {
+        vec![
             s_if(
-                e_static_prop(STATE, "direct"),
-                vec![s_static_prop_assign(STATE, "direct", e_bool(false)), s_return(e_int(ENTRY_DIRECT))],
+                e_static_prop(STATE, QUIET),
+                vec![
+                    s_static_prop_assign(STATE, QUIET, e_bool(false)),
+                    s_return(e_int(entry + ENTRY_FROM_QUIET)),
+                ],
                 vec![],
                 None,
             ),
-            return_if(e_call("isset", vec![running()]), e_int(ENTRY_REFUSED)),
-            s_static_prop_array_assign(STATE, "running", e_var("key"), e_bool(true)),
-            s_return(e_int(ENTRY_GUARDED)),
-        ])
-        .build()
+            s_return(e_int(entry)),
+        ]
+    };
+    let mut direct = vec![s_static_prop_assign(STATE, "direct", e_bool(false))];
+    direct.extend(entered(ENTRY_DIRECT));
+    let mut body = vec![
+        s_if(e_static_prop(STATE, "direct"), direct, vec![], None),
+        return_if(e_call("isset", vec![running()]), e_int(ENTRY_REFUSED)),
+        s_static_prop_array_assign(STATE, "running", e_var("key"), e_bool(true)),
+    ];
+    body.extend(entered(ENTRY_GUARDED));
+    function(ENTER).param("key", TypeExpr::Str).returns(TypeExpr::Int).body(body).build()
 }
 
 /// Builds [`REFUSED`]: what php answers when the access goes to the property itself.
@@ -263,6 +294,7 @@ fn refused() -> Stmt {
     )));
     answer.push(s_return(e_null()));
     let mut body = vec![
+        return_if(e_static_prop(STATE, QUIET), e_null()),
         s_assign("label", e_call("get_class", vec![e_var("object")])),
         // php prints an anonymous class by its parent, up to the NUL that ends the readable part.
         s_if(

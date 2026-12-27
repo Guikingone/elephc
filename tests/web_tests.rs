@@ -3720,13 +3720,13 @@ fn web_body_size_limit_returns_413() {
 
 /// Verifies that a POST past the default 8 MiB limit runs the program as php does past
 /// `post_max_size`: no `$_POST`, no `$_FILES`, the declared length in `$_SERVER`, and php's startup
-/// warning first. The next request on the worker is unaffected, and another method, which php does
+/// warning first, which `headers_sent()` reports. The next request on the worker is unaffected, and another method, which php does
 /// not limit, is refused instead of running with an empty body.
 #[test]
 fn web_post_past_the_default_limit_runs_without_its_body() {
     let src = "<?php echo '[', count($_POST), count($_FILES), ' ', \
                strlen(file_get_contents('php://input')), ' ', $_SERVER['CONTENT_LENGTH'], ' ', \
-               count($_GET), ']';";
+               count($_GET), headers_sent($f, $l) ? ' sent' : ' open', $f, $l, ']';";
     let form = ("Content-Type", "application/x-www-form-urlencoded");
     let multipart = ("Content-Type", "multipart/form-data; boundary=B");
     let fields = format!("a={}&b=2", "x".repeat(9 * 1024 * 1024));
@@ -3759,12 +3759,12 @@ fn web_post_past_the_default_limit_runs_without_its_body() {
                 response.ends_with(&format!(
                     "<br />\n<b>Warning</b>:  PHP Request Startup: POST Content-Length of {length} \
                      bytes exceeds the limit of 8388608 bytes in <b>Unknown</b> on line <b>0</b><br />\n\
-                     [00 0 {length} 1]"
+                     [00 0 {length} 1 sent0]"
                 )),
                 "{isolation}: {response:?}"
             );
         }
-        assert!(small.ends_with("[20 7 7 1]"), "{isolation}: {small:?}");
+        assert!(small.ends_with("[20 7 7 1 open0]"), "{isolation}: {small:?}");
         assert!(!small.contains("Warning"), "{isolation}: {small:?}");
         assert!(put.starts_with("HTTP/1.1 413"), "{isolation}: {put:?}");
     }

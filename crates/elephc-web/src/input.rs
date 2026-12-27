@@ -226,6 +226,7 @@ pub(crate) fn report_startup_warning(message: &str) {
         let shown = startup_warning_display(message, html);
         // SAFETY: called while a request is being installed, by the one thread that serves it.
         unsafe { crate::request_state::elephc_web_write(shown.as_ptr(), shown.len()) };
+        crate::request_state::note_output_sent();
     }
 }
 

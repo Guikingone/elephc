@@ -667,3 +667,13 @@ fn test_php_parity_unpacked_variadic_types() {
         include_str!("../../fixtures/php_parity/unpacked_variadic_types.out"),
     );
 }
+
+/// Verifies that a read refused by the recursion guard of `__get()` is silent under `??`,
+/// `isset()` and `empty()`, and that the mode reaches neither the method's body nor later reads.
+#[test]
+fn test_php_parity_magic_get_quiet_refusal() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/magic_get_quiet_refusal.php"),
+        include_str!("../../fixtures/php_parity/magic_get_quiet_refusal.out"),
+    );
+}

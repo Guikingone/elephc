@@ -100,6 +100,51 @@ where
     if !expr_is_quiet_fetch_chain(operand) || !expr_chain_fetches_a_property(operand) {
         return lower_operand(ctx);
     }
+    // Inside a class with a magic reader, a name its recursion guard refuses is an ordinary read:
+    // php keeps it silent under `isset()`, `empty()` and `??`.
+    let refusable = class_guards_magic_reads(ctx);
+    if refusable {
+        emit_quiet_magic_refusal(ctx, true, operand.span);
+    }
+    let value = lower_property_chain_quietly(ctx, operand, lower_operand);
+    if refusable {
+        emit_quiet_magic_refusal(ctx, false, operand.span);
+    }
+    value
+}
+
+/// Whether the function being lowered belongs to a class whose `__get()` carries the recursion
+/// guard, the only place from which a guarded read is refused.
+fn class_guards_magic_reads(ctx: &LoweringContext<'_, '_>) -> bool {
+    ctx.classes.contains_key(crate::magic_guard_prelude::STATE)
+        && ctx
+            .current_class
+            .as_ref()
+            .and_then(|class| ctx.classes.get(class))
+            .is_some_and(|info| info.methods.contains_key("__get"))
+}
+
+/// Tells the recursion guard whether the reads that follow belong to a silent probe.
+fn emit_quiet_magic_refusal(ctx: &mut LoweringContext<'_, '_>, quiet: bool, span: Span) {
+    use crate::magic_guard_prelude::{QUIET, STATE};
+    let mut store = crate::synthetic_class::s_static_prop_assign(
+        STATE,
+        QUIET,
+        crate::synthetic_class::e_bool(quiet),
+    );
+    store.span = span;
+    crate::ir_lower::stmt::lower_stmt(ctx, &store);
+}
+
+/// Lowers a property chain under the eval bridge's quiet mode when the bridge can be reached.
+fn lower_property_chain_quietly<F>(
+    ctx: &mut LoweringContext<'_, '_>,
+    operand: &Expr,
+    lower_operand: F,
+) -> LoweredValue
+where
+    F: FnOnce(&mut LoweringContext<'_, '_>) -> LoweredValue,
+{
     // A chain whose every property is read straight off `$this` touches compiled storage only: a
     // method body is compiled code, so its receiver is never an eval-owned object whose bridge
     // read could raise for an uninitialized typed property. Skipping the scope keeps
