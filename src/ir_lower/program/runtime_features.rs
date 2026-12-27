@@ -314,6 +314,8 @@ fn scan_lowered_runtime_features_with(module: &Module, count_opcache_links: bool
                                 | crate::ir::RuntimeFnId::Defined
                                 | crate::ir::RuntimeFnId::EnumExists
                         );
+                        // `constant("I::X")` tells a missing constant from a missing interface.
+                        features.class_introspection |= features.const_introspection;
                         features.class_introspection |= matches!(
                             target,
                             crate::ir::RuntimeFnId::ClassExists

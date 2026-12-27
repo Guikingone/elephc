@@ -343,7 +343,7 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
     // helper so request-local interface declarations participate in lookup.
     // A program can use that bridge without statically requiring class
     // introspection, so the helper must follow either capability.
-    if features.class_introspection || features.eval_bridge {
+    if features.class_introspection || features.const_introspection || features.eval_bridge {
         system::emit_rt_interface_exists(emitter);
     }
     if features.class_relation_introspection {

@@ -728,3 +728,41 @@ fn test_php_parity_typed_variadics_bind_each_argument() {
         include_str!("../../fixtures/php_parity/typed_variadics_bind_each_argument.out"),
     );
 }
+
+/// `$name::CONST` resolves enum cases, inherited and interface constants, and refuses hidden,
+/// missing and invalid ones with php's errors.
+#[test]
+fn test_php_parity_class_constant_of_a_runtime_named_class() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/class_constant_of_a_runtime_named_class.php"),
+        include_str!("../../fixtures/php_parity/class_constant_of_a_runtime_named_class.out"),
+    );
+}
+
+/// Properties bound by reference to one variable share its reference with it and each other.
+#[test]
+fn test_php_parity_properties_bound_to_one_variable_share_it() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/properties_bound_to_one_variable_share_it.php"),
+        include_str!("../../fixtures/php_parity/properties_bound_to_one_variable_share_it.out"),
+    );
+}
+
+/// `$copy[$k] = &$v` replaces the copy's element and leaves the original's reference alone.
+#[test]
+fn test_php_parity_reference_bound_over_an_element_reference() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/reference_bound_over_an_element_reference.php"),
+        include_str!("../../fixtures/php_parity/reference_bound_over_an_element_reference.out"),
+    );
+}
+
+/// Typed properties join a boxed parameter cell, a constructor's typed parameter and a variable
+/// bound again on each loop turn, and every holder reads the same value.
+#[test]
+fn test_php_parity_typed_properties_sharing_a_boxed_reference() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/typed_properties_sharing_a_boxed_reference.php"),
+        include_str!("../../fixtures/php_parity/typed_properties_sharing_a_boxed_reference.out"),
+    );
+}

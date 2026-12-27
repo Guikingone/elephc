@@ -846,12 +846,32 @@ impl Checker {
                             class_name.as_str().trim_start_matches('\\'),
                             "__construct",
                         );
-                        self.promote_by_ref_property_args(&constructor, args, env);
-                        self.record_property_bound_promotion_sites(
-                            &constructor,
-                            args,
-                            callee_scope.as_deref(),
-                        );
+                        // A parameter whose body widens its cell needs the caller's variable
+                        // boxed with it, as for any other call.
+                        let widened = callee_scope.as_deref().is_some_and(|scope| {
+                            constructor.params.iter().zip(&constructor.ref_params).any(
+                                |((param, _), by_ref)| {
+                                    *by_ref && self.ref_param_is_widened(scope, param)
+                                },
+                            )
+                        });
+                        if widened {
+                            self.prepare_by_ref_variable_storage(
+                                &constructor,
+                                args,
+                                expr.span,
+                                env,
+                                false,
+                                callee_scope.as_deref(),
+                            )?;
+                        } else {
+                            self.promote_by_ref_property_args(&constructor, args, env);
+                            self.record_property_bound_promotion_sites(
+                                &constructor,
+                                args,
+                                callee_scope.as_deref(),
+                            );
+                        }
                     }
                 }
                 let expanded_args = crate::types::call_args::expand_static_assoc_spread_args(args);

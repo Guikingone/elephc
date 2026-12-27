@@ -1341,13 +1341,28 @@ pub fn emit_var_dump_value(emitter: &mut Emitter) {
     emitter.instruction("cmp x9, #12");                                         // a reference element that owns a global cell?
     emitter.instruction("b.eq __rt_vd_val_mixed_ref");                          // count its holders
     emitter.instruction("cmp x9, #13");                                         // a reference element that owns a local cell?
-    emitter.instruction("b.ne __rt_vd_val_mixed_unbox");                        // an ordinary box prints no marker
+    emitter.instruction("b.ne __rt_vd_val_mixed_wrapper");                      // not a marker: it may be a projected persistent reference wrapper
     emitter.label("__rt_vd_val_mixed_ref");
     emitter.instruction("ldr w9, [x0, #-12]");                                  // containers holding this marker
     emitter.instruction("ldr x10, [x0, #8]");                                   // the marker's cell
     emitter.instruction("ldr w10, [x10, #-12]");                                // holders of the cell (markers and bound locals)
     emitter.instruction("add w9, w9, w10");                                     // every holder of the reference, counting this marker twice
     emitter.instruction("cmp w9, #2");                                          // held more than once?
+    emitter.instruction("b.ls __rt_vd_val_mixed_unbox");                        // a lone reference prints as a value
+    abi::emit_symbol_address(emitter, "x9", "_vd_ref_pending");                 // flag the line
+    emitter.instruction("mov x10, #1");                                         // pending = true
+    emitter.instruction("str x10, [x9]");                                       // `__rt_vd_pad` prints the `&`
+    emitter.label("__rt_vd_val_mixed_wrapper");
+    emitter.instruction("cmp x9, #7");                                          // a projected persistent reference is a nested Mixed box
+    emitter.instruction("b.ne __rt_vd_val_mixed_unbox");                        // an ordinary box prints no marker
+    emitter.instruction("ldr x10, [x0, #16]");                                  // the reference identity word
+    emitter.instruction("cmp x10, #1");                                         // only a persistent PHP reference carries identity 1
+    emitter.instruction("b.ne __rt_vd_val_mixed_unbox");                        // a nested value box is an ordinary copy
+    emitter.instruction("ldr w9, [x0, #-12]");                                  // holders of the wrapper
+    emitter.instruction("ldr x10, [x0, #-8]");                                  // the wrapper kind word
+    emitter.instruction("ubfx x10, x10, #18, #1");                              // the collector-only destructor pin
+    emitter.instruction("sub w9, w9, w10");                                     // count only PHP-visible owners
+    emitter.instruction("cmp w9, #1");                                          // held by more than this entry?
     emitter.instruction("b.ls __rt_vd_val_mixed_unbox");                        // a lone reference prints as a value
     abi::emit_symbol_address(emitter, "x9", "_vd_ref_pending");                 // flag the line
     emitter.instruction("mov x10, #1");                                         // pending = true
@@ -1552,12 +1567,26 @@ fn emit_var_dump_value_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp r10, 12");                                         // a reference element that owns a global cell?
     emitter.instruction("je __rt_vd_val_mixed_ref_x86");                        // count its holders
     emitter.instruction("cmp r10, 13");                                         // a reference element that owns a local cell?
-    emitter.instruction("jne __rt_vd_val_mixed_unbox_x86");                     // an ordinary box prints no marker
+    emitter.instruction("jne __rt_vd_val_mixed_wrapper_x86");                   // not a marker: it may be a projected persistent reference wrapper
     emitter.label("__rt_vd_val_mixed_ref_x86");
     emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // containers holding this marker
     emitter.instruction("mov r11, QWORD PTR [rax + 8]");                        // the marker's cell
     emitter.instruction("add r10d, DWORD PTR [r11 - 12]");                      // every holder of the reference, counting this marker twice
     emitter.instruction("cmp r10d, 2");                                         // held more than once?
+    emitter.instruction("jbe __rt_vd_val_mixed_unbox_x86");                     // a lone reference prints as a value
+    abi::emit_symbol_address(emitter, "r10", "_vd_ref_pending");                // flag the line
+    emitter.instruction("mov QWORD PTR [r10], 1");                              // `__rt_vd_pad` prints the `&`
+    emitter.label("__rt_vd_val_mixed_wrapper_x86");
+    emitter.instruction("cmp r10, 7");                                          // a projected persistent reference is a nested Mixed box
+    emitter.instruction("jne __rt_vd_val_mixed_unbox_x86");                     // an ordinary box prints no marker
+    emitter.instruction("cmp QWORD PTR [rax + 16], 1");                         // only a persistent PHP reference carries identity 1
+    emitter.instruction("jne __rt_vd_val_mixed_unbox_x86");                     // a nested value box is an ordinary copy
+    emitter.instruction("mov r10d, DWORD PTR [rax - 12]");                      // holders of the wrapper
+    emitter.instruction("mov r11, QWORD PTR [rax - 8]");                        // the wrapper kind word
+    emitter.instruction("shr r11, 18");                                         // move the collector-only destructor pin down
+    emitter.instruction("and r11d, 1");                                         // isolate it
+    emitter.instruction("sub r10d, r11d");                                      // count only PHP-visible owners
+    emitter.instruction("cmp r10d, 1");                                         // held by more than this entry?
     emitter.instruction("jbe __rt_vd_val_mixed_unbox_x86");                     // a lone reference prints as a value
     abi::emit_symbol_address(emitter, "r10", "_vd_ref_pending");                // flag the line
     emitter.instruction("mov QWORD PTR [r10], 1");                              // `__rt_vd_pad` prints the `&`

@@ -241,10 +241,11 @@ fn intl_constants() -> Vec<Stmt> {
 }
 
 /// Returns the canonical names of every PHP-visible Intl global constant.
+///
+/// The `LC_*` categories belong to ext/standard and are defined without this surface: counting
+/// them here made a class calling `setlocale(\LC_NUMERIC, ...)` require the ICU package.
 fn intl_constant_names() -> Vec<&'static str> {
     let mut names = vec![
-        "LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MONETARY", "LC_NUMERIC", "LC_TIME",
-        "LC_MESSAGES",
         "INTL_MAX_LOCALE_LEN", "INTL_ICU_VERSION", "INTL_ICU_DATA_VERSION",
         "GRAPHEME_EXTR_COUNT", "GRAPHEME_EXTR_MAXBYTES", "GRAPHEME_EXTR_MAXCHARS",
         "IDNA_DEFAULT", "IDNA_ALLOW_UNASSIGNED", "IDNA_USE_STD3_RULES", "IDNA_CHECK_BIDI",

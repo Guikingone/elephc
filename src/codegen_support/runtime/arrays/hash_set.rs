@@ -471,12 +471,26 @@ pub fn emit_hash_set(emitter: &mut Emitter) {
     emitter.label("__rt_hash_set_reference_write");
     emitter.instruction("ldr x13, [sp, #40]");                                  // load the replacement runtime value tag
     emitter.instruction("cmp x13, #7");                                         // is the replacement already an owned boxed Mixed cell?
-    emitter.instruction("b.eq __rt_hash_set_reference_release");                // an owned box transfers straight into the reference cell
+    emitter.instruction("b.eq __rt_hash_set_reference_boxed");                  // an owned box transfers into the cell unless it is a reference itself
     emitter.instruction("mov x0, x13");                                         // pass the replacement runtime value tag to the owned-box helper
     emitter.instruction("ldr x1, [sp, #24]");                                   // pass the replacement low payload word to the owned-box helper
     emitter.instruction("ldr x2, [sp, #32]");                                   // pass the replacement high payload word to the owned-box helper
     emitter.instruction("bl __rt_hash_to_mixed_box_owned");                     // box the replacement without adding a retain
     emitter.instruction("str x0, [sp, #24]");                                   // save the boxed replacement as the new reference payload
+
+    emitter.instruction("b __rt_hash_set_reference_release");                   // a freshly boxed value is never a reference
+    // -- `=&` on an element that is a reference replaces the element: the old reference keeps its value --
+    emitter.label("__rt_hash_set_reference_boxed");
+    emitter.instruction("ldr x13, [sp, #24]");                                  // load the incoming box
+    emitter.instruction("cbz x13, __rt_hash_set_reference_release");            // a null box is a plain value
+    emitter.instruction("ldr x13, [x13]");                                      // inspect the incoming box's tag
+    emitter.instruction(&format!("sub x13, x13, #{INVOKER_ARG_REF_CELL_TAG}")); // the three reference markers have consecutive tags
+    emitter.instruction("cmp x13, #2");                                         // is the incoming value a reference itself?
+    emitter.instruction("b.hi __rt_hash_set_reference_release");                // any other value goes through the reference
+    emitter.instruction("ldr x0, [x12, #24]");                                  // keep the cell this entry owned for the release below
+    emit_publish_replacement_aarch64(emitter);
+    emitter.instruction("bl __rt_reference_cell_release");                      // drop the entry's share of the old reference
+    emitter.instruction("b __rt_hash_set_done");                                // the entry already holds the new reference
 
     emitter.label("__rt_hash_set_reference_release");
     emitter.instruction("ldr x5, [sp, #0]");                                    // reload hash table pointer after the boxing helper
@@ -975,12 +989,27 @@ fn emit_hash_set_linux_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_hash_set_reference_write_x");
     emitter.instruction("mov r13, QWORD PTR [rbp - 48]");                       // reload the replacement runtime value tag
     emitter.instruction("cmp r13, 7");                                          // is the replacement already an owned boxed Mixed cell?
-    emitter.instruction("je __rt_hash_set_reference_release_x");                // an owned box transfers straight into the reference cell
+    emitter.instruction("je __rt_hash_set_reference_boxed_x");                  // an owned box transfers into the cell unless it is a reference itself
     emitter.instruction("mov rax, r13");                                        // pass the replacement runtime value tag to the owned-box helper
     emitter.instruction("mov rdi, QWORD PTR [rbp - 32]");                       // pass the replacement low payload word to the owned-box helper
     emitter.instruction("mov rsi, QWORD PTR [rbp - 40]");                       // pass the replacement high payload word to the owned-box helper
     emitter.instruction("call __rt_hash_to_mixed_x86_box_owned");               // box the replacement without adding a retain
     emitter.instruction("mov QWORD PTR [rbp - 32], rax");                       // save the boxed replacement as the new reference payload
+
+    emitter.instruction("jmp __rt_hash_set_reference_release_x");               // a freshly boxed value is never a reference
+    // -- `=&` on an element that is a reference replaces the element: the old reference keeps its value --
+    emitter.label("__rt_hash_set_reference_boxed_x");
+    emitter.instruction("mov r10, QWORD PTR [rbp - 32]");                       // load the incoming box
+    emitter.instruction("test r10, r10");                                       // a null box is a plain value
+    emitter.instruction("jz __rt_hash_set_reference_release_x");                // it goes through the reference
+    emitter.instruction("mov r10, QWORD PTR [r10]");                            // inspect the incoming box's tag
+    emitter.instruction(&format!("sub r10, {INVOKER_ARG_REF_CELL_TAG}"));       // the three reference markers have consecutive tags
+    emitter.instruction("cmp r10, 2");                                          // is the incoming value a reference itself?
+    emitter.instruction("ja __rt_hash_set_reference_release_x");                // any other value goes through the reference
+    emitter.instruction("mov rax, QWORD PTR [r12 + 24]");                       // keep the cell this entry owned for the release below
+    emit_publish_replacement_x86_64(emitter);
+    emitter.instruction("call __rt_reference_cell_release");                    // drop the entry's share of the old reference
+    emitter.instruction("jmp __rt_hash_set_reference_done_x");                  // the entry already holds the new reference
 
     emitter.label("__rt_hash_set_reference_release_x");
     emitter.instruction("mov r10, QWORD PTR [rbp - 8]");                        // reload the hash-table pointer after the boxing helper

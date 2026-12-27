@@ -143,6 +143,7 @@ pub use schema::{
 pub use schema::{declared_property_reference_guard, ClassBindingFacts, OwnedReferenceSlot, PropertyReferenceGuard, TraitCollisionDefault};
 pub(crate) use schema::{collect_attribute_args, collect_attribute_names};
 pub(crate) use defined::{
+    constant_is_visible,
     class_like_constant_is_defined, class_like_constant_scope_error,
     defined_late_static_member,
 };

@@ -198,7 +198,7 @@ fn class_constant_is_defined(
 
 /// Returns whether `visibility` of a constant declared on `declaring_class` is
 /// accessible from `current_class`.
-fn constant_is_visible(
+pub(crate) fn constant_is_visible(
     classes: &std::collections::HashMap<String, ClassInfo, impl std::hash::BuildHasher>,
     current_class: Option<&str>,
     declaring_class: &str,

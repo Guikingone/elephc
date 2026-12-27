@@ -6331,6 +6331,174 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         true
     }
 
+    /// Lowers `$obj->prop = &$local` so the PROPERTY joins the reference `$local` already is.
+    ///
+    /// The parser spells the statement as a copy into the property followed by
+    /// `$local = &$obj->prop`, which makes the local adopt the property's cell. That is right
+    /// for a variable that is not yet a reference, and wrong for one that is: the local leaves
+    /// every earlier holder of its reference behind, so `$o->x = &$v; $o->y = &$v;` left `x`
+    /// bound to an orphaned cell and `$v` shared with `y` alone (php keeps all three on one).
+    ///
+    /// Two receiver shapes are decided here from the receiver's static class:
+    /// - a declared slot that owns a `Mixed` reference cell is rebound to the local's cell
+    ///   (`BindPropRefCell`), after the local was promoted to a managed `Mixed` cell;
+    /// - a `stdClass` property, or an undeclared name on a class with a name-addressable
+    ///   dynamic-property hash, stores the reference marker through the runtime-named property
+    ///   store, which is what `$o->$name = &$local` already does.
+    ///
+    /// Returns `false`, leaving the generic lowering, for every other receiver or source.
+    pub(crate) fn bind_property_to_local_cell(
+        &mut self,
+        object: &Expr,
+        property: &str,
+        local: &str,
+        span: Span,
+    ) -> bool {
+        enum Route { Slot { payload: PhpType, typed: bool }, Hash }
+        if crate::superglobals::is_superglobal(local)
+            || self.is_interior_ref_local(local)
+            || !self.local_slots.contains_key(local)
+            || self.local_type(local).codegen_repr() == PhpType::Callable
+            || !matches!(object.kind, ExprKind::Variable(_) | ExprKind::This)
+        {
+            return false;
+        }
+        let Some((class, _)) =
+            crate::ir_lower::expr::instance_callable_object_class_and_nullability(self, object)
+        else {
+            return false;
+        };
+        let class = class.trim_start_matches('\\').to_string();
+        let route = if crate::types::checker::builtin_stdclass::is_stdclass(&class) {
+            Some(Route::Hash)
+        } else {
+            self.classes.get(class.as_str()).and_then(|info| {
+                let index = match crate::types::resolve_property_name(
+                    self.classes, &class, property, self.current_class.as_deref(),
+                ) {
+                    crate::types::PropertyNameResolution::ScopePrivate { index, .. } => Some(index),
+                    crate::types::PropertyNameResolution::Visible => info.visible_property_index(property),
+                    _ => return None,
+                };
+                match index {
+                    Some(index) if !info.is_internal && info.property_slot_owns_reference(index) => {
+                        info.properties.get(index).map(|(name, ty)| Route::Slot {
+                            payload: ty.codegen_repr(),
+                            typed: info.property_slot_is_declared(index, name)
+                                && (*ty != PhpType::Mixed
+                                    || info.boxed_property_declared_types.contains_key(&index)),
+                        })
+                    }
+                    Some(_) => None,
+                    None => (info.visible_property(property).is_none()
+                        && info.dynamic_property_hash_is_name_addressable())
+                        .then_some(Route::Hash),
+                }
+            })
+        };
+        match route {
+            None => false,
+            Some(Route::Hash) => {
+                let name = Expr::new(ExprKind::StringLiteral(property.into()), span);
+                let reference = Expr::new(
+                    ExprKind::ArrayReference(Box::new(Expr::new(ExprKind::Variable(local.into()), span))),
+                    span,
+                );
+                crate::ir_lower::expr::lower_dynamic_property_assign(self, object, &name, &reference, span);
+                true
+            }
+            // The first bind of a raw typed property judges the value and gives the slot its cell
+            // (`rebind_property_reference`); only a later one joins an existing reference. A boxed
+            // slot always joins: a loop's next turn must find the variable's own cell, not the
+            // cell of the previous turn's object.
+            Some(Route::Slot { payload, typed: true })
+                if payload != PhpType::Mixed && !self.is_ref_bound_local(local) => false,
+            Some(Route::Slot { payload, typed }) => {
+                // The cell keeps one payload representation for every holder: a `Mixed` slot
+                // takes a boxed cell, any other slot only a local that already stores that type.
+                let local_ty = self.local_type(local).codegen_repr();
+                let stored_ty = self.builder.local_php_type(self.local_slots[local]).codegen_repr();
+                if payload != PhpType::Mixed && (local_ty != payload || stored_ty != payload) {
+                    return false;
+                }
+                let already_bound = self.is_ref_bound_local(local);
+                let object_expr = object;
+                let object = crate::ir_lower::expr::lower_expr(self, object_expr);
+                if self.builder.insertion_block_is_terminated() {
+                    return true;
+                }
+                if typed {
+                    // php judges the referenced value against the property's type first.
+                    let current = self.load_local(local, Some(span));
+                    // A boxed variable lends its own box; only one made here is released below.
+                    let (boxed, boxed_owner) = if local_ty == PhpType::Mixed {
+                        (current, None)
+                    } else {
+                        let boxed = self.emit_value(Op::MixedBox, vec![current.value], None,
+                            PhpType::Mixed, Op::MixedBox.default_effects(), Some(span));
+                        crate::ir_lower::expr::root_owned_call_operand(self, boxed, span)
+                    };
+                    let data = self.intern_string(property);
+                    let flags = self.builder.emit_const_i64(i64::from(self.php_strict_types));
+                    self.emit_void(
+                        Op::PropertyStoreGuard,
+                        vec![object.value, boxed.value, flags],
+                        Some(Immediate::Data(data)),
+                        Op::PropertyStoreGuard.default_effects(),
+                        Some(span),
+                    );
+                    if let Some(owner) = boxed_owner {
+                        crate::ir_lower::expr::retire_owned_call_operand(self, owner, span);
+                    }
+                }
+                if payload == PhpType::Mixed {
+                    self.promote_local_mixed_ref_cell(local, Some(span));
+                } else {
+                    self.promote_local_ref_cell(local, Some(span));
+                }
+                let marker = self.load_local(local, Some(span));
+                let owner_key = format!("__elephc_local_property_ref_{local}_{property}");
+                let owner = self.declare_ref_cell_owner(&owner_key, PhpType::Mixed);
+                let leased = self.emit_value(
+                    Op::AcquireRefCell,
+                    vec![marker.value],
+                    Some(Immediate::LocalSlot(owner)),
+                    PhpType::Pointer(None),
+                    Op::AcquireRefCell.default_effects(),
+                    Some(span),
+                );
+                self.note_slot_initialized(owner);
+                let property_data = self.intern_string(property);
+                self.emit_void(
+                    Op::BindPropRefCell,
+                    vec![object.value, leased.value],
+                    Some(Immediate::Data(property_data)),
+                    Op::BindPropRefCell.default_effects(),
+                    Some(span),
+                );
+                // The property took its own share: the lease only carried the pointer across.
+                self.release_ref_cell_owner(&owner_key, Some(span));
+                if typed && !already_bound {
+                    // The value every holder now shares is the one php converts to the declared
+                    // type; writing it back through the property applies that conversion.
+                    let value = Expr::new(ExprKind::Variable(local.into()), Span::dummy());
+                    crate::ir_lower::stmt::lower_stmt(
+                        self,
+                        &crate::parser::ast::Stmt::new(
+                            crate::parser::ast::StmtKind::PropertyAssign {
+                                object: Box::new(object_expr.clone()),
+                                property: property.to_string(),
+                                value,
+                            },
+                            Span::dummy(),
+                        ),
+                    );
+                }
+                true
+            }
+        }
+    }
+
     /// Binds one local name to the same ref-cell pointer as another local.
     pub(crate) fn alias_local_ref_cell(&mut self, target: &str, source: &str, span: Option<Span>) {
         if target == source {

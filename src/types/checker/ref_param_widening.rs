@@ -327,6 +327,9 @@ impl Checker {
         // boxed storage of an `array<int>` argument).
         let mut concrete_by_declaration: crate::fast_hash::FastSet<(String, String)> =
             crate::fast_hash::FastSet::default();
+        // The concrete ones among them whose cell holds a bare scalar.
+        let mut raw_scalar_by_declaration: crate::fast_hash::FastSet<(String, String)> =
+            crate::fast_hash::FastSet::default();
         // Undeclared by-reference parameters. php lets such a callee store any type into the
         // caller's variable, so a DECLARED parameter forwarding into one is widened: the
         // declaration is only checked at entry.
@@ -341,6 +344,9 @@ impl Checker {
                 if declared.codegen_repr() == PhpType::Mixed {
                     boxed_by_declaration.insert((scope.to_string(), param.to_string()));
                 } else {
+                    if declared_is_raw_scalar(&declared) {
+                        raw_scalar_by_declaration.insert((scope.to_string(), param.to_string()));
+                    }
                     concrete_by_declaration.insert((scope.to_string(), param.to_string()));
                 }
             }
@@ -691,7 +697,95 @@ impl Checker {
             }
             widened.extend(grow(&mut widened_set, &boxed_by_declaration, &untyped_by_ref));
         }
+        let boxed_before = boxed_properties.len();
+        for body in &bodies {
+            self.collect_shared_property_binds(&body.body, body.class.as_deref(), &|name| {
+                let key = (body.scope.clone(), name.to_string());
+                body.params.iter().any(|(param, by_ref)| *by_ref && param == name)
+                    && (widened_set.contains(&key)
+                        || boxed_by_declaration.contains(&key)
+                        || untyped_by_ref.contains(&key))
+            }, &mut boxed_properties);
+        }
+        let top_level: Vec<Stmt> = program
+            .iter()
+            .filter(|stmt| !matches!(stmt.kind, StmtKind::FunctionDecl { .. }
+                | StmtKind::ClassDecl { .. } | StmtKind::EnumDecl { .. }
+                | StmtKind::InterfaceDecl { .. } | StmtKind::TraitDecl { .. }))
+            .cloned()
+            .collect();
+        self.collect_shared_property_binds(&top_level, None, &|_| false, &mut boxed_properties);
+        // A parameter bound to a property that is now boxed lends the property its own cell, so
+        // that cell must be boxed too, whatever the parameter declares.
+        let shared: crate::fast_hash::FastSet<(String, String)> =
+            boxed_properties[boxed_before..].iter().cloned().collect();
+        for body in &bodies {
+            crate::parser::ast::visit::walk_stmts(&body.body, &mut |stmt| {
+                let Some((object, property, param)) =
+                    crate::parser::ast::visit::param_property_reference_pair(stmt)
+                else {
+                    return;
+                };
+                let bound_to_boxed = match (&object.kind, body.class.as_ref()) {
+                    (ExprKind::This, Some(class)) => {
+                        shared.contains(&(class.clone(), property.to_string()))
+                    }
+                    _ => shared.iter().any(|(_, name)| name == property),
+                };
+                let key = (body.scope.clone(), param.to_string());
+                // An untyped property is stored boxed as well; a raw scalar cell cannot be its.
+                let bound_to_boxed = bound_to_boxed
+                    || (raw_scalar_by_declaration.contains(&key)
+                        && matches!(object.kind, ExprKind::This)
+                        && body.class.as_ref().and_then(|class| self.classes.get(class.as_str()))
+                            .is_some_and(|info| {
+                                info.visible_property_index(property).is_some_and(|slot| {
+                                    !info.property_slot_is_declared(slot, property)
+                                })
+                            }));
+                if bound_to_boxed
+                    && body.params.iter().any(|(name, by_ref)| *by_ref && name == param)
+                    && !boxed_by_declaration.contains(&key)
+                    && widened_set.insert(key.clone())
+                {
+                    widened.push(key);
+                }
+            });
+        }
+        widened.extend(grow(&mut widened_set, &boxed_by_declaration, &untyped_by_ref));
         (escaping, property_bound, boxed_properties)
+    }
+
+    /// Adds to `boxed` every property declared with a raw representation that `body` binds to a
+    /// reference another holder shares (`shared_property_references`).
+    fn collect_shared_property_binds(
+        &self,
+        body: &[Stmt],
+        class: Option<&str>,
+        boxed_param: &dyn Fn(&str) -> bool,
+        boxed: &mut Vec<(String, String)>,
+    ) {
+        for (class, property) in
+            super::shared_property_references::shared_property_binds(body, class, boxed_param)
+        {
+            let raw = |info: &crate::types::ClassInfo| {
+                !info.is_internal
+                    && info.visible_property_index(&property).is_some_and(|slot| {
+                        info.property_slot_is_declared(slot, &property)
+                            && info.properties[slot].1.codegen_repr() != PhpType::Mixed
+                    })
+            };
+            match class {
+                Some(class) => {
+                    if self.classes.get(class.as_str()).is_some_and(raw) {
+                        boxed.push((class, property));
+                    }
+                }
+                None => boxed.extend(self.classes.iter()
+                    .filter(|(_, info)| raw(info))
+                    .map(|(name, _)| (name.to_string(), property.clone()))),
+            }
+        }
     }
 
     /// Rewrites every widened by-reference parameter's type in the resolved signatures, once all

@@ -6,10 +6,11 @@
 //!
 //! Key details:
 //! - Ordinary assignment replaces the wrapper child, preserving every alias.
+//! - An incoming reference marker (`=&`) replaces the wrapper itself: the old reference keeps its value.
 //! - Array builders detach reference entries before publishing independent values.
 //! - Incoming owners retire before the displaced child can run a destructor.
 
-use super::{abi, hash_layout, Arch, Emitter};
+use super::{abi, hash_layout, Arch, Emitter, INVOKER_ARG_REF_CELL_TAG};
 
 /// Recognizes a persistent wrapper after the boxed invoker-marker probe has declined it.
 pub(super) fn emit_probe(emitter: &mut Emitter) {
@@ -19,13 +20,33 @@ pub(super) fn emit_probe(emitter: &mut Emitter) {
             emitter.instruction("b.ne __rt_hash_set_check_reference");          // ordinary boxes keep the existing replacement path
             emitter.instruction("ldr x15, [x14, #16]");                         // inspect the persistent-reference marker
             emitter.instruction("cmp x15, #1");                                 // only marker one carries PHP reference identity
-            emitter.instruction("b.eq __rt_hash_set_persistent_write");         // preserve the wrapper and update its child
+            emitter.instruction("b.ne __rt_hash_set_check_reference");          // other nested boxes keep the replacement path
+            emitter.instruction("ldr x10, [sp, #40]");                          // load the incoming value tag
+            emitter.instruction("cmp x10, #7");                                 // only a boxed incoming value can itself be a reference
+            emitter.instruction("b.ne __rt_hash_set_persistent_write");         // a plain value updates the wrapper's child
+            emitter.instruction("ldr x10, [sp, #24]");                          // load the incoming box
+            emitter.instruction("cbz x10, __rt_hash_set_persistent_write");     // a null box is a plain value
+            emitter.instruction("ldr x10, [x10]");                              // inspect the incoming box's tag
+            emitter.instruction(&format!("sub x10, x10, #{INVOKER_ARG_REF_CELL_TAG}")); // the three reference markers have consecutive tags
+            emitter.instruction("cmp x10, #2");                                 // is the incoming value a reference itself?
+            emitter.instruction("b.hi __rt_hash_set_persistent_write");         // preserve the wrapper and update its child
+            emitter.instruction("b __rt_hash_set_release_any");                 // `=&` replaces the wrapper instead of its value
         }
         Arch::X86_64 => {
             emitter.instruction("cmp QWORD PTR [r14], 7");                      // persistent references use a nested Mixed box
             emitter.instruction("jne __rt_hash_set_check_reference_x");         // ordinary boxes keep the existing replacement path
             emitter.instruction("cmp QWORD PTR [r14 + 16], 1");                 // only marker one carries PHP reference identity
-            emitter.instruction("je __rt_hash_set_persistent_write_x");         // preserve the wrapper and update its child
+            emitter.instruction("jne __rt_hash_set_check_reference_x");         // other nested boxes keep the replacement path
+            emitter.instruction("cmp QWORD PTR [rbp - 48], 7");                 // only a boxed incoming value can itself be a reference
+            emitter.instruction("jne __rt_hash_set_persistent_write_x");        // a plain value updates the wrapper's child
+            emitter.instruction("mov r10, QWORD PTR [rbp - 32]");               // load the incoming box
+            emitter.instruction("test r10, r10");                               // a null box is a plain value
+            emitter.instruction("jz __rt_hash_set_persistent_write_x");         // it updates the wrapper's child
+            emitter.instruction("mov r10, QWORD PTR [r10]");                    // inspect the incoming box's tag
+            emitter.instruction(&format!("sub r10, {INVOKER_ARG_REF_CELL_TAG}")); // the three reference markers have consecutive tags
+            emitter.instruction("cmp r10, 2");                                  // is the incoming value a reference itself?
+            emitter.instruction("ja __rt_hash_set_persistent_write_x");         // preserve the wrapper and update its child
+            emitter.instruction("jmp __rt_hash_set_release_any_x");             // `=&` replaces the wrapper instead of its value
         }
     }
 }

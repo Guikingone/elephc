@@ -758,23 +758,29 @@ pub(super) fn lower_unresolved_class_constant(
     expr: &Expr,
 ) -> LoweredValue {
     let qualified = format!("{}::{}", class_name.trim_start_matches('\\'), constant);
-    let data = ctx.intern_string(&qualified);
-    let name_value = emit_typed_constant(
-        ctx,
-        Op::ConstStr,
-        Some(Immediate::Data(data)),
-        PhpType::Str,
-        expr,
-    );
+    lower_constant_lookup(ctx, &Expr::new(ExprKind::StringLiteral(qualified), expr.span), expr)
+}
+
+/// Emits the shared runtime `constant($name)` lookup for the string `name`, typed `mixed`.
+pub(super) fn lower_constant_lookup(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &Expr,
+    expr: &Expr,
+) -> LoweredValue {
+    let name_value = super::lower_expr(ctx, name);
     let lookup = crate::ir::RuntimeFnId::Constant;
-    ctx.emit_value(
+    let value = ctx.emit_value(
         Op::RuntimeCall,
         vec![name_value.value],
         Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::Function(lookup))),
         PhpType::Mixed,
         lookup.effects(),
         Some(expr.span),
-    )
+    );
+    if ctx.value_is_owning_temporary(name_value) {
+        crate::ir_lower::ownership::release_if_owned(ctx, name_value, Some(expr.span));
+    }
+    value
 }
 
 /// Lowers a prescanned constant value using its checker-visible PHP type.

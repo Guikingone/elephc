@@ -376,6 +376,14 @@ fn lower_stmt_once(ctx: &mut LoweringContext<'_, '_>, stmt: &Stmt) {
                     ctx.bind_property_to_param_ref_cell(object, property, param, Some(stmt.span))
                 },
             ) => {}
+        // `$obj->prop = &$local`: the property joins the reference the local already is
+        // (`bind_property_to_local_cell`), instead of the local adopting the property's cell.
+        StmtKind::Synthetic(_)
+            if crate::parser::ast::visit::param_property_reference_pair(stmt).is_some_and(
+                |(object, property, local)| {
+                    ctx.bind_property_to_local_cell(object, property, local, stmt.span)
+                },
+            ) => {}
         // Nested appends are parser-generated read/push/write-back groups. Fuse the recognized
         // shape so a missing inner bucket is auto-vivified and a local bucket can be detached
         // before mutation; every other synthetic group keeps ordinary block lowering.

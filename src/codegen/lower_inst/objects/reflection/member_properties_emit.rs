@@ -146,6 +146,7 @@ pub(super) fn emit_reflection_method_prototype_property(
         emit_boxed_null_literal_to_result(ctx);
     }
     abi::emit_pop_reg(ctx.emitter, object_reg);
+    release_previous_mixed_slot(ctx, low_offset);
     abi::emit_store_to_address(ctx.emitter, result_reg, object_reg, low_offset);
     abi::emit_store_zero_to_address(ctx.emitter, object_reg, high_offset);
     abi::emit_reg_move(ctx.emitter, result_reg, object_reg);

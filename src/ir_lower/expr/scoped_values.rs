@@ -407,16 +407,8 @@ pub(super) fn lower_dynamic_scoped_constant(
         return lower_runtime_class_scoped_constant(ctx, &class_name, runtime_class_id, name, expr);
     }
     if matches!(receiver_type.codegen_repr(), PhpType::Str | PhpType::Mixed | PhpType::Union(_)) {
-        let runtime_class_id = ctx.emit_value(
-            Op::ClassNameToId,
-            vec![receiver_value.value],
-            None,
-            PhpType::Int,
-            Op::ClassNameToId.default_effects(),
-            Some(receiver.span),
-        );
-        release_receiver_temporary(ctx, receiver_value, receiver.span);
-        return lower_runtime_named_class_scoped_constant(ctx, runtime_class_id, name, expr);
+        let class_name = stage_runtime_class_name(ctx, receiver_value, receiver.span);
+        return lower_runtime_named_class_scoped_constant(ctx, &class_name, name, expr);
     }
     panic!(
         "dynamic class constant receiver lost its checked object or class-string type: {receiver_type:?} at {:?}",
@@ -629,25 +621,126 @@ fn lower_runtime_class_scoped_constant(
     take_owned_temp(ctx, &temp_name, expr.span)
 }
 
-/// Dispatches a class constant through a runtime class id resolved from a class-string.
+/// Stores the class name of a `$value::CONST` receiver in a string local and returns its name.
+///
+/// An object names its class. Any other value than a string is php's `Class name must be a valid
+/// object or a string`, thrown here, before the constant is looked up.
+fn stage_runtime_class_name(
+    ctx: &mut LoweringContext<'_, '_>,
+    receiver: LoweredValue,
+    span: crate::span::Span,
+) -> String {
+    use crate::synthetic_class::{e_call, e_str, e_var};
+    let receiver_type = ctx.builder.value_php_type(receiver.value);
+    let class_name = ctx.declare_synthetic_php_local(PhpType::Str);
+    if receiver_type.codegen_repr() == PhpType::Str {
+        ctx.store_local(&class_name, receiver, PhpType::Str, Some(span));
+    } else {
+        store_class_name_of_value(ctx, &class_name, receiver, receiver_type, span);
+    }
+    // `\\Name` and `Name` are one class, and php's messages spell it without the separator.
+    let bare = e_call("ltrim", vec![e_var(&class_name), e_str("\\")]);
+    let bare_value = lower_expr(ctx, &bare);
+    ctx.store_local(&class_name, bare_value, PhpType::Str, Some(span));
+    class_name
+}
+
+/// Stores in the string local `class_name` the class of an object or the string `receiver` is.
+fn store_class_name_of_value(
+    ctx: &mut LoweringContext<'_, '_>,
+    class_name: &str,
+    receiver: LoweredValue,
+    receiver_type: PhpType,
+    span: crate::span::Span,
+) {
+    use crate::synthetic_class::{e_call, e_new_fq, e_str, e_ternary, e_var};
+    let value = ctx.declare_synthetic_php_local(receiver_type.clone());
+    ctx.store_local(&value, receiver, receiver_type, Some(span));
+    // The builders give these calls no user span, so none reads a type recorded for user code.
+    let refused = Expr::new(
+        ExprKind::Throw(Box::new(e_new_fq(
+            "Error",
+            vec![e_str("Class name must be a valid object or a string")],
+        ))),
+        span,
+    );
+    let named = e_ternary(
+        e_call("is_object", vec![e_var(&value)]),
+        e_call("get_class", vec![e_var(&value)]),
+        e_ternary(
+            e_call("is_string", vec![e_var(&value)]),
+            Expr::new(
+                ExprKind::Cast { target: crate::parser::ast::CastType::String, expr: Box::new(e_var(&value)) },
+                span,
+            ),
+            refused,
+        ),
+    );
+    let name = lower_expr(ctx, &named);
+    let name = super::coerce_to_string(ctx, name, &named);
+    ctx.store_local(class_name, name, PhpType::Str, Some(span));
+    // The receiver must not outlive the read: its destructor may be observable.
+    let null = lower_expr(ctx, &Expr::new(ExprKind::Null, span));
+    ctx.unset_local(&value, null, Some(span));
+}
+
+/// Dispatches a class constant through the class a run-time string names.
+///
+/// Every class whose declaration of `name` the current scope may read has its own arm, and a
+/// declaration it may not read throws php's refusal. Everything else goes through the shared
+/// `constant("C::NAME")` lookup: enum cases, interface constants, `Undefined constant C::NAME`
+/// and `Class "C" not found`.
 fn lower_runtime_named_class_scoped_constant(
     ctx: &mut LoweringContext<'_, '_>,
-    runtime_class_id: LoweredValue,
+    runtime_class_name: &str,
     name: &str,
     expr: &Expr,
 ) -> LoweredValue {
     let result_type = fallback_expr_type(expr);
+    let current_class = ctx.current_class.clone();
     let candidates = ctx
         .classes
         .iter()
         .filter_map(|(class_name, class_info)| {
-            ctx.scoped_constant_value(class_name, name)
-                .map(|value| (class_name.clone(), class_info.class_id, value))
+            let value = ctx.scoped_constant_value(class_name, name)?;
+            let owner = ctx.scoped_constant_owner(class_name, name).unwrap_or_else(|| class_name.clone());
+            let visibility = ctx.classes.get(owner.as_str())
+                .and_then(|info| info.constant_visibilities.get(name))
+                .cloned()
+                .unwrap_or(crate::parser::ast::Visibility::Public);
+            if crate::types::constant_is_visible(ctx.classes, current_class.as_deref(), &owner, &visibility) {
+                return Some((class_name.clone(), class_info.class_id, value));
+            }
+            let word = match visibility {
+                // A private constant is not inherited: the descendant has no such constant.
+                crate::parser::ast::Visibility::Private if &owner != class_name => return None,
+                crate::parser::ast::Visibility::Private => "private",
+                _ => "protected",
+            };
+            let refused = Expr::new(
+                ExprKind::Throw(Box::new(crate::synthetic_class::e_new_fq(
+                    "Error",
+                    vec![crate::synthetic_class::e_str(&format!(
+                        "Cannot access {word} constant {class_name}::{name}"
+                    ))],
+                ))),
+                expr.span,
+            );
+            Some((class_name.clone(), class_info.class_id, refused))
         })
         .collect::<Vec<_>>();
     if candidates.is_empty() {
-        return lower_scoped_constant_fallback(ctx, "dynamic", name, expr);
+        return lower_runtime_named_constant_lookup(ctx, runtime_class_name, name, expr);
     }
+    let class_name_value = ctx.load_local(runtime_class_name, Some(expr.span));
+    let runtime_class_id = ctx.emit_value(
+        Op::ClassNameToId,
+        vec![class_name_value.value],
+        None,
+        PhpType::Int,
+        Op::ClassNameToId.default_effects(),
+        Some(expr.span),
+    );
 
     let temp_name = ctx.declare_owned_hidden_temp(result_type.clone());
     let split_initialized = ctx.initialized_slots_snapshot();
@@ -682,7 +775,7 @@ fn lower_runtime_named_class_scoped_constant(
         });
         ctx.builder.position_at_end(next);
     }
-    let fallback = lower_scoped_constant_fallback(ctx, "dynamic", name, expr);
+    let fallback = lower_runtime_named_constant_lookup(ctx, runtime_class_name, name, expr);
     store_value_into_temp(ctx, &temp_name, result_type.clone(), fallback, expr.span);
     branch_to(ctx, merge);
     for (block, _class_id, value) in branch_labels {
@@ -693,6 +786,20 @@ fn lower_runtime_named_class_scoped_constant(
     }
     ctx.builder.position_at_end(merge);
     take_owned_temp(ctx, &temp_name, expr.span)
+}
+
+/// Reads `NAME` of the class a string local names through the runtime `constant()` lookup.
+fn lower_runtime_named_constant_lookup(
+    ctx: &mut LoweringContext<'_, '_>,
+    runtime_class_name: &str,
+    name: &str,
+    expr: &Expr,
+) -> LoweredValue {
+    let qualified = crate::synthetic_class::e_concat(
+        crate::synthetic_class::e_var(runtime_class_name),
+        crate::synthetic_class::e_str(&format!("::{name}")),
+    );
+    super::constants::lower_constant_lookup(ctx, &qualified, expr)
 }
 
 /// Lowers `defined('static::CONST')` against the runtime called class.

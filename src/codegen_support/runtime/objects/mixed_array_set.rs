@@ -163,8 +163,9 @@ fn emit_mixed_array_set_aarch64(emitter: &mut Emitter) {
     emitter.instruction("b.ne __rt_mixed_array_set_release_slot");              // ordinary values use normal slot replacement
     emitter.instruction("ldr x9, [x0, #16]");                                   // inspect the persistent reference marker
     emitter.instruction("cmp x9, #1");                                          // recognize shared PHP reference storage
-    emitter.instruction("b.eq __rt_mixed_array_set_reference");                 // write through the existing reference identity
-    emitter.instruction("b __rt_mixed_array_set_release_slot");                 // ordinary boxes are simply replaced
+    emitter.instruction("b.ne __rt_mixed_array_set_release_slot");              // other nested boxes use normal slot replacement
+    emit_incoming_reference_probe(emitter, "__rt_mixed_array_set_release_slot");
+    emitter.instruction("b __rt_mixed_array_set_reference");                    // a plain value goes through the existing reference identity
     // -- an element reference marker `{12|13, cell, source_tag}`: `=&` rebinds it, a value goes through --
     emitter.label("__rt_mixed_array_set_owned_ref");
     emitter.instruction("ldr x14, [sp, #24]");                                  // the incoming box
@@ -255,7 +256,9 @@ fn emit_mixed_array_set_aarch64(emitter: &mut Emitter) {
     emitter.instruction("b.ne __rt_mixed_array_set_assoc_store");               // ordinary values use normal slot replacement
     emitter.instruction("ldr x9, [x0, #16]");                                   // inspect the persistent reference marker
     emitter.instruction("cmp x9, #1");                                          // recognize shared PHP reference storage
-    emitter.instruction("b.eq __rt_mixed_array_set_reference");                 // write through the existing reference identity
+    emitter.instruction("b.ne __rt_mixed_array_set_assoc_store");               // other nested boxes use normal slot replacement
+    emit_incoming_reference_probe(emitter, "__rt_mixed_array_set_assoc_store");
+    emitter.instruction("b __rt_mixed_array_set_reference");                    // a plain value goes through the existing reference identity
     emitter.label("__rt_mixed_array_set_assoc_store");
     emitter.instruction("ldr x10, [sp, #0]");                                   // recover the concrete owning cell
     emitter.instruction("ldr x10, [x10, #8]");                                  // reload its hash payload after lookup
@@ -451,6 +454,35 @@ fn emit_mixed_array_set_aarch64(emitter: &mut Emitter) {
     emitter.instruction("b __rt_mixed_array_set_done");                         // the helper consumed the value
 }
 
+/// Branches to `rebind` when the box being written is itself a reference marker (`=&`).
+///
+/// An element bound inside an array literal keeps its reference as a nested `{7, child, 1}` box,
+/// which a plain value writes through. A marker written into its child would instead make the
+/// OLD reference, and everything bound to it, show the new one: `=&` replaces the element.
+/// Leaves the slot's box in `x0`/`rax`; clobbers `x13`-`x14` or `r10`-`r11`.
+fn emit_incoming_reference_probe(emitter: &mut Emitter, rebind: &str) {
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("ldr x14, [sp, #24]");                          // the incoming box
+            emitter.instruction(&format!("cbz x14, {rebind}_plain"));           // a null box is a plain value
+            emitter.instruction("ldr x13, [x14]");                              // inspect the incoming box's tag
+            emitter.instruction(&format!("sub x13, x13, #{INVOKER_ARG_REF_CELL_TAG}")); // the three reference markers have consecutive tags
+            emitter.instruction("cmp x13, #2");                                 // is the incoming value a reference itself?
+            emitter.instruction(&format!("b.ls {rebind}"));                     // `=&` replaces the element instead of its value
+        }
+        Arch::X86_64 => {
+            emitter.instruction("mov r10, QWORD PTR [rbp - 32]");               // the incoming box
+            emitter.instruction("test r10, r10");                               // a null box is a plain value
+            emitter.instruction(&format!("jz {rebind}_plain"));                 // it goes through the existing reference
+            emitter.instruction("mov r11, QWORD PTR [r10]");                    // inspect the incoming box's tag
+            emitter.instruction(&format!("sub r11, {INVOKER_ARG_REF_CELL_TAG}")); // the three reference markers have consecutive tags
+            emitter.instruction("cmp r11, 2");                                  // is the incoming value a reference itself?
+            emitter.instruction(&format!("jbe {rebind}"));                      // `=&` replaces the element instead of its value
+        }
+    }
+    emitter.label(&format!("{rebind}_plain"));
+}
+
 /// x86_64 implementation of the `__rt_mixed_array_set` runtime helper.
 ///
 /// Input registers (SysV ABI):
@@ -559,8 +591,9 @@ fn emit_mixed_array_set_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp QWORD PTR [rax], 7");                              // recognize a nested Mixed wrapper
     emitter.instruction("jne __rt_mixed_array_set_release_slot");               // ordinary values use normal slot replacement
     emitter.instruction("cmp QWORD PTR [rax + 16], 1");                         // inspect the persistent reference marker
-    emitter.instruction("je __rt_mixed_array_set_reference");                   // write through the existing reference identity
-    emitter.instruction("jmp __rt_mixed_array_set_release_slot");               // ordinary boxes are simply replaced
+    emitter.instruction("jne __rt_mixed_array_set_release_slot");               // other nested boxes use normal slot replacement
+    emit_incoming_reference_probe(emitter, "__rt_mixed_array_set_release_slot");
+    emitter.instruction("jmp __rt_mixed_array_set_reference");                  // a plain value goes through the existing reference identity
     // -- an element reference marker `{12|13, cell, source_tag}`: `=&` rebinds it, a value goes through --
     emitter.label("__rt_mixed_array_set_owned_ref");
     emitter.instruction("mov rsi, QWORD PTR [rbp - 32]");                       // the incoming box
@@ -646,7 +679,9 @@ fn emit_mixed_array_set_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp QWORD PTR [rax], 7");                              // recognize a nested Mixed wrapper
     emitter.instruction("jne __rt_mixed_array_set_assoc_store");                // ordinary values use normal slot replacement
     emitter.instruction("cmp QWORD PTR [rax + 16], 1");                         // inspect the persistent reference marker
-    emitter.instruction("je __rt_mixed_array_set_reference");                   // write through the existing reference identity
+    emitter.instruction("jne __rt_mixed_array_set_assoc_store");                // other nested boxes use normal slot replacement
+    emit_incoming_reference_probe(emitter, "__rt_mixed_array_set_assoc_store");
+    emitter.instruction("jmp __rt_mixed_array_set_reference");                  // a plain value goes through the existing reference identity
     emitter.label("__rt_mixed_array_set_assoc_store");
     emitter.instruction("mov r10, QWORD PTR [rbp - 8]");                        // recover the concrete owning cell
     emitter.instruction("mov r10, QWORD PTR [r10 + 8]");                        // reload its hash payload after lookup

@@ -1,0 +1,62 @@
+Suit 0: enum(Suit::Hearts)
+Suit 1: enum(Suit::Spades)
+Suit 2: int(7)
+Suit 3: Error Undefined constant Suit::OPEN
+Suit 4: Error Undefined constant Suit::HIDDEN
+Suit 5: Error Undefined constant Suit::GUARDED
+Suit 6: Error Undefined constant Suit::MISSING
+\Suit 0: enum(Suit::Hearts)
+\Suit 1: enum(Suit::Spades)
+\Suit 2: int(7)
+\Suit 3: Error Undefined constant Suit::OPEN
+\Suit 4: Error Undefined constant Suit::HIDDEN
+\Suit 5: Error Undefined constant Suit::GUARDED
+\Suit 6: Error Undefined constant Suit::MISSING
+Base 0: Error Undefined constant Base::Hearts
+Base 1: Error Undefined constant Base::Wild
+Base 2: Error Undefined constant Base::SEVEN
+Base 3: array(1) {
+  ["a"]=>
+  int(3)
+}
+Base 4: Error Cannot access private constant Base::HIDDEN
+Base 5: Error Cannot access protected constant Base::GUARDED
+Base 6: Error Undefined constant Base::MISSING
+Child 0: Error Undefined constant Child::Hearts
+Child 1: Error Undefined constant Child::Wild
+Child 2: int(7)
+Child 3: array(1) {
+  ["a"]=>
+  int(3)
+}
+Child 4: Error Undefined constant Child::HIDDEN
+Child 5: Error Cannot access protected constant Child::GUARDED
+Child 6: Error Undefined constant Child::MISSING
+HasSeven 0: Error Undefined constant HasSeven::Hearts
+HasSeven 1: Error Undefined constant HasSeven::Wild
+HasSeven 2: int(7)
+HasSeven 3: Error Undefined constant HasSeven::OPEN
+HasSeven 4: Error Undefined constant HasSeven::HIDDEN
+HasSeven 5: Error Undefined constant HasSeven::GUARDED
+HasSeven 6: Error Undefined constant HasSeven::MISSING
+Nope 0: Error Class "Nope" not found
+Nope 1: Error Class "Nope" not found
+Nope 2: Error Class "Nope" not found
+Nope 3: Error Class "Nope" not found
+Nope 4: Error Class "Nope" not found
+Nope 5: Error Class "Nope" not found
+Nope 6: Error Class "Nope" not found
+3
+7
+Class name must be a valid object or a string
+Class name must be a valid object or a string
+Class name must be a valid object or a string
+Class name must be a valid object or a string
+gone
+watched
+after
+enum(Suit::Spades)
+enum(Suit::Hearts)
+int(7)
+Undefined constant HasSeven::NONE
+Class "Nope" not found

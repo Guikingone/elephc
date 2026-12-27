@@ -683,6 +683,15 @@ $counter->value = 42;
 echo $ref;            // 42
 ```
 
+The reverse binding, `$object->prop = &$variable`, makes the property join the reference the
+variable already is, so every other place bound to that variable keeps sharing it
+(`$t->x = &$v; $t->y = &$v; $t->x = 9;` leaves both properties at 9). That holds for dynamic and
+`stdClass` properties and for declared properties whose slot is `mixed` or untyped-without-default;
+`(array) $object` then yields entries that are those references (`ReflectionReference::fromArrayElement()`
+reports one id for both, `var_dump()` prints `&`, and a write through the array reaches the object).
+A declared property whose slot type was inferred from a default value (`public $d = 1`) still
+copies the variable's value instead of sharing it.
+
 This works for array properties too, so the alias can be mutated in place:
 
 ```php

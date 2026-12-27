@@ -90,6 +90,7 @@ thread_local! {
 }
 
 mod ref_param_closures;
+mod shared_property_references;
 mod ref_param_locals;
 mod ref_param_overflow;
 mod ref_param_widening;

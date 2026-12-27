@@ -15,7 +15,8 @@
 //!   `__elephc_eval_value_class_constant_get(class, constant, scope)` getter, which the
 //!   user assembly emits whenever this helper exists: public class constants and enum
 //!   cases (Monolog's `constant(Level::class . '::' . $name)`). A miss is php's
-//!   `Undefined constant C::X`, or `Class "C" not found` when no class has that name.
+//!   `Undefined constant C::X`, or `Class "C" not found` when no class and no interface has
+//!   that name (`__rt_interface_exists`, so the lookup also needs `class_introspection`).
 //! - On a global hit, the entry's pre-boxed `(tag, lo, hi)` triple is handed to
 //!   `__rt_mixed_from_value`, which owns the payload (string persist / refcount).
 //! - On a global miss, the helper builds the PHP 8 message `Undefined constant "NAME"`
@@ -130,7 +131,12 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldr x1, [sp, #16]");                                   // class-name length
     emitter.instruction("bl __rt_class_id_by_name");                            // does any class have that name?
     emitter.instruction("cmp x0, #0");                                          // a negative id names no class
-    emitter.instruction("b.lt __rt_constant_class_missing");                    // report the missing class
+    emitter.instruction("b.ge __rt_constant_class_undefined");                  // the class exists: only its constant is missing
+    emitter.instruction("ldr x0, [sp, #0]");                                    // class-name pointer
+    emitter.instruction("ldr x1, [sp, #16]");                                   // class-name length
+    emitter.instruction("bl __rt_interface_exists");                            // class ids name no interface: ask their registry
+    emitter.instruction("cbz x0, __rt_constant_class_missing");                 // report the missing class
+    emitter.label("__rt_constant_class_undefined");
     abi::emit_symbol_address(emitter, "x1", "_constant_undefined_msg_prefix");
     emitter.instruction("str x1, [sp, #24]");                                   // an empty suffix: any valid pointer
     emitter.instruction("str xzr, [sp, #32]");                                  // no suffix after `C::X`
@@ -267,7 +273,13 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // class-name length
     emitter.instruction("call __rt_class_id_by_name");                          // does any class have that name?
     emitter.instruction("test rax, rax");                                       // a negative id names no class
-    emitter.instruction("js __rt_constant_class_missing_x86");                  // report the missing class
+    emitter.instruction("jns __rt_constant_class_undefined_x86");               // the class exists: only its constant is missing
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // class-name pointer
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // class-name length
+    emitter.instruction("call __rt_interface_exists");                          // class ids name no interface: ask their registry
+    emitter.instruction("test rax, rax");                                       // does any interface have that name?
+    emitter.instruction("je __rt_constant_class_missing_x86");                  // report the missing class
+    emitter.label("__rt_constant_class_undefined_x86");
     abi::emit_symbol_address(emitter, "rax", "_constant_undefined_msg_prefix");
     emitter.instruction("mov QWORD PTR [rbp - 32], rax");                       // an empty suffix: any valid pointer
     emitter.instruction("mov QWORD PTR [rbp - 40], 0");                         // no suffix after `C::X`

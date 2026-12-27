@@ -31,6 +31,10 @@ The master process calls libcurl's global initialization at startup, as php does
 - A computed template include runs as a scoped closure. A template is refused only when it mentions a by-reference parameter or a name the caller reads after the include. Symfony's exception page reads a by-value parameter of the method that includes it, and refusing that left every error page without its template.
 - An enum case keeps its written backing value, so a deprecated constant it reads is reported once, on the line it is written, when the enum is first used. `cases()` evaluates the cases only; `from()`, a case or a constant fetch evaluates the constants too.
 - A local captured by reference is boxed from its first store. Unit tests that expected a raw string or int cell there described the older storage.
+`$a[$k] = &$v` must replace whatever reference the element held, then drop the array's share of the old one. Writing the new marker into the old reference changed the variable behind it, in the original array too.
+In the code: `__rt_hash_set_reference_boxed` in `src/codegen_support/runtime/arrays/hash_set.rs`; the same rule for persistent wrappers in `hash_set/persistent_references.rs` and `objects/mixed_array_set.rs`. Regression fixture: `tests/fixtures/php_parity/reference_bound_over_an_element_reference.php`.
+A reference has one payload layout for all its holders. A typed property that is the only holder keeps its raw layout; one bound to a variable that another property also joins, that is bound in a loop, or that is a boxed by-reference parameter gets a boxed slot, and the parameter bound to it is boxed too, caller included (constructors as well).
+In the code: `src/types/checker/shared_property_references.rs`, `ref_param_widening.rs`, `bind_property_to_local_cell` in `src/ir_lower/context.rs`.
 
 ## Tried and ruled out
 Reading the worker's exit code: 255 with no text says nothing, the refused include wrote its message to an output that was then dropped.
@@ -38,6 +42,8 @@ Looking for the double free in the closure cleanup or in the property reset wher
 Turning off the macOS fork safety check, by environment or by a marker in the binary: a worker could then block on a lock that was held at the moment of the fork.
 - Making the override return the raw pointer: a caller typed at the override then sees `iterable` where the source says `array`, and indexing the result is refused.
 - Counting every parameter as a name the caller reads: too strict, nobody reads a by-value parameter after the include.
+Fixing only the persistent-wrapper paths changed nothing: an array literal's `&$v` element is a hash entry of its own reference kind (tag 11), not a wrapper.
+Letting the variable adopt the property's cell: in a loop each turn moved the variable to a new object's cell, so earlier objects stopped sharing it.
 
 ## Watch out
 `emit_load_symbol_to_reg` clobbers x9 on aarch64: a route kept in x9 across it sent CLI memory fatals to stderr.
@@ -53,3 +59,5 @@ In the code: `PhpType::php_iterable`, `build_method_sig`, `ancestor_return_stora
 - A deferred property-default error must take the type of the read it replaces: a branch on it failed validation when it was null.
 - `constant()` with a computed name still reports no deprecation.
 In the code: `rewrite_body` in scoped_include_units.rs, `deprecated_enum_cases` in initializer_reads.rs, `for_class_as`, `array_referenced_locals`.
+The defect stayed hidden while `ReflectionReference::fromArrayElement` answered null. Once it worked, Symfony's VarCloner took this path on every profiled form page and overwrote live objects, which then crashed far away in the object-to-array cast.
+A variable's cell carries no typed-reference guard. Attaching the property's guard needs a matching detach when the property lets go of the reference, otherwise legal later writes would be refused.

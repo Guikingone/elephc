@@ -1,0 +1,60 @@
+array(2) {
+  ["c"]=>
+  string(3) "new"
+  ["d"]=>
+  int(3)
+}
+array(2) {
+  ["c"]=>
+  &int(5)
+  ["d"]=>
+  int(3)
+}
+int(5)
+array(2) {
+  [0]=>
+  string(3) "new"
+  [1]=>
+  int(4)
+}
+array(2) {
+  [0]=>
+  &int(5)
+  [1]=>
+  int(4)
+}
+int(5)
+array(2) {
+  [0]=>
+  int(2)
+  [1]=>
+  array(2) {
+    ["c"]=>
+    int(2)
+    ["d"]=>
+    int(3)
+  }
+}
+int(5)
+array(2) {
+  [0]=>
+  &int(9)
+  [1]=>
+  int(3)
+}
+int(5)
+string(7) "through"
+int(5)
+array(2) {
+  ["c"]=>
+  &int(5)
+  ["d"]=>
+  int(3)
+}
+array(2) {
+  ["a"]=>
+  int(1)
+  ["c"]=>
+  object(stdClass)#1 (0) {
+  }
+}

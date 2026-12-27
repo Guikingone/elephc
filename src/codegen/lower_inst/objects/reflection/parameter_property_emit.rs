@@ -521,6 +521,7 @@ pub(super) fn emit_reflection_owner_default_value_property(
         None => emit_boxed_null_literal_to_result(ctx),
     }
     abi::emit_pop_reg(ctx.emitter, object_reg);
+    super::member_properties_emit::release_previous_mixed_slot(ctx, default_offset);
     abi::emit_store_to_address(ctx.emitter, result_reg, object_reg, default_offset);
     abi::emit_store_zero_to_address(ctx.emitter, object_reg, default_offset + 8);
     abi::emit_reg_move(ctx.emitter, result_reg, object_reg);
@@ -529,6 +530,17 @@ pub(super) fn emit_reflection_owner_default_value_property(
             Some(ReflectionParameterDefaultValue::DeferredError(message)) => message.as_str(),
             _ => "",
         };
+        if class_name == "ReflectionParameter" {
+            // A reflector decoded from the member table already owns a string in this slot.
+            let info = ctx.module.class_infos.get(class_name)
+                .ok_or_else(|| CodegenIrError::missing_entry("class", 0))?;
+            let error_offset = reflection_property_offset(info, "__default_error")?;
+            abi::emit_push_reg(ctx.emitter, result_reg);
+            abi::emit_reg_move(ctx.emitter, object_reg, result_reg);
+            abi::emit_load_from_address(ctx.emitter, result_reg, object_reg, error_offset);
+            abi::emit_call_label(ctx.emitter, "__rt_heap_free_safe");
+            abi::emit_pop_reg(ctx.emitter, result_reg);
+        }
         emit_reflection_owner_string_property_by_name(ctx, class_name, "__default_error", message)?;
     }
     if class_name == "ReflectionParameter" {
@@ -568,6 +580,7 @@ fn emit_reflection_default_factory(
         emit_boxed_null_literal_to_result(ctx);
     }
     abi::emit_pop_reg(ctx.emitter, object);
+    super::member_properties_emit::release_previous_mixed_slot(ctx, offset);
     abi::emit_store_to_address(ctx.emitter, result, object, offset);
     abi::emit_store_zero_to_address(ctx.emitter, object, offset + 8);
     abi::emit_reg_move(ctx.emitter, result, object);

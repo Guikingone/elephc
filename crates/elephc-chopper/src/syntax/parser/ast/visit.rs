@@ -806,6 +806,9 @@ pub fn walk_expr_mut(expr: &mut Expr, visit: &mut dyn FnMut(NodeMut<'_>)) {
 }
 
 /// Recognizes the parser's `$obj->prop = &$name` pair and returns `(object, property, name)`.
+///
+/// The value written by the first half is not compared with `$name`: constant propagation may
+/// have replaced the variable with its known value, and that is still this statement.
 pub fn param_property_reference_pair(stmt: &Stmt) -> Option<(&Expr, &str, &str)> {
     let StmtKind::Synthetic(pair) = &stmt.kind else {
         return None;
@@ -813,20 +816,17 @@ pub fn param_property_reference_pair(stmt: &Stmt) -> Option<(&Expr, &str, &str)>
     let [assign, bind] = pair.as_slice() else {
         return None;
     };
-    let StmtKind::PropertyAssign { object, property, value } = &assign.kind else {
+    let StmtKind::PropertyAssign { object, property, .. } = &assign.kind else {
         return None;
     };
-    let ExprKind::Variable(name) = &value.kind else {
-        return None;
-    };
-    let StmtKind::RefAssign { target, source } = &bind.kind else {
+    let StmtKind::RefAssign { target: name, source } = &bind.kind else {
         return None;
     };
     let ExprKind::PropertyAccess { object: bound_object, property: bound_property } = &source.kind
     else {
         return None;
     };
-    (target == name && bound_property == property && bound_object.kind == object.kind)
+    (bound_property == property && bound_object.kind == object.kind)
         .then_some((object.as_ref(), property.as_str(), name.as_str()))
 }
 
