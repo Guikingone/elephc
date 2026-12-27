@@ -44,6 +44,9 @@ pub const ARRAY_AGGREGATE_MESSAGES: &[(&str, &str)] = &[
     // Pieces of php's `Unsupported operand types: <left> <op> <right>` (see `arith_operand_error`).
     ("_unsupported_operands_prefix", "Unsupported operand types: "),
     ("_unsupported_space", " "),
+    // php's `++` / `--` refusal, completed by the operand's type name.
+    ("_cannot_increment", "Cannot increment "),
+    ("_cannot_decrement", "Cannot decrement "),
     ("_unsupported_int", "int"),
     ("_unsupported_float", "float"),
     ("_unsupported_bool", "bool"),

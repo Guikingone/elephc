@@ -3724,9 +3724,9 @@ fn web_body_size_limit_returns_413() {
 /// not limit, is refused instead of running with an empty body.
 #[test]
 fn web_post_past_the_default_limit_runs_without_its_body() {
-    let src = "<?php echo '[', count($_POST), count($_FILES), ' ', \
+    let src = "<?php $sent = headers_sent($f, $l); echo '[', count($_POST), count($_FILES), ' ', \
                strlen(file_get_contents('php://input')), ' ', $_SERVER['CONTENT_LENGTH'], ' ', \
-               count($_GET), headers_sent($f, $l) ? ' sent' : ' open', $f, $l, ']';";
+               count($_GET), $sent ? ' sent' : ' open', $f, $l, ']';";
     let form = ("Content-Type", "application/x-www-form-urlencoded");
     let multipart = ("Content-Type", "multipart/form-data; boundary=B");
     let fields = format!("a={}&b=2", "x".repeat(9 * 1024 * 1024));

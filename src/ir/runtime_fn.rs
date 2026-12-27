@@ -1031,6 +1031,8 @@ pub enum RuntimeFnId {
     /// INTERNAL: wraps an owned native descriptor in a fresh stream resource.
     ElephcFdToStream,
     ElephcLastErrorStr,
+    /// INTERNAL: reference-cell probe of one array element (`ReflectionReference::fromArrayElement()`).
+    ElephcArrayElementRefCell,
     ElephcNlLanginfo,
     ElephcSetlocaleQuery,
     ElephcSetlocaleSet,
@@ -3729,6 +3731,9 @@ impl RuntimeFnId {
         ) {
             return BuiltinResultOwnership::Fresh;
         }
+        if matches!(self, RuntimeFnId::ElephcArrayElementRefCell) {
+            return BuiltinResultOwnership::NonHeap;
+        }
         if matches!(self, RuntimeFnId::JsonDecodeCount) {
             return BuiltinResultOwnership::NonHeap;
         }
@@ -5223,6 +5228,7 @@ impl RuntimeFnId {
             RuntimeFnId::ElephcStreamFd => "__elephc_stream_fd",
             RuntimeFnId::ElephcFdToStream => "__elephc_fd_to_stream",
             RuntimeFnId::ElephcLastErrorStr => "__elephc_last_error_str",
+            RuntimeFnId::ElephcArrayElementRefCell => "__elephc_array_element_ref_cell",
             RuntimeFnId::ElephcNlLanginfo => "__elephc_nl_langinfo",
             RuntimeFnId::ElephcSetlocaleQuery => "__elephc_setlocale_query",
             RuntimeFnId::ElephcSetlocaleSet => "__elephc_setlocale_set",

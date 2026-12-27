@@ -2443,12 +2443,12 @@ impl Checker {
                             &format!("{} variadic parameter ${}", callee_desc, vname),
                             variadic_by_ref,
                         )?;
-                        self.require_callback_arg_type(
-                            expected_ty,
-                            &actual_ty,
-                            arg.span,
-                            &format!("{} variadic parameter ${}", callee_desc, vname),
-                        )?;
+                        let context = format!("{} variadic parameter ${}", callee_desc, vname);
+                        if !declared_variadic
+                            || !self.collector_binds_scalar(expected_ty, &actual_ty, arg, &context, variadic_by_ref)
+                        {
+                            self.require_callback_arg_type(expected_ty, &actual_ty, arg.span, &context)?;
+                        }
                         }
                     }
                     // Same list-to-hash rule as a regular declared parameter: a collected list

@@ -1115,7 +1115,8 @@ fn renumber_runtime_hash_spread(
             name: crate::names::Name::unqualified("array_merge"),
             args: vec![Expr::new(ExprKind::Variable(cell), span)],
         },
-        span,
+        // At a real position the call would take the type of the user's call written there.
+        crate::span::Span::dummy(),
     );
     let merged = lower_expr(ctx, &merge);
     super::merge_temps::store_value_into_temp(ctx, &temp, temp_type.clone(), merged, span);

@@ -147,20 +147,6 @@ pub(super) fn lower_static_method_call_bound(
     if let Some(value) = lower_late_static_dispatch_ladder(ctx, receiver, method, args, expr) {
         return value;
     }
-    if matches!(receiver, StaticReceiver::Named(name) if name.trim_start_matches('\\') == "ReflectionReference")
-        && php_symbol_key(method) == "fromarrayelement"
-    {
-        let sig = static_method_implementation_signature(ctx, receiver, method).cloned();
-        let operands = lower_args_with_signature(ctx, sig.as_ref(), args);
-        release_owned_call_arg_temporaries(
-            ctx,
-            &operands,
-            None,
-            &ReturnArgAlias::None,
-            expr.span,
-        );
-        return lower_null(ctx, expr);
-    }
     // `Closure::fromCallable($value)` of a gradual (`mixed`) value in a build without the interpreter: the
     // callable normalization every callable-typed boundary already uses turns the value into a
     // callable descriptor (a Closure here), raising php's TypeError when it is not callable.

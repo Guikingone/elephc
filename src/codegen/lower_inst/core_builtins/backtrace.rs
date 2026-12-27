@@ -15,7 +15,7 @@ use crate::codegen::{
     emit_box_current_value_as_mixed, Result,
 };
 use crate::ir::Immediate;
-use crate::ir::Instruction;
+use crate::ir::{Instruction, LocalSlotId};
 use crate::ir::Op;
 use crate::types::PhpType;
 
@@ -1099,6 +1099,23 @@ fn trim_frame_arguments(ctx: &mut FunctionContext<'_>) {
     abi::emit_call_label(ctx.emitter, "__rt_backtrace_trim_args");
 }
 
+/// Returns the slot that holds the current value of the parameter `name`.
+///
+/// A by-value container or Mixed parameter lives in its owning `#cow` shadow once the prologue
+/// copied it (`LoweringContext::privatize_container_param`): php lists the value the parameter has
+/// when the trace is taken, which the incoming slot no longer follows. A pass that elides the copy
+/// leaves the shadow without a store, and the incoming slot is then the only storage.
+fn parameter_storage_slot(ctx: &FunctionContext<'_>, name: &str) -> Option<LocalSlotId> {
+    let stored = |slot: &LocalSlotId| {
+        ctx.function.instructions.iter().any(|inst| {
+            inst.op == Op::StoreLocal && inst.immediate == Some(Immediate::LocalSlot(*slot))
+        })
+    };
+    ctx.local_slot_by_name(&format!("{name}#cow"))
+        .filter(stored)
+        .or_else(|| ctx.local_slot_by_name(name))
+}
+
 /// Builds a fresh indexed Mixed array from the current values of source-visible parameters.
 fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result<()> {
     let signature = ctx.function.signature.clone();
@@ -1124,7 +1141,7 @@ fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result
     allocate_mixed_array(ctx, parameters.len());
     abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
     for (name, _) in parameters {
-        let Some(slot) = ctx.local_slot_by_name(&name) else {
+        let Some(slot) = parameter_storage_slot(ctx, &name) else {
             continue;
         };
         // Borrowed: the value is boxed into the trace below, which takes its own reference.

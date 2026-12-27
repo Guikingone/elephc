@@ -82,6 +82,11 @@ pub(super) fn lower_named_args_with_signature_options(
         return lower_args(ctx, args);
     };
     if plan.has_spread_args() {
+        if !capture_values && capture_output_index.is_none() {
+            if let Some(operands) = lower_unpacked_named_variadic_args(ctx, sig, args) {
+                return operands;
+            }
+        }
         if let Some(operands) = lower_named_args_with_spread_plan(
             ctx,
             sig,
@@ -616,6 +621,7 @@ fn lower_planned_source_arg_value(
             source.expr(),
             true,
             None,
+            0,
             &variadic_array_type(sig),
         )
         .value
@@ -653,6 +659,89 @@ fn lower_planned_source_arg_value(
     } else {
         value
     }
+}
+
+/// Lowers `f(...$source, name: $value)` into a variadic that keeps names: which names and how many
+/// values the source holds is known only when it is read.
+///
+/// The arguments are collected in order into one array, positional values first and names after,
+/// with php's errors for a repeated name or a positional value after one, and the call then unpacks
+/// that array. Returns `None` for the shapes the static plan binds.
+fn lower_unpacked_named_variadic_args(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    args: &[Expr],
+) -> Option<Vec<crate::ir::ValueId>> {
+    use super::indexed_array_literals::SpreadItem;
+    let runtime_source = args.iter().any(|arg| matches!(&arg.kind, ExprKind::Spread(inner)
+        if !matches!(inner.kind, ExprKind::ArrayLiteral(_) | ExprKind::ArrayLiteralAssoc(_))));
+    if !runtime_source
+        || !args.iter().any(|arg| match &arg.kind {
+            ExprKind::NamedArg { .. } => true,
+            ExprKind::Spread(inner) => matches!(inner.kind, ExprKind::ArrayLiteralAssoc(_)),
+            _ => false,
+        })
+        || !super::variadic_args::variadic_slot_keeps_names(sig)
+        || sig.ref_params.iter().any(|by_ref| *by_ref)
+        || crate::func_args::sig_has_hidden_argc_param(sig)
+        || crate::func_args::sig_collects_optional_arg_count(sig)
+    {
+        return None;
+    }
+    let span = args[0].span;
+    let mut entries = Vec::with_capacity(args.len());
+    for arg in args {
+        let entry = match &arg.kind {
+            ExprKind::Spread(inner) => {
+                let source = lower_expr(ctx, inner);
+                SpreadItem::Spread(root_evaluated_call_argument(ctx, source, arg.span))
+            }
+            ExprKind::NamedArg { name, value } => {
+                let named = Expr::new(ExprKind::ArrayLiteralAssoc(vec![(
+                    Expr::new(ExprKind::StringLiteral(name.clone()), arg.span),
+                    (**value).clone(),
+                )]), arg.span);
+                let source = lower_expr(ctx, &named);
+                SpreadItem::Spread(root_evaluated_call_argument(ctx, source, arg.span))
+            }
+            _ => {
+                let value = lower_expr(ctx, arg);
+                SpreadItem::Element(root_evaluated_call_argument(ctx, value, arg.span))
+            }
+        };
+        entries.push((arg.span, entry));
+    }
+    // The values are bound to the declared types by the call that unpacks the collected array.
+    let mut unbound = sig.clone();
+    unbound.variadic = None;
+    let collected = super::variadic_args::lower_unpack_walk_variadic_tail(ctx, &unbound, entries, span);
+    let collected = root_evaluated_call_argument(ctx, collected, span);
+    let collected_type = ctx.builder.value_php_type(collected.value);
+    let temp = ctx.declare_hidden_temp(collected_type.clone());
+    store_value_into_temp(ctx, &temp, collected_type, collected, span);
+    let source = Expr::new(ExprKind::Variable(temp), span);
+    for (index, (name, _)) in sig.params.iter()
+        .take(crate::types::call_args::regular_param_count(sig))
+        .enumerate()
+    {
+        let named = args.iter().any(|arg| match &arg.kind {
+            ExprKind::NamedArg { name: supplied, .. } => supplied == name,
+            ExprKind::Spread(inner) => matches!(&inner.kind, ExprKind::ArrayLiteralAssoc(entries)
+                if entries.iter().any(|(key, _)| matches!(&key.kind,
+                    ExprKind::StringLiteral(supplied) if supplied == name))),
+            _ => false,
+        });
+        if named {
+            emit_dynamic_named_prefix_duplicate_guard(ctx, &source, index, name, span);
+        }
+    }
+    let unpacked = [Expr::new(ExprKind::Spread(Box::new(source)), span)];
+    if crate::types::call_args::regular_param_count(sig) == 0 {
+        return Some(vec![lower_variadic_tail_array(ctx, sig, &unpacked, 0).value]);
+    }
+    super::positional_spreads::lower_positional_spread_args_with_signature(
+        ctx, sig, &unpacked, None, false, None, true,
+    )
 }
 
 /// Lowers dynamic associative prefix spreads for variadic calls far enough to preserve duplicate fatals.

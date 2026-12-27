@@ -57,9 +57,10 @@ pub fn emit_mixed_numeric_binops(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_mixed_numeric_left_is_string");              // a string operand is scanned below
     emitter.instruction("cmp x0, #4");                                          // scalar tags (int, float, bool) sit below the array tags
     emitter.instruction("b.lo __rt_mixed_numeric_left_classified");             // keep scalar runtime tags unchanged
-    emitter.instruction("cmp x0, #6");                                          // tags 4 and 5 are the indexed and associative arrays
-    emitter.instruction("b.hs __rt_mixed_numeric_left_classified");             // keep the other runtime tags unchanged
+    emitter.instruction("cmp x0, #8");                                          // null is the one other operand php converts
+    emitter.instruction("b.eq __rt_mixed_numeric_left_classified");             // arrays, objects, closures and resources are refused
     emitter.label("__rt_mixed_numeric_left_array");
+    emitter.instruction("ldp x4, x5, [sp, #48]");                               // the boxes pinned so far, which the thrower releases
     emitter.instruction("ldr x0, [sp, #0]");                                    // the left box
     emitter.instruction("ldr x1, [sp, #8]");                                    // the right box
     emitter.instruction("ldr x2, [sp, #16]");                                   // the operator code (0 add, 1 sub, 2 mul)
@@ -89,6 +90,7 @@ pub fn emit_mixed_numeric_binops(emitter: &mut Emitter) {
     emitter.instruction("bl __rt_arith_scan_warn");                             // report php's `A non-numeric value encountered`, keeping x0 and x2
     emitter.instruction("b __rt_mixed_numeric_left_warn_skip");                 // coerce the numeric prefix
     emitter.label("__rt_mixed_numeric_left_nonnumeric");
+    emitter.instruction("ldp x4, x5, [sp, #48]");                               // the boxes pinned so far, which the thrower releases
     emitter.instruction("ldr x0, [sp, #0]");                                    // the left box
     emitter.instruction("ldr x1, [sp, #8]");                                    // the right box
     emitter.instruction("ldr x2, [sp, #16]");                                   // the operator code (0 add, 1 sub, 2 mul)
@@ -107,8 +109,8 @@ pub fn emit_mixed_numeric_binops(emitter: &mut Emitter) {
     emitter.instruction("b.eq __rt_mixed_numeric_right_is_string");             // a string operand is scanned below
     emitter.instruction("cmp x0, #4");                                          // scalar tags (int, float, bool) sit below the array tags
     emitter.instruction("b.lo __rt_mixed_numeric_right_classified");            // keep scalar runtime tags unchanged
-    emitter.instruction("cmp x0, #6");                                          // tags 4 and 5 are the indexed and associative arrays
-    emitter.instruction("b.hs __rt_mixed_numeric_right_classified");            // keep the other runtime tags unchanged
+    emitter.instruction("cmp x0, #8");                                          // null is the one other operand php converts
+    emitter.instruction("b.eq __rt_mixed_numeric_right_classified");            // arrays, objects, closures and resources are refused
     emitter.label("__rt_mixed_numeric_right_array");
     emitter.instruction("ldp x4, x5, [sp, #48]");                               // the boxes pinned across the warning: the thrower releases them in its own frame
     emitter.instruction("ldr x0, [sp, #0]");                                    // the left box
@@ -436,9 +438,11 @@ fn emit_mixed_numeric_binops_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("je __rt_mixed_numeric_left_is_string_linux_x86_64");   // a string operand is scanned below
     emitter.instruction("cmp rax, 4");                                          // scalar tags (int, float, bool) sit below the array tags
     emitter.instruction("jb __rt_mixed_numeric_left_classified_linux_x86_64");  // keep scalar runtime tags unchanged
-    emitter.instruction("cmp rax, 6");                                          // tags 4 and 5 are the indexed and associative arrays
-    emitter.instruction("jae __rt_mixed_numeric_left_classified_linux_x86_64"); // keep the other runtime tags unchanged
+    emitter.instruction("cmp rax, 8");                                          // null is the one other operand php converts
+    emitter.instruction("je __rt_mixed_numeric_left_classified_linux_x86_64");  // arrays, objects, closures and resources are refused
     emitter.label("__rt_mixed_numeric_left_array_linux_x86_64");
+    emitter.instruction("mov rcx, QWORD PTR [rbp - 64]");                       // the left box pinned so far, which the thrower releases
+    emitter.instruction("mov r8, QWORD PTR [rbp - 72]");                        // and the right one
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the left box
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // the right box
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // the operator code (0 add, 1 sub, 2 mul)
@@ -471,6 +475,8 @@ fn emit_mixed_numeric_binops_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_arith_scan_warn");                           // report php's `A non-numeric value encountered`, keeping rax and rdi
     emitter.instruction("jmp __rt_mixed_numeric_left_warn_skip_linux_x86_64");  // coerce the numeric prefix
     emitter.label("__rt_mixed_numeric_left_nonnumeric_linux_x86_64");
+    emitter.instruction("mov rcx, QWORD PTR [rbp - 64]");                       // the left box pinned so far, which the thrower releases
+    emitter.instruction("mov r8, QWORD PTR [rbp - 72]");                        // and the right one
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the left box
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // the right box
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // the operator code (0 add, 1 sub, 2 mul)
@@ -490,8 +496,8 @@ fn emit_mixed_numeric_binops_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("je __rt_mixed_numeric_right_is_string_linux_x86_64");  // a string operand is scanned below
     emitter.instruction("cmp rax, 4");                                          // scalar tags (int, float, bool) sit below the array tags
     emitter.instruction("jb __rt_mixed_numeric_right_classified_linux_x86_64"); // keep scalar runtime tags unchanged
-    emitter.instruction("cmp rax, 6");                                          // tags 4 and 5 are the indexed and associative arrays
-    emitter.instruction("jae __rt_mixed_numeric_right_classified_linux_x86_64"); // keep the other runtime tags unchanged
+    emitter.instruction("cmp rax, 8");                                          // null is the one other operand php converts
+    emitter.instruction("je __rt_mixed_numeric_right_classified_linux_x86_64"); // arrays, objects, closures and resources are refused
     emitter.label("__rt_mixed_numeric_right_array_linux_x86_64");
     emitter.instruction("mov rcx, QWORD PTR [rbp - 64]");                       // the left box pinned across the warning: the thrower releases it in its own frame
     emitter.instruction("mov r8, QWORD PTR [rbp - 72]");                        // the right box pinned across the warning

@@ -89,6 +89,9 @@ pub(super) fn lower(
         RuntimeFnId::CtypeXdigit => Some({
             crate::codegen::lower_inst::builtins::ctype::lower_ctype_xdigit(ctx, inst)
         }),
+        RuntimeFnId::ElephcArrayElementRefCell => Some({
+            crate::codegen::lower_inst::builtins::array_element_ref_cell::lower_array_element_ref_cell(ctx, inst)
+        }),
         RuntimeFnId::ElephcNlLanginfo => Some({
             crate::codegen::lower_inst::builtins::setlocale::lower_nl_langinfo(ctx, inst)
         }),

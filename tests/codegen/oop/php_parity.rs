@@ -677,3 +677,54 @@ fn test_php_parity_magic_get_quiet_refusal() {
         include_str!("../../fixtures/php_parity/magic_get_quiet_refusal.out"),
     );
 }
+
+/// Verifies that a stack trace lists the current value of each parameter: written, unset, or taken
+/// by a loop, for the by-value containers and mixed values that the prologue copies too.
+#[test]
+fn test_php_parity_trace_arguments_follow_the_parameter() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/trace_arguments_follow_the_parameter.php"),
+        include_str!("../../fixtures/php_parity/trace_arguments_follow_the_parameter.out"),
+    );
+}
+
+/// Verifies that arithmetic, `++` and `--` over an array, an object, a closure or a resource raise
+/// php's TypeError naming that type, and that a resource merged with an integer stays a resource.
+#[test]
+fn test_php_parity_unsupported_operands_name_their_type() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/unsupported_operands_name_their_type.php"),
+        include_str!("../../fixtures/php_parity/unsupported_operands_name_their_type.out"),
+    );
+}
+
+/// Verifies that an enum's `cases()`, `from()` and `tryFrom()` answer to a class or method name
+/// known only at run time, to callable arrays and to first-class callable syntax.
+#[test]
+fn test_php_parity_enum_methods_named_at_run_time() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/enum_methods_named_at_run_time.php"),
+        include_str!("../../fixtures/php_parity/enum_methods_named_at_run_time.out"),
+    );
+}
+
+/// Verifies that a method's variadic keeps the string keys of an unpacked array: direct, static,
+/// interface, trait, constructor, forwarded, run-time class and callable calls.
+#[test]
+fn test_php_parity_method_variadics_keep_unpacked_names() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/method_variadics_keep_unpacked_names.php"),
+        include_str!("../../fixtures/php_parity/method_variadics_keep_unpacked_names.out"),
+    );
+}
+
+/// Verifies that every argument collected by a typed variadic is bound to the declared type, with
+/// php's argument number in a refusal: plain, named and unpacked arguments mixed, after regular
+/// parameters, through functions, methods, closures, arrow functions and invokable objects.
+#[test]
+fn test_php_parity_typed_variadics_bind_each_argument() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/typed_variadics_bind_each_argument.php"),
+        include_str!("../../fixtures/php_parity/typed_variadics_bind_each_argument.out"),
+    );
+}

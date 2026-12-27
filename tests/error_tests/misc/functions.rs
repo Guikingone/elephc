@@ -433,23 +433,17 @@ fn test_typed_variadic_parameter_is_accepted() {
     assert!(check_source("<?php function foo(int ...$xs): int { return array_sum($xs); } foo(1, 2, 3);").is_ok());
 }
 
-/// Verifies that the declared element type of a typed variadic is enforced against each argument:
-/// passing a string to `int ...$xs` is rejected. Regression test — the hint was previously dropped.
+/// Verifies that scalars a typed variadic may convert compile, for functions, methods and closures:
+/// php binds each one when the call runs, so a refusal is a run-time `TypeError`.
 #[test]
-fn test_error_typed_variadic_rejects_wrong_argument_type() {
-    expect_error(
+fn test_typed_variadic_binds_scalars_when_the_call_runs() {
+    for source in [
         "<?php function sum(int ...$nums): int { return array_sum($nums); } sum(\"a\", \"b\");",
-        "Function 'sum' variadic parameter $nums expects int, got string",
-    );
-}
-
-/// Verifies that the declared element type of a typed variadic method parameter is enforced.
-#[test]
-fn test_error_typed_variadic_method_rejects_wrong_argument_type() {
-    expect_error(
         "<?php class C { public function add(int ...$n): int { return count($n); } } $c = new C(); $c->add(\"x\");",
-        "Method C::add variadic parameter $n expects int, got string",
-    );
+        "<?php $f = function (int ...$n) { return $n; }; $f(\"9\");",
+    ] {
+        assert!(check_source(source).is_ok(), "{source}");
+    }
 }
 
 /// Verifies that an *untyped* variadic still accepts heterogeneous arguments (no enforcement).

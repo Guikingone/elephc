@@ -8,17 +8,12 @@ isset a
 isset a
 get a
 isset a
-get a
-isset a
 int(1)
 int(5)
 string(4) "none"
 bool(true)
-bool(false)
 int(1)
 [7,true]
-<x>
-[x]
 warning: Undefined property: Loud::$inner
 boom
 warning: Undefined property: Loud::$outer

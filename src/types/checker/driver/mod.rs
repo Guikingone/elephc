@@ -855,6 +855,10 @@ fn check_bodies(
         checker.program_names_array_iterators = ["arrayobject", "arrayiterator"]
             .iter()
             .any(|name| usage.classes.iter().any(|used| used.trim_start_matches('\\').eq_ignore_ascii_case(name)));
+        // Before any body is checked, so every caller and every body sees one layout.
+        if usage.unpacks_runtime_arguments {
+            checker.promote_method_variadic_containers();
+        }
     }
 
     // Exception summaries need valid inheritance, and still precede all callable bodies.
@@ -870,6 +874,19 @@ fn check_bodies(
 
     checker.resolve_unchecked_functions(&mut errors);
     lap("unchecked_functions", &mut mark);
+    // The extra names of `f(...$source, name: 1)` reach the variadic with their keys.
+    let named_unpacks = {
+        let usage = crate::prelude_prune::usage::collect_shared(program);
+        let mut names: Vec<_> = usage.functions_unpacked_with_names.iter().cloned().collect();
+        names.sort();
+        names
+    };
+    for name in named_unpacks {
+        let declared = checker.fn_decls.keys().find(|declared| declared.eq_ignore_ascii_case(&name)).cloned();
+        if let Some(Err(error)) = declared.map(|name| checker.promote_descriptor_variadic_container(&name)) {
+            errors.extend(error.flatten());
+        }
+    }
     if checker.eval_native_callables_reachable {
         if let Err(error) = checker.promote_eval_native_variadic_containers() {
             errors.extend(error.flatten());

@@ -64,6 +64,7 @@ mod codegen {
     mod array_column_object_rows;
     mod callable_param_interface_receivers;
     mod outlined_method_calls;
+    mod deepclone_reflection_reference;
     mod deepclone_shapes;
     mod dynamic_write_tail;
     mod numeric_string_int_property;

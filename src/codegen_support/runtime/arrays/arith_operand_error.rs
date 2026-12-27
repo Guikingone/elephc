@@ -25,7 +25,6 @@ const TYPE_NAMES: &[(&[i64], &str, usize)] = &[
     (&[2], "_unsupported_float", 5),
     (&[3], "_unsupported_bool", 4),
     (&[4, 5], "_aggregate_array", 5),
-    (&[6], "_aggregate_object", 6),
     (&[9], "_aggregate_resource", 8),
     (&[10], "_aggregate_closure", 7),
 ];
@@ -51,6 +50,7 @@ pub fn emit_arith_operand_errors(emitter: &mut Emitter) {
     emit_type_name(emitter);
     emit_throw(emitter);
     emit_by_code(emitter);
+    emit_cannot_step(emitter);
     emit_str_check(emitter);
     emit_arith_operands(emitter);
     emit_arith_operands_tp(emitter);
@@ -147,6 +147,101 @@ fn emit_arith_operands(emitter: &mut Emitter) {
     emitter.instruction("ret");                                                 // return to the lowering
 }
 
+/// Names an object by its class in `__rt_arith_type_name`, up to the NUL or `#` that ends the readable
+/// part of an anonymous class's name; any other tag goes on to `__rt_arith_type_name_null`.
+fn emit_object_class_name(emitter: &mut Emitter) {
+    if emitter.target.arch == Arch::X86_64 {
+        emitter.instruction("cmp rax, 6");                                      // an object is named by its class
+        emitter.instruction("jne __rt_arith_type_name_null");                   // anything else is null
+        emitter.instruction("mov rax, QWORD PTR [rdi]");                        // the runtime class id
+        abi::emit_load_symbol_to_reg(emitter, "r10", "_class_name_count", 0);
+        emitter.instruction("cmp rax, r10");                                    // is the class id within the dense name table?
+        emitter.instruction("jae __rt_arith_type_name_object");                 // a malformed id keeps the generic word
+        abi::emit_symbol_address(emitter, "r10", "_class_name_entries");
+        emitter.instruction("shl rax, 4");                                      // scale the class id to the 16-byte row
+        emitter.instruction("mov rdi, QWORD PTR [r10 + rax]");                  // the class name
+        emitter.instruction("mov r10, QWORD PTR [r10 + rax + 8]");              // and its byte length
+        emitter.instruction("xor esi, esi");                                    // count the readable bytes
+        emitter.label("__rt_arith_type_name_scan");
+        emitter.instruction("cmp rsi, r10");                                    // the whole name was readable
+        emitter.instruction("jae __rt_arith_type_name_done");                   // the name is ready
+        emitter.instruction("cmp BYTE PTR [rdi + rsi], 0");                     // an anonymous class hides its site behind a NUL
+        emitter.instruction("je __rt_arith_type_name_done");                    // the readable part is ready
+        emitter.instruction("cmp BYTE PTR [rdi + rsi], 35");                    // and the compiler numbers it behind a `#`, which no php name holds
+        emitter.instruction("je __rt_arith_type_name_done");                    // the readable part is ready
+        emitter.instruction("inc rsi");                                         // one more readable byte
+        emitter.instruction("jmp __rt_arith_type_name_scan");                   // look at the next one
+        emitter.label("__rt_arith_type_name_object");
+        abi::emit_symbol_address(emitter, "rdi", "_aggregate_object");
+        abi::emit_load_int_immediate(emitter, "rsi", 6);
+        emitter.instruction("jmp __rt_arith_type_name_done");                   // the generic word is ready
+        return;
+    }
+    emitter.instruction("cmp x0, #6");                                          // an object is named by its class
+    emitter.instruction("b.ne __rt_arith_type_name_null");                      // anything else is null
+    emitter.instruction("ldr x11, [x1]");                                       // the runtime class id
+    abi::emit_load_symbol_to_reg(emitter, "x10", "_class_name_count", 0);
+    emitter.instruction("cmp x11, x10");                                        // is the class id within the dense name table?
+    emitter.instruction("b.hs __rt_arith_type_name_object");                    // a malformed id keeps the generic word
+    abi::emit_symbol_address(emitter, "x10", "_class_name_entries");
+    emitter.instruction("add x10, x10, x11, lsl #4");                           // select the 16-byte class-name row
+    emitter.instruction("ldp x3, x10, [x10]");                                  // the class name and its byte length
+    emitter.instruction("mov x4, xzr");                                         // count the readable bytes
+    emitter.label("__rt_arith_type_name_scan");
+    emitter.instruction("cmp x4, x10");                                         // the whole name was readable
+    emitter.instruction("b.hs __rt_arith_type_name_done");                      // the name is ready
+    emitter.instruction("ldrb w11, [x3, x4]");                                  // the next byte of the name
+    emitter.instruction("cbz w11, __rt_arith_type_name_done");                  // an anonymous class hides its site behind a NUL
+    emitter.instruction("cmp w11, #35");                                        // and the compiler numbers it behind a `#`, which no php name holds
+    emitter.instruction("b.eq __rt_arith_type_name_done");                      // the readable part is ready
+    emitter.instruction("add x4, x4, #1");                                      // one more readable byte
+    emitter.instruction("b __rt_arith_type_name_scan");                         // look at the next one
+    emitter.label("__rt_arith_type_name_object");
+    abi::emit_symbol_address(emitter, "x3", "_aggregate_object");
+    abi::emit_load_int_immediate(emitter, "x4", 6);
+    emitter.instruction("b __rt_arith_type_name_done");                         // the generic word is ready
+}
+
+/// `__rt_throw_cannot_step`: AArch64 x0 / x86_64 rax = the boxed operand of `++` or `--` that php
+/// refuses, x1 / rdi = the +1/-1 delta. Raises `Cannot increment <type>` and never returns.
+fn emit_cannot_step(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: throw_cannot_step ---");
+    emitter.label_global("__rt_throw_cannot_step");
+    let texts = [("_cannot_increment", "Cannot increment ".len()), ("_cannot_decrement", "Cannot decrement ".len())];
+    if emitter.target.arch == Arch::X86_64 {
+        emitter.instruction("push rbp");                                        // keep the stack 16-byte aligned for the nested calls
+        emitter.instruction("mov rbp, rsp");                                    // establish a stable helper frame pointer
+        emitter.instruction("sub rsp, 16");                                     // a slot for the delta
+        emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                    // keep the delta
+        emitter.instruction("call __rt_numeric_site_resolve");                  // the TypeError names the operator's line
+        emitter.instruction("call __rt_arith_type_name");                       // rdi/rsi = the operand's type name
+        abi::emit_symbol_address(emitter, "rax", texts[0].0);
+        abi::emit_symbol_address(emitter, "r10", texts[1].0);
+        abi::emit_load_int_immediate(emitter, "rdx", texts[0].1 as i64);
+        emitter.instruction("cmp QWORD PTR [rbp - 8], 0");                      // a negative delta is a decrement
+        emitter.instruction("cmovl rax, r10");                                  // both texts have the same length
+        emitter.instruction("call __rt_concat");                                // the complete message
+        emitter.instruction("leave");                                           // drop the helper frame
+        emitter.instruction("jmp __rt_throw_type_error_message");               // throw the catchable TypeError
+        return;
+    }
+    emitter.instruction("stp x29, x30, [sp, #-32]!");                           // keep the return address and a slot for the delta
+    emitter.instruction("mov x29, sp");                                         // establish a stable helper frame pointer
+    emitter.instruction("str x1, [sp, #16]");                                   // keep the delta
+    emitter.instruction("bl __rt_numeric_site_resolve");                        // the TypeError names the operator's line
+    emitter.instruction("bl __rt_arith_type_name");                             // x3/x4 = the operand's type name
+    abi::emit_symbol_address(emitter, "x1", texts[0].0);
+    abi::emit_symbol_address(emitter, "x10", texts[1].0);
+    emitter.instruction("ldr x11, [sp, #16]");                                  // the saved delta
+    emitter.instruction("cmp x11, #0");                                         // a negative delta is a decrement
+    emitter.instruction("csel x1, x10, x1, lt");                                // both texts have the same length
+    abi::emit_load_int_immediate(emitter, "x2", texts[0].1 as i64);
+    emitter.instruction("bl __rt_concat");                                      // the complete message
+    emitter.instruction("ldp x29, x30, [sp], #32");                             // drop the helper frame
+    emitter.instruction("b __rt_throw_type_error_message");                     // throw the catchable TypeError
+}
+
 /// `__rt_arith_type_name`: AArch64 x0 = boxed Mixed, out x3/x4 = name; x86_64 rax = boxed Mixed,
 /// out rdi/rsi = name (the right-operand registers of `__rt_concat`).
 fn emit_type_name(emitter: &mut Emitter) {
@@ -174,7 +269,9 @@ fn emit_type_name(emitter: &mut Emitter) {
             }
         }
     }
+    emit_object_class_name(emitter);
     let (ptr, len) = if x86 { ("rdi", "rsi") } else { ("x3", "x4") };
+    emitter.label("__rt_arith_type_name_null");
     abi::emit_symbol_address(emitter, ptr, "_unsupported_null");
     abi::emit_load_int_immediate(emitter, len, 4);
     emitter.instruction(if x86 { "jmp __rt_arith_type_name_done" } else { "b __rt_arith_type_name_done" }); // anything else is null
@@ -353,12 +450,8 @@ fn emit_str_check(emitter: &mut Emitter) {
         emitter.instruction("mov QWORD PTR [rbp - 16], rsi");                   // keep the right box
         emitter.instruction("mov QWORD PTR [rbp - 24], rdx");                   // keep the operator code
         emitter.instruction("call __rt_mixed_unbox");                           // rax=tag, rdi=string ptr, rdx=string length
-        emitter.instruction("cmp rax, 4");                                      // an indexed array operand?
-        emitter.instruction("je __rt_mixed_numeric_str_check_throw");           // php's TypeError
-        emitter.instruction("cmp rax, 5");                                      // an associative array operand?
-        emitter.instruction("je __rt_mixed_numeric_str_check_throw");           // php's TypeError
         emitter.instruction("cmp rax, 1");                                      // only a string operand can be non-numeric
-        emitter.instruction("jne __rt_mixed_numeric_str_check_done");           // numbers, bools and null never warn or throw
+        emitter.instruction("jne __rt_mixed_numeric_str_check_other");          // numbers, bools and null never warn or throw
         emitter.instruction("mov rax, rdi");                                    // move the string pointer into the C-string ABI
         emitter.instruction("call __rt_cstr");                                  // copy the bounded string into numeric scratch storage
         emitter.instruction("mov rdi, rax");                                    // pass the scratch pointer to the numeric scanner
@@ -369,6 +462,11 @@ fn emit_str_check(emitter: &mut Emitter) {
         emitter.instruction("je __rt_mixed_numeric_str_check_throw");           // no prefix: php's TypeError
         emitter.instruction("call __rt_arith_scan_warn");                       // a leading-numeric string warns
         emitter.instruction("jmp __rt_mixed_numeric_str_check_done");           // and coerces its prefix
+        emitter.label("__rt_mixed_numeric_str_check_other");
+        emitter.instruction("cmp rax, 4");                                      // ints, floats and bools sit below the array tags
+        emitter.instruction("jb __rt_mixed_numeric_str_check_done");            // php computes with them
+        emitter.instruction("cmp rax, 8");                                      // null is the one other operand php converts
+        emitter.instruction("je __rt_mixed_numeric_str_check_done");            // arrays, objects, closures and resources are refused
         emitter.label("__rt_mixed_numeric_str_check_throw");
         emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                    // the left box
         emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                   // the right box
@@ -385,12 +483,8 @@ fn emit_str_check(emitter: &mut Emitter) {
     emitter.instruction("stp x1, x2, [sp]");                                    // keep the two boxes
     emitter.instruction("str x3, [sp, #16]");                                   // keep the operator code
     emitter.instruction("bl __rt_mixed_unbox");                                 // x0=tag, x1=string ptr, x2=string length
-    emitter.instruction("cmp x0, #4");                                          // an indexed array operand?
-    emitter.instruction("b.eq __rt_mixed_numeric_str_check_throw");             // php's TypeError
-    emitter.instruction("cmp x0, #5");                                          // an associative array operand?
-    emitter.instruction("b.eq __rt_mixed_numeric_str_check_throw");             // php's TypeError
     emitter.instruction("cmp x0, #1");                                          // only a string operand can be non-numeric
-    emitter.instruction("b.ne __rt_mixed_numeric_str_check_done");              // numbers, bools and null never warn or throw
+    emitter.instruction("b.ne __rt_mixed_numeric_str_check_other");             // numbers, bools and null never warn or throw
     emitter.instruction("bl __rt_cstr");                                        // copy the bounded string into numeric scratch storage
     emitter.instruction("bl __rt_php_num_scan");                                // x0=clipped run, x1=1 when the whole string was numeric
     emitter.instruction("cbnz x1, __rt_mixed_numeric_str_check_done");          // a fully numeric string never warns
@@ -398,6 +492,11 @@ fn emit_str_check(emitter: &mut Emitter) {
     emitter.instruction("cbz w9, __rt_mixed_numeric_str_check_throw");          // no prefix: php's TypeError
     emitter.instruction("bl __rt_arith_scan_warn");                             // a leading-numeric string warns
     emitter.instruction("b __rt_mixed_numeric_str_check_done");                 // and coerces its prefix
+    emitter.label("__rt_mixed_numeric_str_check_other");
+    emitter.instruction("cmp x0, #4");                                          // ints, floats and bools sit below the array tags
+    emitter.instruction("b.lo __rt_mixed_numeric_str_check_done");              // php computes with them
+    emitter.instruction("cmp x0, #8");                                          // null is the one other operand php converts
+    emitter.instruction("b.eq __rt_mixed_numeric_str_check_done");              // arrays, objects, closures and resources are refused
     emitter.label("__rt_mixed_numeric_str_check_throw");
     emitter.instruction("ldp x0, x1, [sp]");                                    // the two boxes
     emitter.instruction("ldr x2, [sp, #16]");                                   // the operator code
@@ -469,12 +568,10 @@ fn emit_operand_gate(
         emitter.instruction("mov r11, QWORD PTR [rax]");                        // the box's payload tag
         emitter.instruction("cmp r11, 1");                                      // a string payload
         emitter.instruction(&format!("je {slow}"));                             // may be non-numeric
-        emitter.instruction("cmp r11, 7");                                      // a nested box hides its own tag
-        emitter.instruction(&format!("je {slow}"));                             // look inside
-        emitter.instruction("cmp r11, 4");                                      // an indexed array
-        emitter.instruction(&format!("je {slow}"));                             // php's TypeError
-        emitter.instruction("cmp r11, 5");                                      // an associative array
-        emitter.instruction(&format!("jne {skip}"));                            // every other payload is fine
+        emitter.instruction("cmp r11, 4");                                      // ints, floats and bools sit below the array tags
+        emitter.instruction(&format!("jb {skip}"));                             // php computes with them
+        emitter.instruction("cmp r11, 8");                                      // null converts; every other tag is refused or hides its own
+        emitter.instruction(&format!("je {skip}"));                             // nothing to report for null
         emitter.label(&slow);
         emitter.instruction(&format!("mov rdi, {left}"));                       // the left box
         emitter.instruction(&format!("mov rsi, {right}"));                      // the right box
@@ -487,12 +584,10 @@ fn emit_operand_gate(
         emitter.instruction("ldr x9, [x0]");                                    // the box's payload tag
         emitter.instruction("cmp x9, #1");                                      // a string payload
         emitter.instruction(&format!("b.eq {slow}"));                           // may be non-numeric
-        emitter.instruction("cmp x9, #7");                                      // a nested box hides its own tag
-        emitter.instruction(&format!("b.eq {slow}"));                           // look inside
-        emitter.instruction("cmp x9, #4");                                      // an indexed array
-        emitter.instruction(&format!("b.eq {slow}"));                           // php's TypeError
-        emitter.instruction("cmp x9, #5");                                      // an associative array
-        emitter.instruction(&format!("b.ne {skip}"));                           // every other payload is fine
+        emitter.instruction("cmp x9, #4");                                      // ints, floats and bools sit below the array tags
+        emitter.instruction(&format!("b.lo {skip}"));                           // php computes with them
+        emitter.instruction("cmp x9, #8");                                      // null converts; every other tag is refused or hides its own
+        emitter.instruction(&format!("b.eq {skip}"));                           // nothing to report for null
         emitter.label(&slow);
         emitter.instruction(&format!("ldr x1, {left}"));                        // the left box
         emitter.instruction(&format!("ldr x2, {right}"));                       // the right box

@@ -60,6 +60,8 @@ const BUILTIN_REFLECTION_CLASS_NAMES: &[&str] = &[
     "ReflectionProperty",
     "ReflectionUnionType",
     "ReflectionIntersectionType",
+    // `fromArrayElement()` is a real body over the `__elephc_array_element_ref_cell` probe.
+    "ReflectionReference",
 ];
 
 /// Lowers only synthetic Reflection classes reachable from native EIR.
@@ -730,19 +732,15 @@ mod catalog_tests {
     use super::BUILTIN_REFLECTION_CLASS_NAMES;
 
     /// Pins this lowering list to the shared class catalog: it is exactly the `ext/reflection`
-    /// CLASSES minus the two the AOT backend never lowers a body for. The module's enum
+    /// CLASSES minus the one the AOT backend never lowers a body for. The module's enum
     /// (`PropertyHookType`) is injected by `builtin_enums` and has no methods either.
     ///
     /// * `ReflectionException` is a throwable with no synthetic methods at all — the checker
     ///   injects it with the other builtin throwables.
-    /// * `ReflectionReference`'s only public entry point is the static `fromArrayElement()`,
-    ///   whose AOT body is the conservative `null` the checker builds; Magician owns the
-    ///   hard-reference answer.
     #[test]
     fn reflection_class_list_matches_the_catalog() {
         const NOT_LOWERED: &[&str] = &[
             "ReflectionException",
-            "ReflectionReference",
         ];
         let mut expected: Vec<&str> = elephc_builtin_contract::classes()
             .iter()

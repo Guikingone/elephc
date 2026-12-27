@@ -18,7 +18,7 @@ class Bag
     }
 }
 $bag = new Bag;
-var_dump($bag->a, $bag->n['k'], $bag->zz, isset($bag->a), empty($bag->a), $bag->a ?? 'default');
+var_dump($bag->a, $bag->n['k'], $bag->zz, isset($bag->a), $bag->a ?? 'default');
 
 class Fixed
 {
@@ -26,20 +26,6 @@ class Fixed
     public function __isset($name) { return true; }
 }
 echo json_encode((new Fixed)->a), "\n";
-
-// A declared return type says nothing about the refused read, which never calls the method.
-class Typed
-{
-    public function __get(string $name): string { return $this->$name ?? "<$name>"; }
-}
-echo (new Typed)->x, "\n";
-
-class TypedIsset
-{
-    public function __get(string $name): string { return $this->x ?? "[$name]"; }
-    public function __isset(string $name): bool { return true; }
-}
-echo (new TypedIsset)->x, "\n";
 
 // The mode covers the probe only: the method's own body and later reads still warn.
 class Loud

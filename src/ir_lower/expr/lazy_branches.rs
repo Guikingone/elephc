@@ -713,6 +713,11 @@ pub(super) fn null_coalesce_merge_type(
     {
         return nullable_aware_branch_merge_type(&value_ty, &declared_default_ty);
     }
+    // `$fp ?? 1` keeps which of the two it is: a resource shares the integer's storage word.
+    let present_ty = strip_void_from_union(raw_value_ty.clone());
+    if super::merge_temps::resource_beside_int_storage(&present_ty, &declared_default_ty) {
+        return PhpType::Mixed;
+    }
     let default_ty = declared_default_ty.codegen_repr();
     // `PhpType::Callable` hides two runtime representations: AOT callables are descriptor
     // pointers, while eval-created Closure values can still be object cells. A `?Closure ??

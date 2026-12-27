@@ -183,6 +183,9 @@ pub(super) fn branch_merge_result_type(
     if let (PhpType::Resource(left), PhpType::Resource(right)) = (then_ty, else_ty) {
         return PhpType::Resource(if left == right { left.clone() } else { None });
     }
+    if resource_beside_int_storage(then_ty, else_ty) {
+        return PhpType::Mixed;
+    }
     let branch_ty = nullable_aware_branch_merge_type(then_ty, else_ty);
     // A pointer merge (a `ptr<T>` or packed record address on both sides) is already exact; the
     // syntactic fallback would answer `int` for the ternary and widen the word into `Mixed`.
@@ -252,6 +255,9 @@ pub(super) fn match_merge_result_type(
     let mut merged: Option<PhpType> = None;
     for (_, arm_ty) in &typed_arms {
         let arm_ty = arm_ty.clone();
+        if merged.as_ref().is_some_and(|acc| resource_beside_int_storage(acc, &arm_ty)) {
+            return PhpType::Mixed;
+        }
         merged = Some(match merged {
             Some(acc) => nullable_aware_branch_merge_type(&acc, &arm_ty),
             None => arm_ty,
@@ -306,6 +312,9 @@ pub(super) fn short_ternary_merge_result_type(
     {
         return nullable;
     }
+    if resource_beside_int_storage(value_ty, default_ty) {
+        return PhpType::Mixed;
+    }
     let merged = nullable_aware_branch_merge_type(value_ty, default_ty);
     if php_type_allows_null(&merged) {
         return merged;
@@ -344,6 +353,15 @@ pub(super) fn scalar_beside_null_merge_type(
         return None;
     }
     Some(nullable_aware_branch_merge_type(value_ty, default_ty))
+}
+
+/// Whether exactly one side is a resource and the other shares its integer storage.
+///
+/// A resource erases to an `int` word, so joining the two by storage made `$c ? STDIN : 1` an
+/// integer; only a boxed cell keeps which of the two the value is.
+pub(super) fn resource_beside_int_storage(left: &PhpType, right: &PhpType) -> bool {
+    matches!(left, PhpType::Resource(_)) != matches!(right, PhpType::Resource(_))
+        && left.codegen_repr() == right.codegen_repr()
 }
 
 /// Chooses a ternary branch merge type without erasing PHP null branches.

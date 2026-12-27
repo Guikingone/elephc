@@ -722,16 +722,26 @@ impl Checker {
         for name in function_names {
             self.promote_descriptor_variadic_container(&name)?;
         }
-        for class_info in self.classes.values_mut() {
-            for signature in class_info
-                .methods
-                .values_mut()
-                .chain(class_info.static_methods.values_mut())
-            {
-                crate::types::signatures::promote_variadic_to_descriptor_container(signature);
-            }
-        }
+        self.promote_method_variadic_containers();
         Ok(())
+    }
+
+    /// Gives every method variadic, and every interface contract of one, the descriptor container.
+    ///
+    /// Unpacking a hash passes its string keys as named arguments, which a variadic keeps as keys.
+    /// Which method a run-time unpacking reaches depends on the receiver's class, and overrides
+    /// share one layout, so the storage moves for all of them; `param_type_exprs` still holds the
+    /// element type each argument is checked and converted against.
+    pub(crate) fn promote_method_variadic_containers(&mut self) {
+        let classes = self.classes.values_mut().flat_map(|class_info| {
+            class_info.methods.values_mut().chain(class_info.static_methods.values_mut())
+        });
+        let interfaces = self.interfaces.values_mut().flat_map(|interface| {
+            interface.methods.values_mut().chain(interface.static_methods.values_mut())
+        });
+        for signature in classes.chain(interfaces) {
+            crate::types::signatures::promote_variadic_to_descriptor_container(signature);
+        }
     }
 
     /// Promotes whatever callable a resolved [`CallableTarget`] names, for any of its three kinds.

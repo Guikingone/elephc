@@ -63,6 +63,7 @@ pub mod __elephc_opcache_rt_reset;
 pub mod __elephc_opcache_rt_stat;
 pub mod __elephc_opcache_rt_swap;
 pub mod __elephc_reflection_class_build;
+pub mod __elephc_array_element_ref_cell;
 pub mod __elephc_nl_langinfo;
 pub mod __elephc_setlocale_query;
 pub mod __elephc_setlocale_set;

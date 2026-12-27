@@ -640,6 +640,14 @@ pub fn emit_mixed_inc_dec(emitter: &mut Emitter) {
     emitter.instruction("b __rt_mid_return");                                   // share the epilogue with the numeric path
 
     emitter.label("__rt_mid_numeric");
+    // -- arrays, objects, closures and resources cannot be stepped --
+    emitter.instruction("cmp x0, #4");                                          // ints, floats and bools sit below the array tags
+    emitter.instruction("b.lo __rt_mid_steppable");                             // php computes with them
+    emitter.instruction("cmp x0, #8");                                          // null is the one other operand php converts
+    emitter.instruction("b.eq __rt_mid_steppable");                             // null increments to one
+    emitter.instruction("ldp x0, x1, [sp]");                                    // the operand cell and the delta
+    emitter.instruction("bl __rt_throw_cannot_step");                           // php's TypeError, never returns
+    emitter.label("__rt_mid_steppable");
     // -- borrow the integer delta without creating a temporary heap owner --
     emitter.instruction("ldr x1, [sp, #8]");                                    // pass the original integer delta in the numeric RHS register
     emitter.instruction("ldr x0, [sp, #0]");                                    // reload the borrowed operand cell as the left-hand operand
@@ -754,6 +762,15 @@ fn emit_mixed_inc_dec_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jmp __rt_mid_return_x86");                             // share the epilogue with the numeric path
 
     emitter.label("__rt_mid_numeric_x86");
+    // -- arrays, objects, closures and resources cannot be stepped --
+    emitter.instruction("cmp rax, 4");                                          // ints, floats and bools sit below the array tags
+    emitter.instruction("jb __rt_mid_steppable_x86");                           // php computes with them
+    emitter.instruction("cmp rax, 8");                                          // null is the one other operand php converts
+    emitter.instruction("je __rt_mid_steppable_x86");                           // null increments to one
+    emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the operand cell
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // and the delta
+    emitter.instruction("call __rt_throw_cannot_step");                         // php's TypeError, never returns
+    emitter.label("__rt_mid_steppable_x86");
     // -- borrow the integer delta without creating a temporary heap owner --
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // pass the original integer delta in the numeric RHS register
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // reload the borrowed operand cell as the left-hand operand

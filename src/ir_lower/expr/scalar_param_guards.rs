@@ -328,6 +328,28 @@ pub(super) fn guarded_scalar_param(
     needed.then(|| declared.clone())
 }
 
+/// The declared scalar a boxed argument collected by a variadic is checked against.
+///
+/// The class's own declaration decides, as it does for the values an unpacked array brings: the
+/// slot of an override holds the collected array, whose storage says nothing of the element type.
+fn guarded_scalar_element(
+    ctx: &LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    index: usize,
+    value: crate::ir::ValueId,
+) -> Option<PhpType> {
+    let declared = crate::types::param_binding::runtime_scalar_guard_param(sig, index)?;
+    if matches!(declared, PhpType::Union(_)) {
+        return None;
+    }
+    crate::types::param_binding::runtime_scalar_guard_needed(
+        declared,
+        &ctx.builder.value_php_type(value),
+        crate::source::current_strict_types(),
+    )
+    .then(|| declared.clone())
+}
+
 /// Boxes an argument lowering knows to be an array when the checker recorded it for a runtime
 /// scalar check, so that check runs and refuses it.
 ///
@@ -471,10 +493,32 @@ pub(super) fn guard_scalar_param(
     release_on_refusal: bool,
     also_release: &[crate::ir::ValueId],
 ) -> Option<LoweredValue> {
-    let declared = guarded_scalar_param(ctx, sig, index, value.value, source)?;
+    guard_scalar_argument(ctx, sig, index, None, value, source, span, release_on_refusal, also_release)
+}
+
+/// [`guard_scalar_param`] for the argument a variadic collects `collected` places after its first:
+/// php numbers such an argument by its own position and names no parameter.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn guard_scalar_argument(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    index: usize,
+    collected: Option<usize>,
+    value: LoweredValue,
+    source: GuardSource,
+    span: Span,
+    release_on_refusal: bool,
+    also_release: &[crate::ir::ValueId],
+) -> Option<LoweredValue> {
+    let declared = if collected.is_some() {
+        guarded_scalar_element(ctx, sig, index, value.value)?
+    } else {
+        guarded_scalar_param(ctx, sig, index, value.value, source)?
+    };
     let argument = sig.params.iter().take(index).filter(|(name, _)| {
         name != crate::func_args::HIDDEN_ARGC_PARAM && name != crate::func_args::HIDDEN_ARGS_PARAM
-    }).count() + 1;
+    }).count() + 1 + collected.unwrap_or(0);
+    let shown_name = if collected.is_some() { String::new() } else { format!(" (${})", sig.params[index].0) };
     let callable = ctx.call_description.clone().unwrap_or_default();
     let source_path = ctx.call_file(span);
     // PHP's "called in" names the line where the call starts, not the argument's line. An
@@ -482,9 +526,8 @@ pub(super) fn guard_scalar_param(
     // `strict_types=1`) has no such suffix.
     let line = ctx.call_site_span.map_or(span.line, |call| call.line);
     let prefix = format!(
-        "{}(): Argument #{argument} (${}) must be of type {}, ",
+        "{}(): Argument #{argument}{shown_name} must be of type {}, ",
         guard_callee_label(ctx, &callable),
-        sig.params[index].0,
         crate::types::diagnostic_names::php_type_name(&declared),
     );
     let suffix = if is_internal_uri_callee(&callable) || is_internal_class_callee(ctx, &callable) {

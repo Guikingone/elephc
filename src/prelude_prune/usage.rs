@@ -134,6 +134,11 @@ pub(crate) struct Usage {
     /// text this walk cannot fully account for, which may load code, reach the program's own
     /// classes and functions, or run in the interpreter.
     pub(crate) opaque_eval: bool,
+    /// A call unpacks a value whose keys are known only at run time (`$o->m(...$h)`), or hands an
+    /// argument array to a callable: a string key there names an argument of whatever is called.
+    pub(crate) unpacks_runtime_arguments: bool,
+    /// Functions called with both a run-time unpacking and a name (`f(...$h, k: 1)`), as written.
+    pub(crate) functions_unpacked_with_names: HashSet<String>,
     /// Walk-only proof used by the environment gate to discard unreferenced callable facts.
     callable_declaration_roots: Option<super::environment_callables::DeclarationRoots>,
     /// Constructor roles are usable during full collection as well as declaration exclusion.
@@ -1273,6 +1278,25 @@ fn scan_expr(expr: &Expr, usage: &mut Usage) {
                 && matches!(args.first().map(|arg| &arg.kind), Some(ExprKind::Variable(_)));
             usage.callable_names.arguments(if callback_read { &args[1..] } else { args.as_slice() });
             record_user_callable_slots(expr, usage);
+            if let ExprKind::FunctionCall { name, .. } = &expr.kind {
+                let names = |arg: &Expr| match &arg.kind {
+                    ExprKind::NamedArg { .. } => true,
+                    ExprKind::Spread(inner) => matches!(inner.kind, ExprKind::ArrayLiteralAssoc(_)),
+                    _ => false,
+                };
+                if args.iter().any(names)
+                    && args.iter().any(|arg| matches!(arg.kind, ExprKind::Spread(_)) && !names(arg))
+                {
+                    usage.functions_unpacked_with_names.insert(name.as_str().trim_start_matches('\\').to_string());
+                }
+            }
+            usage.unpacks_runtime_arguments |= args.iter().any(|arg| matches!(&arg.kind,
+                ExprKind::Spread(inner) if !matches!(inner.kind, ExprKind::ArrayLiteral(_))))
+                || matches!(&expr.kind, ExprKind::FunctionCall { name, .. }
+                    if matches!(name.as_str().trim_start_matches('\\').to_ascii_lowercase().as_str(),
+                        "call_user_func_array" | "forward_static_call_array"))
+                || matches!(&expr.kind, ExprKind::MethodCall { method, .. } | ExprKind::NullsafeMethodCall { method, .. }
+                    if matches!(method.to_ascii_lowercase().as_str(), "newinstanceargs" | "invokeargs"));
         }
         _ => {}
     }

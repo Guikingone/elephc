@@ -305,6 +305,15 @@ reflection reports its presence before `getDefaultValue()` evaluates it.
 
 `ReflectionProperty::hasDefaultValue()` preserves the presence of a deferred default. `getDefaultValue()` raises its catchable `Error` only when that particular default is materialized, without evaluating other properties in the class. This also applies to native property metadata accessed through `eval()`.
 
+`ReflectionReference::fromArrayElement(array $array, int|string $key)` reads the real reference state of
+an element, as php does. It throws `ReflectionException` ("Array key not found") for an absent key (a
+string key is looked up literally, so `"1"` never names integer key 1), answers `null` for a plain value and
+for a reference nothing else holds (php's refcount-1 rule), and otherwise returns an object whose
+`getId()` is the same 20 raw bytes for every element bound to that reference, including elements of
+copies of the array. The object itself keeps the reference alive while it exists, like php's. The id
+spells the reference's address instead of php's sha1 of it, and `(array)` of an object whose
+*declared* property is reference-bound yields a plain entry (dynamic properties keep the reference).
+
 Interface method parameters may also declare a lazy `parent::CONST` default:
 interfaces have no parent class scope, so `ReflectionParameter::getDefaultValue()`
 raises the same catchable missing-parent `Error`. Implementations may supply

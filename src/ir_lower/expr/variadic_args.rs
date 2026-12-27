@@ -50,6 +50,7 @@ pub(super) fn lower_named_variadic_tail_array(
         let actual_count = named_plan_actual_arg_count(tail);
         push_func_args_count(ctx, array.value, &array_ty, &elem_ty, actual_count, span);
     }
+    let mut offset = 0;
     for source in tail {
         if source.param_idx().is_some() {
             continue;
@@ -60,8 +61,10 @@ pub(super) fn lower_named_variadic_tail_array(
             source.expr(),
             by_ref_variadic,
             Some(source_values[source.source_index()]),
+            offset,
             &array_ty,
         );
+        offset += 1;
         ctx.emit_void(
             Op::ArrayPush,
             vec![array.value, value.value],
@@ -105,6 +108,7 @@ pub(super) fn lower_named_variadic_tail_hash(
         Some(span),
     );
     let mut next_positional_key = 0usize;
+    let mut offset = 0;
     let by_ref_variadic = variadic_param_is_by_ref(sig);
     for source in tail {
         if source.param_idx().is_some() {
@@ -123,8 +127,10 @@ pub(super) fn lower_named_variadic_tail_hash(
             source.expr(),
             by_ref_variadic,
             Some(source_values[source.source_index()]),
+            offset,
             &PhpType::Array(Box::new(value_ty.clone())),
         );
+        offset += 1;
         ctx.emit_void(
             Op::HashSet,
             vec![hash.value, key.value, value.value],
@@ -187,7 +193,7 @@ pub(super) fn lower_variadic_tail_array(
     // hold a list or a hash); every source is evaluated first, in order, and the tail is built as
     // a hash when any of them is keyed, exactly like an array literal that spreads one.
     let mut prelowered: Option<Vec<SpreadItem>> = None;
-    let iterable = variadic_param_is_iterable(sig);
+    let iterable = variadic_slot_keeps_names(sig);
     let collector = (!variadic_param_is_by_ref(sig)).then(|| variadic_collector(ctx, sig));
     let declared = collector.as_ref().filter(|collector| collector.constrains_elements());
     if (iterable || declared.is_some())
@@ -285,6 +291,7 @@ pub(super) fn lower_variadic_tail_array(
                 item,
                 by_ref_variadic,
                 prelowered_value,
+                index,
                 &array_ty,
             ),
         };
@@ -423,20 +430,21 @@ pub(crate) fn push_func_args_count(
     );
 }
 
-/// Lowers one value stored into a variadic tail container.
+/// Lowers one value stored into a variadic tail container, `offset` arguments after the first.
 pub(super) fn lower_variadic_tail_source_value(
     ctx: &mut LoweringContext<'_, '_>,
     sig: &FunctionSig,
     expr: &Expr,
     by_ref_variadic: bool,
     prelowered: Option<crate::ir::ValueId>,
+    offset: usize,
     array_ty: &PhpType,
 ) -> LoweredValue {
     // `f(...[&$x, &$y])`: the planner expands a literal unpack into its items, so a `&$x` item
     // arrives here as the bare array-reference node. It IS the reference the call transports;
     // a by-value collector reads the variable it names.
     if let ExprKind::ArrayReference(inner) = &expr.kind {
-        return lower_variadic_tail_source_value(ctx, sig, inner, by_ref_variadic, prelowered, array_ty);
+        return lower_variadic_tail_source_value(ctx, sig, inner, by_ref_variadic, prelowered, offset, array_ty);
     }
     if by_ref_variadic {
         if let Some(value) = prelowered {
@@ -509,10 +517,16 @@ pub(super) fn lower_variadic_tail_source_value(
                 Some(value) => lowered_value_from_id(ctx, value),
                 None => lower_expr(ctx, expr),
             };
-            bind_variadic_scalar_element(ctx, &element_sig, index, value, expr.span)
+            bind_variadic_scalar_element(ctx, &element_sig, index, offset, value, expr.span)
         }
-        (Some(value), None) => lowered_value_from_id(ctx, value),
-        (None, None) => lower_expr(ctx, expr),
+        (prelowered, None) => {
+            let value = match prelowered {
+                Some(value) => lowered_value_from_id(ctx, value),
+                None => lower_expr(ctx, expr),
+            };
+            let collector = variadic_collector(ctx, sig);
+            bind_nullable_scalar_element(ctx, &collector, value, offset, expr.span)
+        }
     };
     coerce_variadic_tail_value(ctx, value, array_ty, expr.span)
 }
@@ -524,6 +538,7 @@ fn bind_variadic_scalar_element(
     ctx: &mut LoweringContext<'_, '_>,
     element_sig: &FunctionSig,
     index: usize,
+    offset: usize,
     value: LoweredValue,
     span: crate::span::Span,
 ) -> LoweredValue {
@@ -539,10 +554,11 @@ fn bind_variadic_scalar_element(
     } else {
         ctx.box_value_as_mixed(value, PhpType::Mixed, Some(span))
     };
-    if let Some(converted) = super::scalar_param_guards::guard_scalar_param(
+    if let Some(converted) = super::scalar_param_guards::guard_scalar_argument(
         ctx,
         element_sig,
         index,
+        Some(offset),
         boxed,
         super::scalar_param_guards::GuardSource::Unrecorded,
         span,
@@ -722,16 +738,13 @@ pub(super) fn variadic_param_is_by_ref(sig: &FunctionSig) -> bool {
         .unwrap_or(false)
 }
 
-/// Returns whether the checker typed the variadic slot `iterable`: its storage may be a list or
-/// a hash, because a named argument or a keyed spread can reach it.
-pub(super) fn variadic_param_is_iterable(sig: &FunctionSig) -> bool {
-    let Some(variadic_name) = sig.variadic.as_ref() else {
-        return false;
-    };
-    sig.params
-        .iter()
-        .find(|(name, _)| name == variadic_name)
-        .is_some_and(|(_, ty)| matches!(ty, PhpType::Iterable))
+/// Returns whether the variadic slot can hold the string keys of an unpacked array: an `iterable`
+/// one, or the boxed list whose readers follow the run-time storage. The collector that only
+/// serves `func_get_args()` is no php parameter and lists its values.
+pub(super) fn variadic_slot_keeps_names(sig: &FunctionSig) -> bool {
+    !variadic_param_is_by_ref(sig)
+        && sig.variadic.as_deref() != Some(crate::func_args::HIDDEN_ARGS_PARAM)
+        && crate::types::signatures::variadic_storage_accepts_named_entries(sig)
 }
 
 /// Returns the element type expected inside a variadic tail container.
@@ -929,22 +942,25 @@ pub(super) fn lower_unpack_walk_variadic_tail(
     // then the names. The union of the two disjoint key sets keeps that order.
     let temp = ctx.declare_hidden_temp(hash_ty.clone());
     store_value_into_temp(ctx, &temp, hash_ty, walked, span);
+    // At a real source position these calls would take the result type the checker recorded for
+    // the user's call written there.
+    let dummy = Span::dummy();
     let kind_filter = |checker: &str| Expr::new(ExprKind::FunctionCall {
         name: Name::from_parts(NameKind::FullyQualified, vec!["array_filter".to_string()]),
         args: vec![
-            Expr::new(ExprKind::Variable(temp.clone()), span),
-            Expr::new(ExprKind::StringLiteral(checker.to_string()), span),
-            Expr::new(ExprKind::IntLiteral(2), span),
+            Expr::new(ExprKind::Variable(temp.clone()), dummy),
+            Expr::new(ExprKind::StringLiteral(checker.to_string()), dummy),
+            Expr::new(ExprKind::IntLiteral(2), dummy),
         ],
-    }, span);
+    }, dummy);
     let positional = Expr::new(ExprKind::FunctionCall {
         name: Name::from_parts(NameKind::FullyQualified, vec!["array_values".to_string()]),
         args: vec![kind_filter("is_int")],
-    }, span);
+    }, dummy);
     let merged = Expr::new(ExprKind::BinaryOp {
         left: Box::new(positional),
         op: BinOp::Add,
         right: Box::new(kind_filter("is_string")),
-    }, span);
+    }, dummy);
     lower_expr(ctx, &merged)
 }

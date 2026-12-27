@@ -582,6 +582,7 @@ impl Checker {
             Err(err) => {
                 if self.defer_definite_param_mismatch(expected, actual, arg, context, by_ref)
                     || self.defer_runtime_int_coercion(expected, actual, arg, context, by_ref)
+                    || self.collector_binds_scalar(expected, actual, arg, context, by_ref)
                 {
                     Ok(())
                 } else {
@@ -589,6 +590,33 @@ impl Checker {
                 }
             }
         }
+    }
+
+    /// Whether a variadic collector converts this scalar when the call runs.
+    ///
+    /// Lowering binds every collected argument to a declared scalar element as php does: `"3"`
+    /// becomes `3` for `int ...$v` or `?int ...$v`, a refused value raises the `TypeError`.
+    pub(crate) fn collector_binds_scalar(
+        &self,
+        expected: &PhpType,
+        actual: &PhpType,
+        arg: &Expr,
+        context: &str,
+        by_ref: bool,
+    ) -> bool {
+        let scalar = |ty: &PhpType| matches!(ty, PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str);
+        let element = match expected {
+            PhpType::Union(members) if members.len() == 2 && members.contains(&PhpType::Void) => {
+                members.iter().find(|member| **member != PhpType::Void)
+            }
+            other => Some(other),
+        };
+        !self.strict_types
+            && !by_ref
+            && !matches!(arg.kind, ExprKind::Spread(_))
+            && context.contains(" variadic parameter $")
+            && element.is_some_and(scalar)
+            && scalar(&actual.codegen_repr())
     }
 
     /// Records a weak-mode string argument to an `int` parameter as php's run-time coercion and

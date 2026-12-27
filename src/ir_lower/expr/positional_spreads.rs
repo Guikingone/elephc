@@ -24,7 +24,13 @@ pub(super) fn lower_positional_spread_args_with_signature(
 ) -> Option<Vec<crate::ir::ValueId>> {
     // Keep generic source planning intact. Only by-value indexed tails can be
     // materialized into one array without losing references or named keys.
-    let projected = (!sig.ref_params.iter().any(|by_ref| *by_ref))
+    // Each unpacked array may end with names, which a merged one would refuse before the values of
+    // the next: a variadic that keeps names and takes every source whole reads them one by one.
+    let separate_sources = super::variadic_args::variadic_slot_keeps_names(sig)
+        && args.iter().filter(|arg| matches!(arg.kind, ExprKind::Spread(_))).count() > 1
+        && args.iter().position(|arg| matches!(arg.kind, ExprKind::Spread(_)))
+            .is_some_and(|first| first >= crate::types::call_args::regular_param_count(sig));
+    let projected = (!separate_sources && !sig.ref_params.iter().any(|by_ref| *by_ref))
         .then(|| crate::types::call_args::coalesce_planned_indexed_spreads_with_prefix(
             args, if sig.variadic.is_some() {
                 crate::types::call_args::regular_param_count(sig)
@@ -54,7 +60,7 @@ pub(super) fn lower_positional_spread_args_with_signature(
     // An untyped collector is the same: `count_args(...$values)` over a declared `array` that
     // holds `[5 => 1, 9 => 2]`, or a list a by-reference unpack promoted to a hash, crashed here.
     if regular_param_count == 0
-        && (super::variadic_args::variadic_param_is_iterable(sig)
+        && (super::variadic_args::variadic_slot_keeps_names(sig)
             || variadic_param_is_untyped(sig))
         && !super::variadic_args::variadic_param_is_by_ref(sig)
         && indexed_spread_source_type(ctx, inner).is_some_and(|ty| match &ty {
@@ -600,6 +606,49 @@ fn lower_converted_hash_values(
     Some(emit_hash_values_as(ctx, source, element, spread.span))
 }
 
+/// The entries of an unpacked array that its call's regular parameters did not take, as an
+/// expression over the evaluated `spread`.
+///
+/// The parameters take the first `offset` integer-keyed values and the names they are called by;
+/// any other name is collected with its key, wherever it stands: `f(...['b' => 1, 'c' => 2])` into
+/// `f($a = 0, ...$rest)` collects both. A list keeps the plain slice.
+fn unconsumed_unpacked_entries(
+    sig: &FunctionSig,
+    spread: &Expr,
+    offset: usize,
+) -> Expr {
+    let dummy = crate::span::Span::dummy();
+    // The checker records a builtin's result type by source position: at a real one, these calls
+    // would take the type of the user's call written there.
+    let call = |name: &str, args: Vec<Expr>| Expr::new(ExprKind::FunctionCall {
+        name: Name::from_parts(NameKind::FullyQualified, vec![name.to_string()]),
+        args,
+    }, dummy);
+    let int = |value: i64| Expr::new(ExprKind::IntLiteral(value), dummy);
+    let keyed = |checker: &str| call("array_filter", vec![
+        spread.clone(),
+        Expr::new(ExprKind::StringLiteral(checker.to_string()), dummy),
+        int(2),
+    ]);
+    let taken = sig.params.iter()
+        .take(crate::types::call_args::regular_param_count(sig))
+        .map(|(name, _)| (Expr::new(ExprKind::StringLiteral(name.clone()), dummy), int(0)))
+        .collect();
+    let positional = call("array_slice", vec![
+        call("array_values", vec![keyed("is_int")]),
+        int(offset as i64),
+    ]);
+    let named = call("array_diff_key", vec![
+        keyed("is_string"),
+        Expr::new(ExprKind::ArrayLiteralAssoc(taken), dummy),
+    ]);
+    Expr::new(ExprKind::Ternary {
+        condition: Box::new(call("array_is_list", vec![spread.clone()])),
+        then_expr: Box::new(call("array_slice", vec![spread.clone(), int(offset as i64)])),
+        else_expr: Box::new(call("array_merge", vec![positional, named])),
+    }, dummy)
+}
+
 /// Lowers a compiler-generated spread tail with the variadic slot's concrete element layout.
 fn lower_positional_spread_tail(
     ctx: &mut LoweringContext<'_, '_>,
@@ -609,10 +658,27 @@ fn lower_positional_spread_tail(
     span: crate::span::Span,
 ) -> LoweredValue {
     let source = lower_expr(ctx, spread);
+    if offset > 0
+        && super::variadic_args::variadic_slot_keeps_names(sig)
+        && match ctx.builder.value_php_type(source.value).codegen_repr() {
+            PhpType::AssocArray { .. } | PhpType::Mixed | PhpType::Union(_) => true,
+            PhpType::Array(element) => element.codegen_repr() == PhpType::Mixed,
+            _ => false,
+        }
+    {
+        let rest = unconsumed_unpacked_entries(sig, spread, offset);
+        let rest = lower_expr(ctx, &rest);
+        return super::variadic_args::lower_unpack_walk_variadic_tail(
+            ctx,
+            sig,
+            vec![(span, super::indexed_array_literals::SpreadItem::Spread(rest))],
+            span,
+        );
+    }
     // A source that may hold a hash binds its string keys by name: the unpack walk rejects a
     // positional entry after a named one, which a plain slice would carry into the collector.
     if offset == 0
-        && super::variadic_args::variadic_param_is_iterable(sig)
+        && super::variadic_args::variadic_slot_keeps_names(sig)
         && matches!(
             ctx.builder.value_php_type(source.value).codegen_repr(),
             PhpType::AssocArray { .. } | PhpType::Iterable | PhpType::Mixed | PhpType::Union(_)
@@ -678,7 +744,7 @@ fn lower_positional_spread_tail(
             vec![(span, super::indexed_array_literals::SpreadItem::Spread(sliced))],
             span,
         );
-        return if super::variadic_args::variadic_param_is_iterable(sig) {
+        return if super::variadic_args::variadic_slot_keeps_names(sig) {
             walked
         } else {
             super::variadic_args::collected_hash_as_list(ctx, sig, walked, span)

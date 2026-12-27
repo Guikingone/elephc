@@ -100,6 +100,7 @@ mod array_set_int;
 mod array_set_mixed;
 mod mixed_container_loan;
 mod ref_marker_store;
+mod array_element_ref_probe;
 mod elem_ref_cell;
 mod array_set_mixed_key;
 mod array_set_refcounted;
@@ -436,6 +437,7 @@ pub use array_set_int::emit_array_set_int;
 pub use array_set_mixed::emit_array_set_mixed;
 pub use mixed_container_loan::emit_mixed_container_loan;
 pub use ref_marker_store::emit_ref_marker_store;
+pub use array_element_ref_probe::emit_array_element_ref_probe;
 pub use elem_ref_cell::emit_elem_ref_cell;
 #[cfg(test)]
 pub use elem_ref_cell::emit_ref_copy_slot;

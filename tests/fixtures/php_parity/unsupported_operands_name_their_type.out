@@ -1,0 +1,102 @@
+== object object
+add: Unsupported operand types: Box + int @37
+sub: Unsupported operand types: int - Box @38
+mul: Unsupported operand types: Box * float @39
+div: Unsupported operand types: int / Box @40
+mod: Unsupported operand types: Box % int @41
+pow: Unsupported operand types: Box ** int @42
+or: Unsupported operand types: Box | int @43
+text: Unsupported operand types: string + Box @44
+Cannot increment Box
+Cannot decrement Box
+Cannot increment Box
+Cannot decrement Box
+object object object object
+== internal object
+add: Unsupported operand types: ArrayObject + int @37
+sub: Unsupported operand types: int - ArrayObject @38
+mul: Unsupported operand types: ArrayObject * float @39
+div: Unsupported operand types: int / ArrayObject @40
+mod: Unsupported operand types: ArrayObject % int @41
+pow: Unsupported operand types: ArrayObject ** int @42
+or: Unsupported operand types: ArrayObject | int @43
+text: Unsupported operand types: string + ArrayObject @44
+Cannot increment ArrayObject
+Cannot decrement ArrayObject
+Cannot increment ArrayObject
+Cannot decrement ArrayObject
+object object object object
+== array array
+add: Unsupported operand types: array + int @37
+sub: Unsupported operand types: int - array @38
+mul: Unsupported operand types: array * float @39
+div: Unsupported operand types: int / array @40
+mod: Unsupported operand types: array % int @41
+pow: Unsupported operand types: array ** int @42
+or: Unsupported operand types: array | int @43
+text: Unsupported operand types: string + array @44
+Cannot increment array
+Cannot decrement array
+Cannot increment array
+Cannot decrement array
+array array array array
+== closure object
+add: Unsupported operand types: Closure + int @37
+sub: Unsupported operand types: int - Closure @38
+mul: Unsupported operand types: Closure * float @39
+div: Unsupported operand types: int / Closure @40
+mod: Unsupported operand types: Closure % int @41
+pow: Unsupported operand types: Closure ** int @42
+or: Unsupported operand types: Closure | int @43
+text: Unsupported operand types: string + Closure @44
+Cannot increment Closure
+Cannot decrement Closure
+Cannot increment Closure
+Cannot decrement Closure
+object object object object
+== enum object
+add: Unsupported operand types: Suit + int @37
+sub: Unsupported operand types: int - Suit @38
+mul: Unsupported operand types: Suit * float @39
+div: Unsupported operand types: int / Suit @40
+mod: Unsupported operand types: Suit % int @41
+pow: Unsupported operand types: Suit ** int @42
+or: Unsupported operand types: Suit | int @43
+text: Unsupported operand types: string + Suit @44
+Cannot increment Suit
+Cannot decrement Suit
+Cannot increment Suit
+Cannot decrement Suit
+object object object object
+== anonymous object
+add: Unsupported operand types: class@anonymous + int @37
+sub: Unsupported operand types: int - class@anonymous @38
+mul: Unsupported operand types: class@anonymous * float @39
+div: Unsupported operand types: int / class@anonymous @40
+mod: Unsupported operand types: class@anonymous % int @41
+pow: Unsupported operand types: class@anonymous ** int @42
+or: Unsupported operand types: class@anonymous | int @43
+text: Unsupported operand types: string + class@anonymous @44
+Cannot increment class@anonymous
+Cannot decrement class@anonymous
+Cannot increment class@anonymous
+Cannot decrement class@anonymous
+object object object object
+== resource resource
+add: Unsupported operand types: resource + int @37
+sub: Unsupported operand types: int - resource @38
+mul: Unsupported operand types: resource * float @39
+div: Unsupported operand types: int / resource @40
+mod: Unsupported operand types: resource % int @41
+pow: Unsupported operand types: resource ** int @42
+or: Unsupported operand types: resource | int @43
+text: Unsupported operand types: string + resource @44
+Cannot increment resource
+Cannot decrement resource
+Cannot increment resource
+Cannot decrement resource
+resource resource resource resource
+int(1)
+int(1)
+resource resource resource resource
+integer

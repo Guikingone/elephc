@@ -9,7 +9,8 @@
 //! Key details:
 //! - The guard is in the method, not at the accesses that call it: every route to the method
 //!   (static name, computed name, boxed receiver, interpreter) then obeys it. The body becomes
-//!   `if (($entry = enter($key)) === 0) { return refused(...); } try { <body> } finally { leave($entry, $key); }`.
+//!   `if (($entry = enter($key)) === 0) { return refused(...); } try { <body> } catch (Throwable $t) { <a quiet entry becomes a plain one> throw $t; }
+//!   finally { leave($entry, $key); }`.
 //! - php does not guard an explicit call (`$o->__get('n')`, `parent::__get($n)`): such a call
 //!   announces itself with [`DIRECT`], which the next [`ENTER`] consumes.
 //! - A refused method hides its frame, because php never calls it: the warning and the Error are
@@ -115,6 +116,7 @@ fn guard_method(method: &mut ClassMethod) -> bool {
     let key = generated_local_name("__elephc_magic_key");
     let entry = generated_local_name("__elephc_magic_entry");
     let answer = generated_local_name("__elephc_magic_answer");
+    let thrown = generated_local_name("__elephc_magic_thrown");
     let refused = e_call(REFUSED, vec![e_int(*kind), e_this(), e_var(&name)]);
     let refusal = match *kind {
         // A method that returns by reference needs a variable to return.
@@ -140,7 +142,24 @@ fn guard_method(method: &mut ClassMethod) -> bool {
         ),
         s_assign(&entry, e_call(ENTER, vec![e_var(&key)])),
         s_if(e_binop(e_var(&entry), BinOp::StrictEq, e_int(ENTRY_REFUSED)), hidden, vec![], None),
-        s_try(body, vec![], Some(vec![s_expr(e_call(LEAVE, vec![e_var(&entry), e_var(&key)]))])),
+        s_try(
+            body,
+            // The fetch that called a method that throws is abandoned, and its silence with it.
+            vec![(
+                vec!["Throwable"],
+                Some(thrown.as_str()),
+                vec![
+                    s_if(
+                        e_binop(e_var(&entry), BinOp::Gt, e_int(ENTRY_FROM_QUIET)),
+                        vec![s_assign(&entry, e_binop(e_var(&entry), BinOp::Sub, e_int(ENTRY_FROM_QUIET)))],
+                        vec![],
+                        None,
+                    ),
+                    s_throw(e_var(&thrown)),
+                ],
+            )],
+            Some(vec![s_expr(e_call(LEAVE, vec![e_var(&entry), e_var(&key)]))]),
+        ),
     ];
     true
 }

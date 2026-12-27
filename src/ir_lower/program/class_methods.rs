@@ -86,6 +86,16 @@ fn lower_class_like_methods_inner(
                     constants,
                     fiber_return_sigs,
                 );
+                if let Some(info) = check_result.enums.get(name) {
+                    lower_methods_for_class_like(
+                        name,
+                        &enum_factory_methods(name, info),
+                        module,
+                        check_result,
+                        constants,
+                        fiber_return_sigs,
+                    );
+                }
             }
             StmtKind::NamespaceBlock { body, .. }
             | StmtKind::Synthetic(body)
@@ -330,6 +340,32 @@ fn collect_ast_method_sources(
             _ => {}
         }
     }
+}
+
+/// Builds the methods php gives every enum: `cases()`, and `from()` and `tryFrom()` of a backed one.
+///
+/// A call that names the enum in the source is expanded in place. A callable array, a first-class
+/// callable or `$class::cases()` needs a function to name: each body is that expanded call.
+fn enum_factory_methods(name: &str, info: &crate::types::EnumInfo) -> Vec<ClassMethod> {
+    use crate::parser::ast::TypeExpr;
+    use crate::synthetic_class::{e_static_call, e_var, method, s_assign, s_return};
+    let factory = |factory: &str, args: Vec<Expr>| {
+        // Through a local: the call is not a tail call of this very method.
+        method(factory).static_().body(vec![
+            s_assign("result", e_static_call(name, factory, args)),
+            s_return(e_var("result")),
+        ])
+    };
+    let mut methods = vec![factory("cases", vec![]).build()];
+    let backing = match info.backing_type {
+        Some(PhpType::Int) => TypeExpr::Int,
+        Some(_) => TypeExpr::Str,
+        None => return methods,
+    };
+    for lookup in ["from", "tryFrom"] {
+        methods.push(factory(lookup, vec![e_var("value")]).param("value", backing.clone()).build());
+    }
+    methods
 }
 
 /// Lowers all concrete methods for one class-like declaration.
