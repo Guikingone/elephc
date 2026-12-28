@@ -633,10 +633,15 @@ fn array_key_body() -> Vec<Stmt> {
 
 /// Builds the synthetic method body for array next.
 fn array_next_body() -> Vec<Stmt> {
-    vec![property_assign_stmt(
-        this_expr(),
-        "position",
-        binary_expr(position_expr(), BinOp::Add, int_expr(1)),
+    // The position stops one past the end: an element appended there becomes the current one.
+    vec![if_stmt(
+        binary_expr(position_expr(), BinOp::Lt, count_expr(keys_expr())),
+        vec![property_assign_stmt(
+            this_expr(),
+            "position",
+            binary_expr(position_expr(), BinOp::Add, int_expr(1)),
+        )],
+        None,
     )]
 }
 

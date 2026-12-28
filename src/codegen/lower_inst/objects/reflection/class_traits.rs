@@ -151,9 +151,7 @@ pub(super) fn reflection_class_has_runtime_managed_storage(class_name: &str) -> 
 /// Returns whether the reflected class-like name belongs to compiler-injected PHP metadata.
 ///
 /// Every class-like the shared catalog knows (SPL, Core interfaces and throwables, date/time,
-/// Reflection, builtin enums, prelude classes such as `PDO` or `CurlHandle`) is a builtin. The
-/// only name outside the catalog is the compiler's own `AppendIterator` storage helper, which
-/// user code never declares.
+/// Reflection, builtin enums, prelude classes such as `PDO` or `CurlHandle`) is a builtin.
 pub(super) fn reflection_class_like_is_internal(class_name: &str) -> bool {
     let trimmed = class_name.trim_start_matches('\\');
     // A class php adds after the compile profile (`SortDirection` is 8.6) is a user class here:
@@ -163,18 +161,14 @@ pub(super) fn reflection_class_like_is_internal(class_name: &str) -> bool {
             .since
             .is_none_or(|since| crate::codegen_support::compile_php_version() >= since)
     })
-        || php_symbol_key(trimmed) == php_symbol_key(UNCATALOGUED_INTERNAL_CLASS)
 }
-
-/// The one compiler helper class reflection treats as internal without a catalog entry.
-const UNCATALOGUED_INTERNAL_CLASS: &str = "__ElephcAppendIteratorArrayIterator";
 
 #[cfg(test)]
 mod internal_class_tests {
     use super::*;
 
-    /// Verifies the internal predicate follows the class catalog: catalogued builtins and the
-    /// one helper are internal, the helper has no catalog entry, and user names are not.
+    /// Verifies the internal predicate follows the class catalog: catalogued builtins are
+    /// internal and user names are not.
     #[test]
     fn internal_predicate_follows_the_class_catalog() {
         for name in [
@@ -183,8 +177,6 @@ mod internal_class_tests {
         ] {
             assert!(reflection_class_like_is_internal(name), "{name}");
         }
-        assert!(reflection_class_like_is_internal(UNCATALOGUED_INTERNAL_CLASS));
-        assert!(elephc_builtin_contract::lookup_class(UNCATALOGUED_INTERNAL_CLASS).is_none());
         assert!(!reflection_class_like_is_internal("App\\UserClass"));
         assert!(!reflection_class_like_is_internal("UserClass"));
     }

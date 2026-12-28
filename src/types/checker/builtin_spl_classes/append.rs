@@ -1,25 +1,26 @@
 //! Purpose:
-//! Injects AppendIterator metadata and its synthetic storage facade methods.
-//! Keeps multi-iterator sequencing separate from MultipleIterator and from the helper ArrayIterator wrapper.
+//! Injects AppendIterator, whose methods follow ext/spl/spl_iterators.c step by step.
 //!
 //! Called from:
 //! - `super::inject_builtin_spl_classes()`.
 //!
 //! Key details:
-//! - AppendIterator keeps iterator, key, and active-state arrays in parallel.
-//! - The public array-iterator view delegates to internal storage facade methods.
+//! - The appended iterators live in a plain ArrayIterator, the one `getArrayIterator()` returns;
+//!   its position is the iterator being walked. Nothing points back at the AppendIterator, so
+//!   dropping it frees both objects at once.
+//! - The current element is read ahead and kept: `valid()` and `key()` only look at the copy.
+//! - `inner` names the ArrayIterator itself while no iterator is being walked (`walking` false),
+//!   because the inherited property is typed and php allocates no object for that state.
 
 use crate::fast_hash::FastMap as HashMap;
 
 use crate::parser::ast::{BinOp, ClassMethod, ClassProperty, Expr, Stmt, TypeExpr};
 use crate::types::traits::FlattenedClass;
 
-use super::append_array_iterator;
 use super::common::*;
-use super::append_storage::*;
 use super::forwarding::{inner_call, inner_expr};
 
-/// Inserts classes into the supplied builtin metadata registry.
+/// Inserts AppendIterator into the supplied builtin metadata registry.
 pub(super) fn insert_classes(class_map: &mut HashMap<String, FlattenedClass>) {
     class_map.insert(
         "AppendIterator".to_string(),
@@ -39,17 +40,16 @@ pub(super) fn insert_classes(class_map: &mut HashMap<String, FlattenedClass>) {
             trait_aliases: Vec::new(),
         },
     );
-    append_array_iterator::insert_class(class_map);
 }
 
-/// Appends iterator properties to the current runtime or metadata collection.
+/// Builds the hidden state of an AppendIterator.
 fn append_iterator_properties() -> Vec<ClassProperty> {
     vec![
-        storage_property("iterators", array_type()),
-        storage_property("iteratorKeys", array_type()),
-        storage_property("iteratorActive", array_type()),
-        storage_property("index", TypeExpr::Int),
-        storage_property("arrayIterator", named_type("__ElephcAppendIteratorArrayIterator")),
+        storage_property("arrayIterator", named_type("ArrayIterator")),
+        storage_property_default("walking", TypeExpr::Bool, bool_expr(false)),
+        storage_property_default("fetched", TypeExpr::Bool, bool_expr(false)),
+        storage_property_default("currentData", mixed_type(), null_expr()),
+        storage_property_default("currentKey", mixed_type(), null_expr()),
     ]
 }
 
@@ -64,9 +64,9 @@ fn spl_append_iterator_methods() -> Vec<ClassMethod> {
             append_append_body(),
         ),
         method_with_body("rewind", Vec::new(), Some(TypeExpr::Void), append_rewind_body()),
-        method_with_body("valid", Vec::new(), Some(TypeExpr::Bool), append_valid_body()),
+        method_with_body("valid", Vec::new(), Some(TypeExpr::Bool), return_body(own("fetched"))),
         method_with_body("current", Vec::new(), Some(mixed_type()), append_current_body()),
-        method_with_body("key", Vec::new(), Some(mixed_type()), append_key_body()),
+        method_with_body("key", Vec::new(), Some(mixed_type()), return_body(own("currentKey"))),
         method_with_body("next", Vec::new(), Some(TypeExpr::Void), append_next_body()),
         method_with_body(
             "getInnerIterator",
@@ -78,279 +78,147 @@ fn spl_append_iterator_methods() -> Vec<ClassMethod> {
             "getIteratorIndex",
             Vec::new(),
             Some(mixed_type()),
-            append_get_iterator_index_body(),
+            return_body(list_call("key", Vec::new())),
         ),
         method_with_body(
             "getArrayIterator",
             Vec::new(),
-            Some(named_type("__ElephcAppendIteratorArrayIterator")),
-            append_get_array_iterator_body(),
+            Some(named_type("ArrayIterator")),
+            return_body(own("arrayIterator")),
         ),
-        method_with_body(
-            "__elephcStorageCount",
-            Vec::new(),
-            Some(TypeExpr::Int),
-            append_storage_count_body(),
-        ),
-        method_with_body(
-            "__elephcStoragePhysicalCount",
-            Vec::new(),
-            Some(TypeExpr::Int),
-            return_body(count_expr(append_iterators_expr())),
-        ),
-        method_with_body(
-            "__elephcStorageIsActive",
-            vec![param("position", TypeExpr::Int)],
-            Some(TypeExpr::Bool),
-            return_body(append_active_at_position_expr(var_expr("position"))),
-        ),
-        method_with_body(
-            "__elephcStorageAppend",
-            vec![param("iterator", named_type("Iterator"))],
-            Some(TypeExpr::Void),
-            append_storage_append_body(),
-        ),
-        method_with_body(
-            "__elephcStorageOffsetSet",
-            vec![param("offset", mixed_type()), param("iterator", named_type("Iterator"))],
-            Some(TypeExpr::Void),
-            append_storage_offset_set_body(),
-        ),
-        method_with_body(
-            "__elephcStorageOffsetExists",
-            vec![param("offset", mixed_type())],
-            Some(TypeExpr::Bool),
-            append_storage_offset_exists_body(),
-        ),
-        method_with_body(
-            "__elephcStorageOffsetGet",
-            vec![param("offset", mixed_type())],
-            Some(mixed_type()),
-            append_storage_offset_get_body(),
-        ),
-        method_with_body(
-            "__elephcStorageOffsetUnset",
-            vec![param("offset", mixed_type())],
-            Some(TypeExpr::Void),
-            append_storage_offset_unset_body(),
-        ),
-        method_with_body(
-            "__elephcStorageGetArrayCopy",
-            Vec::new(),
-            Some(array_type()),
-            append_storage_get_array_copy_body(),
-        ),
-        method_with_body(
-            "__elephcStorageKey",
-            vec![param("position", TypeExpr::Int)],
-            Some(mixed_type()),
-            return_body(append_key_at_position_expr(var_expr("position"))),
-        ),
-        method_with_body(
-            "__elephcStorageCurrent",
-            vec![param("position", TypeExpr::Int)],
-            Some(mixed_type()),
-            append_storage_current_body(),
-        ),
+        method_with_body(NEXT_ITERATOR, Vec::new(), Some(TypeExpr::Bool), next_iterator_body()),
+        method_with_body(FETCH, Vec::new(), Some(TypeExpr::Void), fetch_body()),
     ]
 }
 
-/// Appends array iterator expr to the current runtime or metadata collection.
-fn append_array_iterator_expr() -> Expr {
-    property_access(this_expr(), "arrayIterator")
+/// Hidden method: `spl_append_it_next_iterator()`.
+const NEXT_ITERATOR: &str = "__elephcAppendNextIterator";
+/// Hidden method: `spl_append_it_fetch()`.
+const FETCH: &str = "__elephcAppendFetch";
+
+/// Reads one of the iterator's own properties.
+fn own(property: &str) -> Expr {
+    property_access(this_expr(), property)
 }
 
-/// Appends index expr to the current runtime or metadata collection.
-fn append_index_expr() -> Expr {
-    property_access(this_expr(), "index")
+/// Calls a method of the ArrayIterator holding the appended iterators.
+fn list_call(method: &str, args: Vec<Expr>) -> Expr {
+    method_call(own("arrayIterator"), method, args)
 }
 
-/// Appends current key expr to the current runtime or metadata collection.
-fn append_current_key_expr() -> Expr {
-    append_key_at_position_expr(append_index_expr())
+/// Calls one of the iterator's own methods without arguments.
+fn own_call(method: &str) -> Expr {
+    method_call(this_expr(), method, Vec::new())
 }
 
-/// Appends current iterator expr to the current runtime or metadata collection.
-fn append_current_iterator_expr() -> Expr {
-    array_access(append_iterators_expr(), append_index_expr())
+/// Whether the iterator being walked has an element (`spl_dual_it_valid()`).
+fn inner_valid_expr() -> Expr {
+    binary_expr(own("walking"), BinOp::And, inner_call("valid"))
 }
 
-/// Appends construct body to the current runtime or metadata collection.
+/// Drops the element read ahead (`spl_dual_it_free()`).
+fn free_current_stmts() -> Vec<Stmt> {
+    vec![
+        property_assign_stmt(this_expr(), "fetched", bool_expr(false)),
+        property_assign_stmt(this_expr(), "currentData", null_expr()),
+        property_assign_stmt(this_expr(), "currentKey", null_expr()),
+    ]
+}
+
+/// Reads the element of the iterator being walked, its value first (`spl_dual_it_fetch()`).
+fn read_current_stmts() -> Vec<Stmt> {
+    vec![
+        property_assign_stmt(this_expr(), "currentData", inner_call("current")),
+        property_assign_stmt(this_expr(), "fetched", bool_expr(true)),
+        property_assign_stmt(this_expr(), "currentKey", inner_call("key")),
+    ]
+}
+
+/// Builds the constructor: an empty list and no iterator to walk.
 fn append_construct_body() -> Vec<Stmt> {
     vec![
-        property_assign_stmt(this_expr(), "inner", new_object_expr("EmptyIterator", Vec::new())),
-        property_assign_stmt(this_expr(), "iterators", empty_array_expr()),
-        property_assign_stmt(this_expr(), "iteratorKeys", empty_array_expr()),
-        property_assign_stmt(this_expr(), "iteratorActive", empty_array_expr()),
-        property_assign_stmt(this_expr(), "index", int_expr(0)),
-        property_assign_stmt(
-            this_expr(),
-            "arrayIterator",
-            new_object_expr("__ElephcAppendIteratorArrayIterator", vec![this_expr()]),
-        ),
+        property_assign_stmt(this_expr(), "arrayIterator", new_object_expr("ArrayIterator", Vec::new())),
+        property_assign_stmt(this_expr(), "inner", own("arrayIterator")),
     ]
 }
 
-/// Appends append body to the current runtime or metadata collection.
+/// Builds the step to the list's current iterator: rewinds it and answers whether there is one.
+fn next_iterator_body() -> Vec<Stmt> {
+    let mut body = free_current_stmts();
+    body.extend([
+        property_assign_stmt(this_expr(), "walking", bool_expr(false)),
+        property_assign_stmt(this_expr(), "inner", own("arrayIterator")),
+        if_stmt(not_expr(list_call("valid", Vec::new())), return_body(bool_expr(false)), None),
+        property_assign_stmt(this_expr(), "inner", list_call("current", Vec::new())),
+        property_assign_stmt(this_expr(), "walking", bool_expr(true)),
+        expr_stmt(inner_call("rewind")),
+        return_stmt(bool_expr(true)),
+    ]);
+    body
+}
+
+/// Builds the read of the next element, skipping the iterators that have none left.
+fn fetch_body() -> Vec<Stmt> {
+    let mut body = vec![while_stmt(
+        not_expr(inner_valid_expr()),
+        vec![
+            expr_stmt(list_call("next", Vec::new())),
+            if_stmt(not_expr(own_call(NEXT_ITERATOR)), vec![return_void_stmt()], None),
+        ],
+    )];
+    body.extend(read_current_stmts());
+    body
+}
+
+/// Builds `append()`: the new iterator becomes the walked one when no other has an element left.
 fn append_append_body() -> Vec<Stmt> {
-    append_storage_append_body()
-}
-
-/// Appends rewind body to the current runtime or metadata collection.
-fn append_rewind_body() -> Vec<Stmt> {
     vec![
-        property_assign_stmt(this_expr(), "index", int_expr(0)),
-        property_assign_stmt(this_expr(), "inner", new_object_expr("EmptyIterator", Vec::new())),
-        if_stmt(
-            binary_expr(count_expr(append_iterators_expr()), BinOp::StrictEq, int_expr(0)),
-            vec![return_void_stmt()],
-            None,
+        assign_stmt(
+            "exhausted",
+            binary_expr(list_call("valid", Vec::new()), BinOp::And, not_expr(inner_valid_expr())),
         ),
-        typed_assign_stmt("iterator", named_type("Iterator"), append_current_iterator_expr()),
-        property_assign_stmt(this_expr(), "inner", var_expr("iterator")),
-        expr_stmt(method_call(var_expr("iterator"), "rewind", Vec::new())),
-        expr_stmt(method_call(this_expr(), "valid", Vec::new())),
-    ]
-}
-
-/// Appends valid body to the current runtime or metadata collection.
-fn append_valid_body() -> Vec<Stmt> {
-    let mut active_body = vec![
-        typed_assign_stmt("iterator", named_type("Iterator"), append_current_iterator_expr()),
+        expr_stmt(list_call("append", vec![var_expr("iterator")])),
+        if_stmt(var_expr("exhausted"), vec![expr_stmt(list_call("next", Vec::new()))], None),
         if_stmt(
-            method_call(var_expr("iterator"), "valid", Vec::new()),
+            not_expr(inner_valid_expr()),
             vec![
-                property_assign_stmt(this_expr(), "inner", var_expr("iterator")),
-                return_stmt(bool_expr(true)),
-            ],
-            None,
-        ),
-    ];
-    active_body.extend(append_advance_index_body());
-
-    vec![
-        while_stmt(
-            binary_expr(append_index_expr(), BinOp::Lt, count_expr(append_iterators_expr())),
-            vec![if_stmt(
-                not_expr(append_active_at_position_expr(append_index_expr())),
-                append_advance_index_body(),
-                Some(active_body),
-            )],
-        ),
-        property_assign_stmt(this_expr(), "inner", new_object_expr("EmptyIterator", Vec::new())),
-        return_stmt(bool_expr(false)),
-    ]
-}
-
-/// Appends advance index body to the current runtime or metadata collection.
-fn append_advance_index_body() -> Vec<Stmt> {
-    vec![
-        append_advance_index_stmt(),
-        if_stmt(
-            binary_expr(append_index_expr(), BinOp::Lt, count_expr(append_iterators_expr())),
-            vec![
-                typed_assign_stmt("iterator", named_type("Iterator"), append_current_iterator_expr()),
-                property_assign_stmt(this_expr(), "inner", var_expr("iterator")),
-                expr_stmt(method_call(var_expr("iterator"), "rewind", Vec::new())),
-            ],
-            None,
-        ),
-    ]
-}
-
-/// Appends advance index stmt to the current runtime or metadata collection.
-fn append_advance_index_stmt() -> Stmt {
-    property_assign_stmt(
-        this_expr(),
-        "index",
-        binary_expr(append_index_expr(), BinOp::Add, int_expr(1)),
-    )
-}
-
-/// Appends current body to the current runtime or metadata collection.
-fn append_current_body() -> Vec<Stmt> {
-    vec![
-        if_stmt(
-            not_expr(method_call(this_expr(), "valid", Vec::new())),
-            null_return_body(),
-            None,
-        ),
-        return_stmt(inner_call("current")),
-    ]
-}
-
-/// Appends key body to the current runtime or metadata collection.
-fn append_key_body() -> Vec<Stmt> {
-    vec![
-        if_stmt(
-            not_expr(method_call(this_expr(), "valid", Vec::new())),
-            null_return_body(),
-            None,
-        ),
-        return_stmt(inner_call("key")),
-    ]
-}
-
-/// Appends next body to the current runtime or metadata collection.
-fn append_next_body() -> Vec<Stmt> {
-    vec![
-        if_stmt(
-            not_expr(method_call(this_expr(), "valid", Vec::new())),
-            vec![return_void_stmt()],
-            None,
-        ),
-        typed_assign_stmt("iterator", named_type("Iterator"), inner_expr()),
-        expr_stmt(method_call(var_expr("iterator"), "next", Vec::new())),
-        if_stmt(
-            not_expr(method_call(var_expr("iterator"), "valid", Vec::new())),
-            vec![
-                property_assign_stmt(
-                    this_expr(),
-                    "index",
-                    binary_expr(append_index_expr(), BinOp::Add, int_expr(1)),
-                ),
                 if_stmt(
-                    binary_expr(append_index_expr(), BinOp::Lt, count_expr(append_iterators_expr())),
-                    vec![
-                        typed_assign_stmt("iterator", named_type("Iterator"), append_current_iterator_expr()),
-                        property_assign_stmt(this_expr(), "inner", var_expr("iterator")),
-                        expr_stmt(method_call(var_expr("iterator"), "rewind", Vec::new())),
-                    ],
+                    not_expr(list_call("valid", Vec::new())),
+                    vec![expr_stmt(list_call("rewind", Vec::new()))],
                     None,
                 ),
+                expr_stmt(own_call(NEXT_ITERATOR)),
+                expr_stmt(own_call(FETCH)),
             ],
             None,
         ),
-        expr_stmt(method_call(this_expr(), "valid", Vec::new())),
     ]
 }
 
-/// Appends get inner iterator body to the current runtime or metadata collection.
+/// Builds `rewind()`: back to the first iterator, which is rewound too.
+fn append_rewind_body() -> Vec<Stmt> {
+    vec![
+        expr_stmt(list_call("rewind", Vec::new())),
+        if_stmt(own_call(NEXT_ITERATOR), vec![expr_stmt(own_call(FETCH))], None),
+    ]
+}
+
+/// Builds `current()`, which reads the element again.
+fn append_current_body() -> Vec<Stmt> {
+    let mut body = free_current_stmts();
+    body.push(if_stmt(inner_valid_expr(), read_current_stmts(), None));
+    body.push(return_stmt(own("currentData")));
+    body
+}
+
+/// Builds `next()`.
+fn append_next_body() -> Vec<Stmt> {
+    let mut forward = free_current_stmts();
+    forward.push(expr_stmt(inner_call("next")));
+    vec![if_stmt(inner_valid_expr(), forward, None), expr_stmt(own_call(FETCH))]
+}
+
+/// Builds `getInnerIterator()`: null while no iterator is walked.
 fn append_get_inner_iterator_body() -> Vec<Stmt> {
-    vec![
-        if_stmt(
-            not_expr(method_call(this_expr(), "valid", Vec::new())),
-            null_return_body(),
-            None,
-        ),
-        return_stmt(inner_expr()),
-    ]
+    vec![if_stmt(not_expr(own("walking")), null_return_body(), None), return_stmt(inner_expr())]
 }
-
-/// Appends get iterator index body to the current runtime or metadata collection.
-fn append_get_iterator_index_body() -> Vec<Stmt> {
-    vec![
-        if_stmt(
-            not_expr(method_call(this_expr(), "valid", Vec::new())),
-            null_return_body(),
-            None,
-        ),
-        return_stmt(append_current_key_expr()),
-    ]
-}
-
-/// Appends get array iterator body to the current runtime or metadata collection.
-fn append_get_array_iterator_body() -> Vec<Stmt> {
-    return_body(append_array_iterator_expr())
-}
-

@@ -1444,6 +1444,16 @@ fn test_php_parity_enum_case_creation() {
     );
 }
 
+/// AppendIterator reads ahead and rewinds the appended iterators in php's order, and dropping it
+/// frees it: a storage view pointing back at it used to keep three objects alive for each one.
+#[test]
+fn test_php_parity_append_iterator() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/append_iterator.php"),
+        include_str!("../../fixtures/php_parity/append_iterator.out"),
+    );
+}
+
 /// A closure kept by a readonly promoted property is freed with its object: the box a readonly
 /// write makes of its value used to keep it, and what it captured, for good.
 #[test]
@@ -1487,17 +1497,24 @@ foreach (['Post', 'Tag', 'User'] as $f) { require_once __DIR__ . "/src/E/$f.php"
 make(9);
 echo implode(',', array_filter(get_declared_classes(), fn ($c) => str_starts_with($c, 'App\\')));
 "#;
-    let out = compile_and_run_files(
-        &[
-            ("main.php", main),
-            ("composer.json", r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#),
-            ("vendor/autoload.php", loader),
-            ("src/E/Base.php", "<?php namespace App\\E; class Base { }"),
-            ("src/E/Post.php", "<?php namespace App\\E; class Post { public $n = 1; }"),
-            ("src/E/Tag.php", "<?php namespace App\\E; class Tag extends Base { public $n = 2; }"),
-            ("src/E/User.php", "<?php namespace App\\E; class User { public $n = 3; }"),
-        ],
-        "main.php",
-    );
-    assert_eq!(out, "App\\E\\Post,App\\E\\Tag,App\\E\\Base,App\\E\\User");
+    // The command line runs the autoload pass over the whole project, which the in-process
+    // helpers only approximate.
+    let dir = make_cli_test_dir("declared_class_order");
+    for (path, content) in [
+        ("main.php", main),
+        ("composer.json", r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#),
+        ("vendor/autoload.php", loader),
+        ("src/E/Base.php", "<?php namespace App\\E; class Base { }"),
+        ("src/E/Post.php", "<?php namespace App\\E; class Post { public $n = 1; }"),
+        ("src/E/Tag.php", "<?php namespace App\\E; class Tag extends Base { public $n = 2; }"),
+        ("src/E/User.php", "<?php namespace App\\E; class User { public $n = 3; }"),
+    ] {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().expect("a file has a directory")).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    let build = elephc_cli_command(&dir).arg("main.php").output().expect("failed to run elephc CLI");
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let run = std::process::Command::new(dir.join("main")).output().expect("failed to run the program");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "App\\E\\Post,App\\E\\Tag,App\\E\\Base,App\\E\\User");
 }

@@ -437,17 +437,8 @@ pub(super) fn is_supported_builtin_spl_method(class_name: &str, method_key: &str
                 | "getinneriterator"
                 | "getiteratorindex"
                 | "getarrayiterator"
-                | "__elephcstoragecount"
-                | "__elephcstoragephysicalcount"
-                | "__elephcstorageisactive"
-                | "__elephcstorageappend"
-                | "__elephcstorageoffsetset"
-                | "__elephcstorageoffsetexists"
-                | "__elephcstorageoffsetget"
-                | "__elephcstorageoffsetunset"
-                | "__elephcstoragegetarraycopy"
-                | "__elephcstoragekey"
-                | "__elephcstoragecurrent"
+                | "__elephcappendnextiterator"
+                | "__elephcappendfetch"
         ),
         "MultipleIterator" => matches!(
             method_key,
@@ -529,22 +520,6 @@ pub(super) fn is_supported_builtin_spl_method(class_name: &str, method_key: &str
                 | "setprefixpart"
                 | "getentry"
                 | "getpostfix"
-        ),
-        "__ElephcAppendIteratorArrayIterator" => matches!(
-            method_key,
-            "__construct"
-                | "count"
-                | "append"
-                | "offsetset"
-                | "offsetexists"
-                | "offsetget"
-                | "offsetunset"
-                | "getarraycopy"
-                | "rewind"
-                | "next"
-                | "valid"
-                | "key"
-                | "current"
         ),
         _ => false,
     }

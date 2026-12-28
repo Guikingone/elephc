@@ -17,8 +17,6 @@ use crate::types::traits::FlattenedClass;
 use super::{builtin_types::InterfaceDeclInfo, Checker};
 
 mod append;
-mod append_array_iterator;
-mod append_storage;
 mod caching;
 mod common;
 mod containers;

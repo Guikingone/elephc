@@ -108,14 +108,8 @@ pub(super) fn patch_builtin_spl_storage_signatures(checker: &mut Checker) {
     }
     if let Some(class_info) = checker.classes.get_mut("AppendIterator") {
         for (name, ty) in &mut class_info.properties {
-            if name == "iterators" {
-                *ty = PhpType::Array(Box::new(PhpType::Object("Iterator".to_string())));
-            } else if name == "iteratorKeys" {
-                *ty = PhpType::Array(Box::new(PhpType::Mixed));
-            } else if name == "iteratorActive" {
-                *ty = PhpType::Array(Box::new(PhpType::Bool));
-            } else if name == "arrayIterator" {
-                *ty = PhpType::Object("__ElephcAppendIteratorArrayIterator".to_string());
+            if name == "arrayIterator" {
+                *ty = PhpType::Object("ArrayIterator".to_string());
             }
         }
     }

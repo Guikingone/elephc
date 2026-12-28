@@ -429,8 +429,7 @@ pub(super) fn eval_reflection_builtin_class_is_iterable(class_name: &str) -> boo
 /// Returns whether one reflected class-like name belongs to compiler-injected metadata.
 ///
 /// Every class-like the shared catalog knows (SPL, Core interfaces and throwables, date/time,
-/// Reflection, prelude classes, ...) is a builtin. The only name outside the catalog is the
-/// compiler's own `AppendIterator` storage helper, which user code never declares.
+/// Reflection, prelude classes, ...) is a builtin.
 ///
 /// ALSO THE CATALOG-MEMBERSHIP TEST for object construction, which is why it is visible beyond
 /// reflection. `expressions::evaluation::eval_new_object_result` asks it to tell two very
@@ -446,25 +445,20 @@ pub(in crate::interpreter) fn eval_reflection_class_like_is_internal(class_name:
         class
             .since
             .is_none_or(|since| crate::eval_php_profile::eval_php_version_id() >= since.version_id())
-    }) || trimmed.eq_ignore_ascii_case(UNCATALOGUED_INTERNAL_CLASS)
+    })
 }
-
-/// The one compiler helper class reflection treats as internal without a catalog entry.
-const UNCATALOGUED_INTERNAL_CLASS: &str = "__ElephcAppendIteratorArrayIterator";
 
 #[cfg(test)]
 mod internal_class_tests {
     use super::*;
 
-    /// Verifies the internal predicate follows the catalog: catalogued builtins and the one
-    /// helper are internal, and the helper really has no catalog entry to fall back on.
+    /// Verifies the internal predicate follows the catalog: catalogued builtins are internal and
+    /// other names are not.
     #[test]
     fn internal_predicate_follows_the_class_catalog() {
         for name in ["Iterator", "\\Exception", "ReflectionClass", "Fiber", "PDO"] {
             assert!(eval_reflection_class_like_is_internal(name), "{name}");
         }
-        assert!(eval_reflection_class_like_is_internal(UNCATALOGUED_INTERNAL_CLASS));
-        assert!(elephc_builtin_contract::lookup_class(UNCATALOGUED_INTERNAL_CLASS).is_none());
         assert!(!eval_reflection_class_like_is_internal("EvalUserClass"));
     }
 }

@@ -1,0 +1,68 @@
+
+  bool(false)
+NULL
+NULL
+NULL
+bool(true)
+e.rewind e.valid 
+  bool(false)
+NULL
+NULL
+NULL
+bool(true)
+a.rewind a.valid a.current a.key 
+  a.valid a.current a.key bool(true)
+string(2) "a0"
+int(1)
+int(1)
+bool(false)
+a.valid a.valid 
+  a.valid a.current a.key bool(true)
+string(2) "a0"
+int(1)
+int(1)
+bool(false)
+e.rewind e.valid a.rewind a.valid a.current a.key a.valid a.current a.key 
+[a0=>1]a.valid a.next a.valid a.current a.key a.valid a.current a.key 
+[a1=>2]a.valid a.next a.valid b.rewind b.valid b.current b.key b.valid b.current b.key 
+[b0=>3]b.valid b.next b.valid 
+  bool(false)
+NULL
+NULL
+NULL
+bool(true)
+c.rewind c.valid c.current c.key 
+  c.valid c.current c.key bool(true)
+string(2) "c0"
+NULL
+int(3)
+bool(false)
+c.valid c.next c.valid c.current c.key c.valid c.next c.valid 
+  bool(false)
+NULL
+NULL
+NULL
+bool(true)
+d.rewind d.valid d.current d.key e.rewind e.valid a.rewind a.valid a.current a.key a.valid a.current a.key 
+[a0=>1@1]a.valid a.next a.valid a.current a.key a.valid a.current a.key 
+[a1=>2@1]a.valid a.next a.valid b.rewind b.valid b.current b.key b.valid b.current b.key 
+[b0=>3@2]b.valid b.valid b.valid b.next b.valid c.rewind c.valid c.current c.key c.valid c.current c.key 
+[c0=>NULL@3]c.valid c.next c.valid c.current c.key c.valid c.current c.key 
+[c1=>false@3]c.valid c.next c.valid d.rewind d.valid d.current d.key d.valid d.current d.key 
+[d0=>7@4]d.valid d.next d.valid f.rewind f.valid f.current f.key f.valid f.current f.key 
+[f0=>9@5]f.valid f.next f.valid ArrayIterator6same
+~a e.rewind e.valid b.rewind b.valid b.current b.key b.valid b.current b.key 
+[b0]b.valid b.next b.valid c.rewind c.valid c.current c.key c.valid c.current c.key 
+[c0]c.valid c.next c.valid c.current c.key c.valid c.current c.key 
+[c1]c.valid c.next c.valid d.rewind d.valid d.current d.key d.valid d.current d.key 
+[d0]d.valid d.next d.valid f.rewind f.valid f.current f.key f.valid f.current f.key 
+[f0]f.valid f.next f.valid 
+e.rewind e.valid b.rewind b.valid b.current b.key end
+~e ~b ~c ~d ~f 
+after
+0=>1 1=>2 x=>3 vcvcvcv
+1,2,3
+g=>1 h=>2 
+0
+bool(true)
+int(2)

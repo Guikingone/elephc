@@ -353,7 +353,7 @@ unsafe fn eval_dynamic_class_like_exists_inner(
     } else {
         (name_ptr, name_len)
     };
-    // The compiler's own helper classes (`__ElephcAppendIteratorArrayIterator`, ...) are not
+    // The compiler's own helper classes (named `__Elephc...`) are not
     // php-visible: the compiled-code answer is false for them, and so must this one be.
     if name_len >= 8
         && !name_ptr.is_null()

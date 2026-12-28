@@ -564,9 +564,9 @@ temporary file while preserving the current stream position.
 `GlobIterator` snapshots `glob()` matches and implements `Countable`.
 
 `AppendIterator` skips exhausted appended iterators and exposes the current
-storage key through `getIteratorIndex()`. Its `getArrayIterator()` result is a
-live `ArrayIterator` view: appending, keyed `offsetSet()`, and `offsetUnset()`
-through that view updates the owner. `MultipleIterator` supports PHP's
+storage key through `getIteratorIndex()`. The appended iterators live in the
+`ArrayIterator` that `getArrayIterator()` returns: appending, keyed `offsetSet()`,
+and `offsetUnset()` on it change what the owner iterates. `MultipleIterator` supports PHP's
 `MIT_NEED_ANY`, `MIT_NEED_ALL`, `MIT_KEYS_NUMERIC`, and `MIT_KEYS_ASSOC` flags.
 Re-attaching the same iterator updates its info instead of duplicating it. When
 associative-key mode is active, attaching an iterator with `null` info raises
