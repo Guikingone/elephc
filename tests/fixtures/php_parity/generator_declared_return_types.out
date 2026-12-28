@@ -1,0 +1,10 @@
+y iterable g
+z iterable g
+g Generator g
+t Traversable g
+i Iterator g
+n none g
+iterableiterable
+iterable
+iterable
+z:iterable g:Generator t:Traversable i:Iterator n: y:iterable 

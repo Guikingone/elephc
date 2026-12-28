@@ -967,7 +967,7 @@ pub(crate) struct LoweringContext<'m, 'f> {
     pub local_value_read_types: &'m crate::types::LocalValueReadTypes,
     /// Checker-authorized argument sites that may widen an ordinary local to boxed Mixed.
     pub boxed_reference_promotion_sites: &'m HashMap<(String, Span), HashSet<String>>,
-    pub first_class_builtin_call_types: &'m HashMap<Span, PhpType>,
+    pub first_class_builtin_call_types: &'m HashMap<Span, (String, PhpType)>,
     /// Which monomorphic instantiation each generic call site resolved to, keyed by the
     /// enclosing body's loop-storage scope and the call position.
     ///
@@ -1194,6 +1194,9 @@ pub(crate) struct LoweringContext<'m, 'f> {
     /// compound assignment or `++` desugars to) is the same expression, and php raises the
     /// write error for a non-object receiver before reading, so that read never warns.
     pub(crate) compound_self_read: Option<Expr>,
+    /// The `Class::${$name}` at the root of the `isset()`, `empty()` or `??` operand being
+    /// lowered: php reads it silently, so a name that selects no property answers null.
+    pub(crate) silent_static_root: Option<Expr>,
     /// Set while a DIRECT call (`f(...$a)`, `$o->m(...$a)`) builds its descriptor argument
     /// container: php makes an element landing on a by-reference parameter a reference to the
     /// source slot, which `call_user_func()` (values only) must not do.
@@ -1294,7 +1297,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         element_value_views: &'m crate::types::ElementValueViews,
         local_value_read_types: &'m crate::types::LocalValueReadTypes,
         boxed_reference_promotion_sites: &'m HashMap<(String, Span), HashSet<String>>,
-        first_class_builtin_call_types: &'m HashMap<Span, PhpType>,
+        first_class_builtin_call_types: &'m HashMap<Span, (String, PhpType)>,
         generic_call_sites: &'m HashMap<(String, Span), String>,
         doc_return_sites: &'m HashMap<(String, Span), PhpType>,
         doc_inline_sites: &'m HashMap<(String, Span), PhpType>,
@@ -1495,6 +1498,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             argument_guard_scopes: Vec::new(),
             write_operand_is_borrowed: false,
             compound_self_read: None,
+            silent_static_root: None,
             direct_by_ref_unpack: false,
             eval_barrier_active: false,
             body_contains_eval: false,
@@ -6880,8 +6884,10 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         if self.value_is_owning_builtin_temporary(value.value) {
             return true;
         }
-        if self.builder.value_defining_op(value.value) == Some(Op::LoadStaticProperty)
-            && self.builder.value_ownership(value.value) == Ownership::Owned
+        if matches!(
+            self.builder.value_defining_op(value.value),
+            Some(Op::LoadStaticProperty | Op::LoadDynamicStaticProperty | Op::ProbeDynamicStaticProperty)
+        ) && self.builder.value_ownership(value.value) == Ownership::Owned
         {
             return true;
         }

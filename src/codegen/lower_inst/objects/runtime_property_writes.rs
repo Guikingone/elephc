@@ -2964,6 +2964,20 @@ fn set_row_slot(ctx: &FunctionContext<'_>, slot: &PropertySlot) -> Result<Option
     Ok(Some(shared))
 }
 
+/// The key under which two slot rows share one store body.
+///
+/// Two slots stored boxed look alike by storage alone, yet a value is judged by the DECLARED type
+/// (`Exception::$file` converts an int to a string, `Exception::$line` keeps it).
+fn set_row_slot_kind_key(slot: &PropertySlot) -> String {
+    format!(
+        "slot|{:?}|{:?}|{}|{:?}",
+        slot.php_type,
+        slot.release_type(),
+        slot.is_declared,
+        slot.boxed_declared,
+    )
+}
+
 /// The smallest number of typed-receiver rows worth a table: a shorter ladder keeps its inline
 /// probes, which cost fewer instructions per write than a name hash and a search.
 const TYPED_MIN_ROW_ARMS: usize = 128;
@@ -3055,10 +3069,11 @@ fn typed_row_arm(
             body.offset = 0;
             Some(TypedRowArm {
                 group_key: format!(
-                    "slot|{:?}|{}|{}|{}|{}",
-                    shared.php_type, shared.offset, shared.is_declared, shared.class_name, shared.property
+                    "slot|{:?}|{:?}|{}|{}|{}|{}",
+                    shared.php_type, shared.boxed_declared, shared.offset, shared.is_declared, shared.class_name,
+                    shared.property
                 ),
-                kind_key: format!("slot|{:?}|{:?}|{}", shared.php_type, shared.release_type(), shared.is_declared),
+                kind_key: set_row_slot_kind_key(&shared),
                 descriptor,
                 record,
                 offset,
@@ -3341,7 +3356,7 @@ fn plan_set_rows(
                     (None, Some(ctx.data.add_words(words)))
                 };
                 (
-                    format!("slot|{:?}|{:?}|{}", slot.php_type, slot.release_type(), slot.is_declared),
+                    set_row_slot_kind_key(slot),
                     descriptor,
                     record,
                     slot.offset as u64,

@@ -1142,6 +1142,24 @@ fn retain_declarations_in(body: Program, out: &mut Program) {
             StmtKind::FunctionVariantGroup { .. } | StmtKind::FunctionVariantMark { .. } => {
                 out.push(stmt)
             }
+            // The event is what gives a class-like its activation cell, and the include table the
+            // file to raise it for. Without it an interface kept a cell nothing could raise:
+            // `interface_exists()` stayed false after the autoloader had included its file. It
+            // starts inactive, because only the preload script's own run (or an autoload)
+            // declares the name; php under a CLI SAPI leaves Symfony's script at its first `if`.
+            StmtKind::ClassLikeActivate { name, kind, source_path, .. }
+                if kind != crate::parser::ast::ClassLikeKind::Function =>
+            {
+                out.push(Stmt {
+                    kind: StmtKind::ClassLikeActivate {
+                        name,
+                        kind,
+                        source_path,
+                        starts_inactive: true,
+                    },
+                    ..stmt
+                });
+            }
             StmtKind::NamespaceBlock { body, .. }
             | StmtKind::Synthetic(body)
             | StmtKind::IncludeOnceGuard { body, .. } => retain_declarations_in(body, out),
@@ -1166,9 +1184,9 @@ fn retain_declarations_in(body: Program, out: &mut Program) {
                     .map(|(condition, body)| (condition, retain_declarations(body)))
                     .collect();
                 let else_body = else_body.map(retain_declarations);
-                let declares = !then_body.is_empty()
-                    || elseif_clauses.iter().any(|(_, body)| !body.is_empty())
-                    || else_body.as_ref().is_some_and(|body| !body.is_empty());
+                let declares = holds_a_declaration(&then_body)
+                    || elseif_clauses.iter().any(|(_, body)| holds_a_declaration(body))
+                    || else_body.as_ref().is_some_and(|body| holds_a_declaration(body));
                 if declares {
                     out.push(Stmt {
                         kind: StmtKind::If {
@@ -1184,6 +1202,12 @@ fn retain_declarations_in(body: Program, out: &mut Program) {
             _ => {}
         }
     }
+}
+
+/// Whether a retained list holds more than activation events, whose declarations the resolver
+/// may have hoisted out of the guard that held them.
+fn holds_a_declaration(body: &[Stmt]) -> bool {
+    body.iter().any(|stmt| !matches!(stmt.kind, StmtKind::ClassLikeActivate { .. }))
 }
 
 /// Whether a guard's condition can be evaluated without any statement the preload filter drops.
@@ -1283,6 +1307,9 @@ pub fn without_redeclarations(preloaded: Program, declared: &HashSet<String>) ->
             | StmtKind::ConstDecl { ref name, .. } => {
                 (!declared.contains(&declaration_key(name))).then_some(stmt)
             }
+            StmtKind::ClassLikeActivate { ref name, .. } => {
+                (!declared.contains(&declaration_key(name))).then_some(stmt)
+            }
             // The binding of a variant the entry already declares is the entry's own.
             StmtKind::FunctionVariantGroup { ref variants, .. } => {
                 (!variants.iter().all(|variant| declared.contains(&declaration_key(variant))))
@@ -1305,9 +1332,9 @@ pub fn without_redeclarations(preloaded: Program, declared: &HashSet<String>) ->
                     .map(|(condition, body)| (condition, without_redeclarations(body, declared)))
                     .collect();
                 let else_body = else_body.map(|body| without_redeclarations(body, declared));
-                let declares = !then_body.is_empty()
-                    || elseif_clauses.iter().any(|(_, body)| !body.is_empty())
-                    || else_body.as_ref().is_some_and(|body| !body.is_empty());
+                let declares = holds_a_declaration(&then_body)
+                    || elseif_clauses.iter().any(|(_, body)| holds_a_declaration(body))
+                    || else_body.as_ref().is_some_and(|body| holds_a_declaration(body));
                 stmt.kind = StmtKind::If {
                     condition,
                     then_body,

@@ -1,0 +1,69 @@
+string(12) "PDOException"
+int(14)
+string(49) "SQLSTATE[HY000] [14] unable to open database file"
+array(3) {
+  [0]=>
+  string(5) "HY000"
+  [1]=>
+  int(14)
+  [2]=>
+  string(28) "unable to open database file"
+}
+bool(true)
+string(12) "PDOException"
+int(0)
+string(21) "could not find driver"
+NULL
+bool(true)
+string(12) "PDOException"
+string(5) "HY000"
+string(60) "SQLSTATE[HY000]: General error: 1 near "selec": syntax error"
+array(3) {
+  [0]=>
+  string(5) "HY000"
+  [1]=>
+  int(1)
+  [2]=>
+  string(26) "near "selec": syntax error"
+}
+bool(true)
+string(12) "PDOException"
+int(0)
+string(30) "There is no active transaction"
+NULL
+bool(true)
+string(12) "PDOException"
+string(5) "HY000"
+string(60) "SQLSTATE[HY000]: General error: 25 column index out of range"
+array(3) {
+  [0]=>
+  string(5) "HY000"
+  [1]=>
+  int(25)
+  [2]=>
+  string(25) "column index out of range"
+}
+bool(true)
+string(12) "PDOException"
+string(5) "23000"
+string(81) "SQLSTATE[23000]: Integrity constraint violation: 19 UNIQUE constraint failed: u.a"
+array(3) {
+  [0]=>
+  string(5) "23000"
+  [1]=>
+  int(19)
+  [2]=>
+  string(29) "UNIQUE constraint failed: u.a"
+}
+bool(true)
+string(5) "42S02"
+bool(true)
+int(5)
+bool(true)
+NULL
+Exception::message Exception::file Exception::line PDOException::code PDOException::errorInfo 
+Exception::__construct Exception::__wakeup Exception::getMessage Exception::getCode Exception::getFile Exception::getLine Exception::getTrace Exception::getPrevious Exception::getTraceAsString Exception::__toString 
+Array
+(
+    [0] => errorInfo
+)

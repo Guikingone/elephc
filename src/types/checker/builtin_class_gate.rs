@@ -347,8 +347,8 @@ fn insert_with_ancestors(name: &str, wanted: &mut HashSet<String>) {
 /// `mixed` only for a program this answers true for.
 ///
 /// The scan is syntactic and conservative the other way round from the gates above: a write is
-/// `$this->code = <value>` inside a method of a class whose parent chain reaches a builtin
-/// Throwable, and it only counts when the value is not obviously an integer (an integer literal,
+/// `$this->code = <value>`, or `$error->code = <value>` as a static factory writes it, inside a
+/// method of a class whose parent chain reaches a builtin Throwable, and it only counts when the value is not obviously an integer (an integer literal,
 /// an `(int)` cast, or a parameter declared `int`). A write the scan cannot see (through a
 /// reference, a dynamic property name or a bound closure) keeps the integer-only behaviour.
 pub(crate) fn program_stores_non_int_throwable_code(program: &[Stmt]) -> bool {
@@ -405,10 +405,10 @@ pub(crate) fn program_stores_non_int_throwable_code(program: &[Stmt]) -> bool {
                 let crate::parser::ast::visit::Node::Stmt(inner) = node else {
                     return;
                 };
-                let StmtKind::PropertyAssign { object, property, value } = &inner.kind else {
+                let StmtKind::PropertyAssign { property, value, .. } = &inner.kind else {
                     return;
                 };
-                if property != "code" || !matches!(object.kind, ExprKind::This) {
+                if property != "code" {
                     return;
                 }
                 let obviously_int = match &value.kind {
@@ -918,6 +918,9 @@ mod tests {
         )));
         assert!(program_stores_non_int_throwable_code(&parse(
             "<?php class A extends Exception {} class B extends A { function f($v) { $this->code = $v; } }"
+        )));
+        assert!(program_stores_non_int_throwable_code(&parse(
+            "<?php class A extends Exception { static function of(string $c) { $e = new self(); $e->code = $c; return $e; } }"
         )));
         assert!(program_stores_non_int_throwable_code(&parse(
             "<?php class A extends Exception { protected $code = 'E'; }"

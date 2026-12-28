@@ -1931,6 +1931,9 @@ fn check_call_user_func_array_callback(
             return Ok(sig.return_type);
         }
     }
+    if let (ExprKind::Variable(var_name), Some(elems)) = (&args[0].kind, static_args.as_deref()) {
+        checker.file_string_callee_builtin_result(var_name, elems, span, env);
+    }
     if let ExprKind::StringLiteral(cb_name) = &args[0].kind {
         if super::names_language_construct(cb_name) {
             // Resolved, and refused, when it runs.
@@ -1959,7 +1962,7 @@ fn check_call_user_func_array_callback(
                 if let Some(ret_ty) = checker.check_builtin(&builtin_name, elems, span, env)? {
                     checker
                         .first_class_builtin_call_types
-                        .insert(span, ret_ty.clone());
+                        .insert(span, (builtin_name.clone(), ret_ty.clone()));
                     return Ok(ret_ty);
                 }
             }
@@ -2322,6 +2325,9 @@ fn check_call_user_func_callback(
             return Ok(ret_ty);
         }
     }
+    if let ExprKind::Variable(var_name) = &args[0].kind {
+        checker.file_string_callee_builtin_result(var_name, &args[1..], span, env);
+    }
     if let ExprKind::StringLiteral(cb_name) = &args[0].kind {
         if let Some(extern_name) = checker.canonical_extern_function_name_folded(cb_name) {
             let ret_ty =
@@ -2341,7 +2347,7 @@ fn check_call_user_func_callback(
                 // the runtime-opaque callee that must record nothing.
                 checker
                     .first_class_builtin_call_types
-                    .insert(span, ret_ty.clone());
+                    .insert(span, (builtin_name.clone(), ret_ty.clone()));
                 return Ok(ret_ty);
             }
         }

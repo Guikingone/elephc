@@ -1344,6 +1344,17 @@ fn coerce_weak_int_argument(
     ))
 }
 
+/// Whether the checker recorded `arg` as [`crate::types::ThrowAccessKind::BoundAtRunTime`].
+fn bound_at_run_time(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> bool {
+    !ctx.throw_access_sites.is_empty()
+        && matches!(
+            ctx.throw_access_sites
+                .get(&(ctx.loop_storage_scope.clone(), arg.span))
+                .map(|info| &info.kind),
+            Some(crate::types::ThrowAccessKind::BoundAtRunTime)
+        )
+}
+
 pub(crate) fn coerce_scalar_arg_to_param_storage(
     ctx: &mut LoweringContext<'_, '_>,
     sig: &FunctionSig,
@@ -1374,6 +1385,12 @@ fn coerce_scalar_arg_to_param_storage_at_call(
     // A `mixed` or `object|null` source is checked from a rooted copy first; the re-reading
     // guard below keeps the `Class|false` / `Class|null` unions it already covered.
     let by_reference = sig.ref_params.get(index).copied().unwrap_or(false);
+    // The checker left this binding to the check a `mixed` argument meets.
+    let value = if !by_reference && bound_at_run_time(ctx, arg) {
+        ctx.box_value_as_mixed(value, PhpType::Mixed, Some(arg.span))
+    } else {
+        value
+    };
     // A literal null at an internal method's non-nullable scalar parameter binds as the type's
     // zero after php's 8.1 deprecation, whatever the method (`new Exception(null)`).
     if !by_reference

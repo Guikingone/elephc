@@ -152,35 +152,21 @@ fn deprecated_since_85(php_version: PhpVersion) -> Vec<crate::parser::ast::Attri
     }
 }
 
-/// `__construct` — lifted out of `decl_class_pdoexception` so it builds in its own stack frame.
-fn pdoexception_construct() -> MethodBuilder {
-    method("__construct")
-        .param_default("message", TypeExpr::Str, e_str(""))
-        .param_default("code", TypeExpr::Int, e_int(0))
-        .param_default("previous", t_nullable(t_class("Throwable")), e_null())
-        .body(vec![
-            s_expr(e_parent_call(
-                "__construct",
-                vec![e_var("message"), e_var("code"), e_var("previous")],
-            )),
-            s_prop_assign(e_this(), "previous", e_var("previous")),
-        ])
-}
-
-/// `__elephcFromErrorInfo` — lifted out of `decl_class_pdoexception` so it builds in its own stack frame.
+/// `__elephc_from_error_info` — lifted out of `decl_class_pdoexception` so it builds in its own stack frame.
 fn pdoexception_elephcfromerrorinfo() -> MethodBuilder {
-    method("__elephcFromErrorInfo")
+    method("__elephc_from_error_info")
         .private()
         .static_()
         .param("message", TypeExpr::Str)
         .param_default("errorInfo", t_nullable(t_array()), e_null())
         .param_default("previous", t_nullable(t_class("Throwable")), e_null())
+        .param_default("connectionCode", TypeExpr::Int, e_int(0))
         .returns(t_class("PDOException"))
         .body(vec![
-            s_assign("_error", e_new("PDOException", vec![e_var("message"), e_int(0), e_var("previous")])),
+            s_assign("_error", e_new("PDOException", vec![e_var("message"), e_var("connectionCode"), e_var("previous")])),
             s_prop_assign(e_var("_error"), "errorInfo", e_var("errorInfo")),
             s_if(
-                e_call("is_array", vec![e_var("errorInfo")]),
+                e_binop(e_binop(e_var("connectionCode"), BinOp::StrictEq, e_int(0)), BinOp::And, e_call("is_array", vec![e_var("errorInfo")])),
                 vec![
                     s_if(
                         e_binop(e_call("count", vec![e_var("errorInfo")]), BinOp::Gt, e_int(0)),
@@ -189,23 +175,7 @@ fn pdoexception_elephcfromerrorinfo() -> MethodBuilder {
                             s_if(
                                 e_call("is_string", vec![e_var("_sqlState")]),
                                 vec![
-                                    s_prop_assign(e_var("_error"), "sqlStateCode", e_cast(CastType::String, e_var("_sqlState"))),
-                                ],
-                                vec![],
-                                None,
-                            ),
-                        ],
-                        vec![],
-                        None,
-                    ),
-                    s_if(
-                        e_binop(e_call("count", vec![e_var("errorInfo")]), BinOp::Gt, e_int(1)),
-                        vec![
-                            s_assign("_driverCode", e_index(e_var("errorInfo"), e_int(1))),
-                            s_if(
-                                e_call("is_int", vec![e_var("_driverCode")]),
-                                vec![
-                                    s_prop_assign(e_var("_error"), "code", e_cast(CastType::Int, e_var("_driverCode"))),
+                                    s_prop_assign(e_var("_error"), "code", e_var("_sqlState")),
                                 ],
                                 vec![],
                                 None,
@@ -221,25 +191,6 @@ fn pdoexception_elephcfromerrorinfo() -> MethodBuilder {
             s_return(e_var("_error")),
         ])
 }
-
-/// `getCode` — lifted out of `decl_class_pdoexception` so it builds in its own stack frame.
-fn pdoexception_getcode() -> MethodBuilder {
-    method("getCode")
-        .returns(t_union(vec![TypeExpr::Str, TypeExpr::Int]))
-        .body(vec![
-            s_if(
-                e_binop(e_this_prop("sqlStateCode"), BinOp::StrictNotEq, e_str("")),
-                vec![
-                    s_return(e_this_prop("sqlStateCode")),
-                ],
-                vec![],
-                None,
-            ),
-            s_return(e_this_prop("code")),
-        ])
-}
-
-
 
 /// `create` — lifted out of `decl_class_elephcpdosqliteblobstream` so it builds in its own stack frame.
 fn elephcpdosqliteblobstream_create() -> MethodBuilder {
@@ -915,7 +866,7 @@ fn pdo_fail() -> MethodBuilder {
             s_if(
                 e_binop(e_this_prop("errMode"), BinOp::Eq, e_int(2)),
                 vec![
-                    s_throw(e_static_call("PDOException", "__elephcFromErrorInfo", vec![e_var("_full"), e_var("_errorInfo")])),
+                    s_throw(e_static_call("PDOException", "__elephc_from_error_info", vec![e_var("_full"), e_var("_errorInfo")])),
                 ],
                 vec![],
                 None,
@@ -1002,7 +953,7 @@ fn pdo_failcode() -> MethodBuilder {
             s_if(
                 e_binop(e_this_prop("errMode"), BinOp::Eq, e_int(2)),
                 vec![
-                    s_throw(e_static_call("PDOException", "__elephcFromErrorInfo", vec![e_var("_full"), e_array(vec![e_var("sqlstate"), e_int(0)])])),
+                    s_throw(e_static_call("PDOException", "__elephc_from_error_info", vec![e_var("_full"), e_array(vec![e_var("sqlstate"), e_int(0)])])),
                 ],
                 vec![],
                 None,
@@ -3209,7 +3160,7 @@ fn pdostatement_fail() -> MethodBuilder {
             s_if(
                 e_binop(e_this_prop("errMode"), BinOp::Eq, e_int(2)),
                 vec![
-                    s_throw(e_static_call("PDOException", "__elephcFromErrorInfo", vec![e_var("_full"), e_var("_errorInfo")])),
+                    s_throw(e_static_call("PDOException", "__elephc_from_error_info", vec![e_var("_full"), e_var("_errorInfo")])),
                 ],
                 vec![],
                 None,
@@ -3238,7 +3189,7 @@ fn pdostatement_failcode() -> MethodBuilder {
             s_if(
                 e_binop(e_this_prop("errMode"), BinOp::Eq, e_int(2)),
                 vec![
-                    s_throw(e_static_call("PDOException", "__elephcFromErrorInfo", vec![e_var("_full"), e_array(vec![e_var("sqlstate"), e_int(0)])])),
+                    s_throw(e_static_call("PDOException", "__elephc_from_error_info", vec![e_var("_full"), e_array(vec![e_var("sqlstate"), e_int(0)])])),
                 ],
                 vec![],
                 None,
@@ -10265,12 +10216,9 @@ fn decl_fn_elephc_pdo_impl_error_message() -> Stmt {
 fn decl_class_pdoexception() -> Stmt {
     class("PDOException")
         .extends("RuntimeException")
+        .protected_untyped_prop("code", Some(e_int(0)))
         .prop("errorInfo", t_nullable(t_array()), Some(e_null()))
-        .private_prop("sqlStateCode", TypeExpr::Str, Some(e_str("")))
-        .prop("previous", t_nullable(t_class("Throwable")), Some(e_null()))
-        .method(pdoexception_construct())
         .method(pdoexception_elephcfromerrorinfo())
-.method(pdoexception_getcode())
         .build()
 }
 
@@ -10865,7 +10813,7 @@ fn decl_class_pdo(php_version: PhpVersion, drivers: OptionalDrivers) -> Stmt {
                     s_if(
                         e_binop(e_call("str_starts_with", vec![e_var("_dsn"), e_str("sqlsrv:")]), BinOp::And, e_this_prop("persistent")),
                         vec![
-                            s_throw(e_static_call("PDOException", "__elephcFromErrorInfo", vec![e_str("SQLSTATE[IMSSP]: An unsupported attribute was designated on the PDO object."), e_array(vec![e_str("IMSSP"), e_neg(e_int(38)), e_str("An unsupported attribute was designated on the PDO object.")])])),
+                            s_throw(e_static_call("PDOException", "__elephc_from_error_info", vec![e_str("SQLSTATE[IMSSP]: An unsupported attribute was designated on the PDO object."), e_array(vec![e_str("IMSSP"), e_neg(e_int(38)), e_str("An unsupported attribute was designated on the PDO object.")])])),
                         ],
                         vec![],
                         None,
@@ -10873,7 +10821,7 @@ fn decl_class_pdo(php_version: PhpVersion, drivers: OptionalDrivers) -> Stmt {
                     s_if(
                         e_binop(e_call("str_starts_with", vec![e_var("_dsn"), e_str("sqlsrv:")]), BinOp::And, e_call("isset", vec![e_index(e_this_prop("attributes"), e_int(0))])),
                         vec![
-                            s_throw(e_static_call("PDOException", "__elephcFromErrorInfo", vec![e_str("SQLSTATE[IMSSP]: An unsupported attribute was designated on the PDO object."), e_array(vec![e_str("IMSSP"), e_neg(e_int(38)), e_str("An unsupported attribute was designated on the PDO object.")])])),
+                            s_throw(e_static_call("PDOException", "__elephc_from_error_info", vec![e_str("SQLSTATE[IMSSP]: An unsupported attribute was designated on the PDO object."), e_array(vec![e_str("IMSSP"), e_neg(e_int(38)), e_str("An unsupported attribute was designated on the PDO object.")])])),
                         ],
                         vec![],
                         None,
@@ -11107,7 +11055,8 @@ fn decl_class_pdo(php_version: PhpVersion, drivers: OptionalDrivers) -> Stmt {
                                 None,
                             ),
                             s_assign("_nativeInfo", e_ternary(e_binop(e_var("_nativeCode"), BinOp::Eq, e_int(0)), e_null(), e_var("_nativeCode"))),
-                            s_throw(e_static_call("PDOException", "__elephcFromErrorInfo", vec![e_binop(e_binop(e_binop(e_str("SQLSTATE["), BinOp::Concat, e_var("_sqlstate")), BinOp::Concat, e_str("]: ")), BinOp::Concat, e_var("_openMsg")), e_array(vec![e_var("_sqlstate"), e_var("_nativeInfo"), e_var("_openMsg")])])),
+                            s_assign("_openLabel", e_ternary(e_binop(e_var("_nativeCode"), BinOp::Eq, e_int(0)), e_str("]: "), e_binop(e_binop(e_str("] ["), BinOp::Concat, e_var("_nativeCode")), BinOp::Concat, e_str("] ")))),
+                            s_throw(e_static_call("PDOException", "__elephc_from_error_info", vec![e_binop(e_binop(e_binop(e_str("SQLSTATE["), BinOp::Concat, e_var("_sqlstate")), BinOp::Concat, e_var("_openLabel")), BinOp::Concat, e_var("_openMsg")), e_array(vec![e_var("_sqlstate"), e_var("_nativeInfo"), e_var("_openMsg")]), e_null(), e_var("_nativeCode")])),
                         ],
                         vec![],
                         None,
@@ -11190,7 +11139,7 @@ fn decl_class_pdo(php_version: PhpVersion, drivers: OptionalDrivers) -> Stmt {
                                 s_if(
                                     e_call("isset", vec![e_index(e_this_prop("attributes"), e_var("_sqlsrvStatementOnlyAttribute"))]),
                                     vec![
-                                        s_throw(e_static_call("PDOException", "__elephcFromErrorInfo", vec![e_str("SQLSTATE[IMSSP]: The given attribute is only supported on the PDOStatement object."), e_array(vec![e_str("IMSSP"), e_neg(e_int(39)), e_str("The given attribute is only supported on the PDOStatement object.")])])),
+                                        s_throw(e_static_call("PDOException", "__elephc_from_error_info", vec![e_str("SQLSTATE[IMSSP]: The given attribute is only supported on the PDOStatement object."), e_array(vec![e_str("IMSSP"), e_neg(e_int(39)), e_str("The given attribute is only supported on the PDOStatement object.")])])),
                                     ],
                                     vec![],
                                     None,
@@ -11210,7 +11159,7 @@ fn decl_class_pdo(php_version: PhpVersion, drivers: OptionalDrivers) -> Stmt {
                                 s_if(
                                     e_binop(e_call("elephc_pdo_odbc_set_attribute", vec![e_this_prop("conn"), e_var("_sqlsrvAttribute"), e_var("_sqlsrvValue")]), BinOp::StrictNotEq, e_int(1)),
                                     vec![
-                                        s_throw(e_static_call("PDOException", "__elephcFromErrorInfo", vec![e_str("SQLSTATE[IMSSP]: An invalid attribute was designated on the PDO object."), e_array(vec![e_str("IMSSP"), e_int(0), e_str("An invalid attribute was designated on the PDO object.")])])),
+                                        s_throw(e_static_call("PDOException", "__elephc_from_error_info", vec![e_str("SQLSTATE[IMSSP]: An invalid attribute was designated on the PDO object."), e_array(vec![e_str("IMSSP"), e_int(0), e_str("An invalid attribute was designated on the PDO object.")])])),
                                     ],
                                     vec![],
                                     None,

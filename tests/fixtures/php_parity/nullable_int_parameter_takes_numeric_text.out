@@ -1,0 +1,4 @@
+int(12)
+int(12)
+int(12)
+n1(): Argument #1 ($q) must be of type ?int, string given

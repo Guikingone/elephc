@@ -175,6 +175,9 @@ impl Checker {
         else {
             return;
         };
+        if self.is_native_throwable_payload_property(class, property) {
+            return;
+        }
         self.reference_property_promotions
             .insert((class.to_string(), property.to_string()));
         for info in self.classes.values_mut() {

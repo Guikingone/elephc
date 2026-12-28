@@ -426,6 +426,9 @@ pub(super) fn reflection_return_type_metadata(sig: &FunctionSig) -> Option<Refle
     if !sig.declared_return {
         return None;
     }
+    if let Some(written) = &sig.decl_site.written_return {
+        return reflection_declared_type_metadata(written);
+    }
     match &sig.return_type {
         PhpType::Void => Some(ReflectionParameterTypeMetadata::Named(
             reflection_builtin_named_type("void", false),

@@ -783,6 +783,11 @@ impl AppendLowerer {
             ExprKind::StaticPropertyAccess { receiver, property } => {
                 Stmt::new(StmtKind::StaticPropertyArrayPush { receiver, property, value }, self.span)
             }
+            ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+                Stmt::new(StmtKind::DynamicStaticPropertyWrite {
+                    receiver, property, index: None, append: true, value,
+                }, self.span)
+            }
             ExprKind::ArrayAccess { .. } => {
                 crate::syntax::parser::stmt::lower_nested_append_assignment(base, value, self.span)?
             }

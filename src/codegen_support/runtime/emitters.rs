@@ -340,6 +340,8 @@ pub(crate) fn emit_runtime(emitter: &mut Emitter, features: RuntimeFeatures) {
         system::emit_rt_class_exists(emitter);
         system::emit_rt_trait_exists(emitter);
     }
+    system::emit_classlike_raise(emitter);
+    system::emit_declared_names(emitter);
     // The eval bridge forwards interface_exists() to the shared runtime
     // helper so request-local interface declarations participate in lookup.
     // A program can use that bridge without statically requiring class

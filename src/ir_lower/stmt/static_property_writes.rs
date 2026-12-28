@@ -921,40 +921,52 @@ pub(super) fn lower_dynamic_static_property_write(
     span: Span,
 ) {
     let name = lower_expr(ctx, property);
-    let name = coerce_to_string_at_span(ctx, name, Some(property.span)).value;
-    let common_ty = dynamic_static_property_common_type(ctx, receiver);
+    let name = coerce_to_string_at_span(ctx, name, Some(property.span));
+    // A name converted or computed for this write lives until the last store has matched it.
+    let pins = crate::ir_lower::expr::pin_in_flight_owners(ctx, &[name.value], span);
+    write_dynamic_static_property(ctx, receiver, name.value, index, append, value, span);
+    crate::ir_lower::expr::unpin_in_flight_owners(ctx, pins, span);
+    if ctx.value_is_owning_temporary(name) {
+        crate::ir_lower::ownership::release_if_owned(ctx, name, Some(span));
+    }
+}
 
+/// Performs the write once its property name is a string value the caller keeps alive.
+fn write_dynamic_static_property(
+    ctx: &mut LoweringContext<'_, '_>,
+    receiver: &StaticReceiver,
+    name: crate::ir::ValueId,
+    index: Option<&Expr>,
+    append: bool,
+    value: &Expr,
+    span: Span,
+) {
     if append {
         let value = lower_expr(ctx, value);
-        if let Some(array_ty) = common_ty.clone().filter(is_indexed_array_type) {
-            let array = load_dynamic_static_property_as(ctx, receiver, name, array_ty, span);
-            ctx.emit_void(
-                Op::ArrayPush,
-                vec![array.value, value.value],
-                None,
-                Op::ArrayPush.default_effects(),
-                Some(span),
-            );
-            store_dynamic_static_property(ctx, receiver, name, array.value, span);
-            return;
-        }
-        let array_ty = common_ty
-            .filter(|ty| type_satisfies_array_access_for_ir(ctx, ty))
-            .unwrap_or(PhpType::Mixed);
-        let array = load_dynamic_static_property_as(ctx, receiver, name, array_ty, span);
+        let mut pins = crate::ir_lower::expr::pin_in_flight_owners(ctx, &[value.value], span);
+        let array = separate_dynamic_static_property(ctx, receiver, name, span);
+        pins.extend(crate::ir_lower::expr::pin_in_flight_owners(ctx, &[array.value], span));
         ctx.emit_void(
-            Op::RuntimeCall,
+            Op::MixedArrayAppend,
             vec![array.value, value.value],
             None,
-            effects_lookup::runtime_effects(),
+            Op::MixedArrayAppend.default_effects(),
             Some(span),
         );
+        crate::ir_lower::expr::unpin_in_flight_owners(ctx, pins, span);
+        crate::ir_lower::ownership::release_if_owned(ctx, array, Some(span));
+        // The boxed append takes a call's string over; only a copied one is still ours.
+        if ctx.builder.value_php_type(value.value).codegen_repr() == PhpType::Str {
+            super::array_write_core::release_string_copied_into_box(ctx, value, span);
+        } else if ctx.value_is_owning_temporary(value) {
+            crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+        }
         return;
     }
 
     if let Some(index) = index {
         lower_dynamic_static_array_element_set(
-            ctx, receiver, name, common_ty, index, value, span,
+            ctx, receiver, name, index, value, span,
         );
         return;
     }
@@ -974,10 +986,17 @@ pub(super) fn lower_dynamic_static_property_write(
     } else {
         source
     };
-    // The slot is chosen at run time, so the store takes its own reference only when it does for
-    // EVERY candidate slot; otherwise the value moves in and a borrowed source is acquired first,
-    // exactly like the named write.
+    // The slot is chosen at run time. A boxed value is lent to the store, which keeps its own
+    // reference or converted copy; a throwing guard still finds the pinned owner to retire.
     let value_ty = ctx.builder.value_php_type(source.value);
+    if value_ty.codegen_repr() == PhpType::Mixed {
+        lend_boxed_dynamic_static(ctx, receiver, name, source, span);
+        if ctx.value_is_owning_temporary(source) {
+            crate::ir_lower::ownership::release_if_owned(ctx, source, Some(span));
+        }
+        return;
+    }
+    // Any other value has the type every candidate slot stores.
     let independent = static_receiver_class_name(ctx, receiver)
         .and_then(|class_name| ctx.classes.get(class_name.as_str()))
         .is_some_and(|class_info| {
@@ -993,36 +1012,21 @@ pub(super) fn lower_dynamic_static_property_write(
 }
 
 /// Lowers an indexed write through a runtime static-property name.
+///
+/// The checker boxed every untyped static of the class (`referenced_static_widening`), so the
+/// element is written into the cell the selected slot owns.
 fn lower_dynamic_static_array_element_set(
     ctx: &mut LoweringContext<'_, '_>,
     receiver: &StaticReceiver,
     name: crate::ir::ValueId,
-    common_ty: Option<PhpType>,
     index: &Expr,
     value: &Expr,
     span: Span,
 ) {
-    let index = lower_expr(ctx, index);
-    let value = lower_expr(ctx, value);
-    if let Some(array_ty) = common_ty.clone().filter(is_indexed_array_type) {
-        let element_array_ty = array_ty.clone();
-        let array = load_dynamic_static_property_as(ctx, receiver, name, array_ty, span);
-        let value = coerce_indexed_array_set_value(ctx, &element_array_ty, value, Some(span));
-        ctx.emit_void(
-            Op::ArraySet,
-            vec![array.value, index.value, value.value],
-            None,
-            Op::ArraySet.default_effects(),
-            Some(span),
-        );
-        store_dynamic_static_property(ctx, receiver, name, array.value, span);
-        return;
-    }
-
-    let array_ty = common_ty
-        .filter(|ty| type_satisfies_array_access_for_ir(ctx, ty))
-        .unwrap_or(PhpType::Mixed);
-    let array = load_dynamic_static_property_as(ctx, receiver, name, array_ty, span);
+    let (index, value, mut pins) = array_write_core::lower_write_key_and_value(ctx, index, value);
+    pins.extend(crate::ir_lower::expr::pin_in_flight_owners(ctx, &[value.value], span));
+    let array = separate_dynamic_static_property(ctx, receiver, name, span);
+    pins.extend(crate::ir_lower::expr::pin_in_flight_owners(ctx, &[array.value], span));
     ctx.emit_void(
         Op::RuntimeCall,
         vec![array.value, index.value, value.value],
@@ -1030,9 +1034,64 @@ fn lower_dynamic_static_array_element_set(
         effects_lookup::runtime_effects(),
         Some(span),
     );
+    crate::ir_lower::expr::unpin_in_flight_owners(ctx, pins, span);
+    crate::ir_lower::ownership::release_if_owned(ctx, array, Some(span));
+    release_persisted_string_operand(ctx, index, span);
+    if ctx.value_is_owning_temporary(value) {
+        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+    }
+}
+
+/// Gives the runtime-named static slot an independent boxed cell and returns it with an owner of
+/// the caller's, so an element write reaches the property and leaves every earlier copy of its
+/// value alone. A concrete slot holds a copy: the caller's owner then keeps the cell alive until
+/// the write has refused it.
+pub(super) fn separate_dynamic_static_property(
+    ctx: &mut LoweringContext<'_, '_>,
+    receiver: &StaticReceiver,
+    name: crate::ir::ValueId,
+    span: Span,
+) -> LoweredValue {
+    let previous = load_dynamic_static_property_as(ctx, receiver, name, PhpType::Mixed, span);
+    let separated = ctx.emit_value(
+        Op::MixedClone,
+        vec![previous.value],
+        None,
+        PhpType::Mixed,
+        Op::MixedClone.default_effects(),
+        Some(span),
+    );
+    crate::ir_lower::ownership::release_if_owned(ctx, previous, Some(span));
+    lend_boxed_dynamic_static(ctx, receiver, name, separated, span);
+    separated
+}
+
+/// Lends a boxed value to a runtime-named static store. The slot keeps its own reference or
+/// converted copy, and the caller still owns `source`; a throwing guard retires it.
+fn lend_boxed_dynamic_static(
+    ctx: &mut LoweringContext<'_, '_>,
+    receiver: &StaticReceiver,
+    name: crate::ir::ValueId,
+    source: LoweredValue,
+    span: Span,
+) {
+    let pins = crate::ir_lower::expr::pin_in_flight_owners(ctx, &[source.value], span);
+    let borrowed = ctx.emit_value(
+        Op::Borrow,
+        vec![source.value],
+        None,
+        PhpType::Mixed,
+        Op::Borrow.default_effects(),
+        Some(span),
+    );
+    ctx.builder.set_value_ownership(borrowed.value, Ownership::Borrowed);
+    store_dynamic_static_property(ctx, receiver, name, borrowed.value, span);
+    crate::ir_lower::expr::unpin_in_flight_owners(ctx, pins, span);
 }
 
 /// Loads a runtime-named static property using a precomputed string value.
+///
+/// A boxed result owns its cell (`Op::LoadDynamicStaticProperty`), whichever slot the name picks.
 fn load_dynamic_static_property_as(
     ctx: &mut LoweringContext<'_, '_>,
     receiver: &StaticReceiver,
@@ -1040,16 +1099,28 @@ fn load_dynamic_static_property_as(
     php_type: PhpType,
     span: Span,
 ) -> LoweredValue {
+    emit_dynamic_static_read(ctx, Op::LoadDynamicStaticProperty, receiver, name, php_type, span)
+}
+
+/// Emits a read (`Op::LoadDynamicStaticProperty`) or a silent probe
+/// (`Op::ProbeDynamicStaticProperty`) of the static property a string value names.
+pub(crate) fn emit_dynamic_static_read(
+    ctx: &mut LoweringContext<'_, '_>,
+    op: Op,
+    receiver: &StaticReceiver,
+    name: crate::ir::ValueId,
+    php_type: PhpType,
+    span: Span,
+) -> LoweredValue {
     let class_name = dynamic_static_property_label(ctx, receiver);
     let data = ctx.intern_string(&class_name);
-    ctx.emit_value(
-        Op::LoadDynamicStaticProperty,
-        vec![name],
-        Some(Immediate::Data(data)),
-        php_type,
-        Op::LoadDynamicStaticProperty.default_effects(),
-        Some(span),
-    )
+    let boxed = php_type.codegen_repr() == PhpType::Mixed;
+    let effects = op.default_effects();
+    let value = ctx.emit_value(op, vec![name], Some(Immediate::Data(data)), php_type, effects, Some(span));
+    if boxed {
+        ctx.builder.set_value_ownership(value.value, Ownership::Owned);
+    }
+    value
 }
 
 /// Stores through a runtime static-property name using a precomputed string value.
@@ -1070,25 +1141,6 @@ fn store_dynamic_static_property(
         Op::StoreDynamicStaticProperty.default_effects(),
         Some(span),
     );
-}
-
-/// Returns the common codegen representation of a class's static properties.
-fn dynamic_static_property_common_type(
-    ctx: &LoweringContext<'_, '_>,
-    receiver: &StaticReceiver,
-) -> Option<PhpType> {
-    let class_name = static_receiver_class_name(ctx, receiver)?;
-    let class_info = ctx.classes.get(class_name.as_str())?;
-    let mut types = class_info
-        .static_properties
-        .iter()
-        .map(|(_, ty)| normalize_value_php_type(ty.codegen_repr()));
-    let first = types.next()?;
-    if types.all(|ty| ty == first) {
-        Some(first)
-    } else {
-        Some(PhpType::Mixed)
-    }
 }
 
 /// Publishes a detached boxed PHP array before a static-property element mutation.

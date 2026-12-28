@@ -51,6 +51,8 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction(&format!("cbz x0, {}", immutable));                      // names without an event use immutable metadata
     emitter.instruction("ldr x0, [x0, #16]");                                   // load request-active cell address
     emitter.instruction("ldr x0, [x0]");                                        // read activation state
+    emitter.instruction("cmp x0, #0");                                          // has the interface been declared?
+    emitter.instruction("cset x0, ne");                                         // any raised state means declared
     emitter.instruction("b L_rt_interface_exists_release");                     // give the lowered copy back before returning
 
     // -- search the interface registry --
@@ -103,6 +105,9 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction(&format!("je {}", immutable));                           // names without an event use immutable metadata
     emitter.instruction("mov rax, [rax + 16]");                                 // load request-active cell address
     emitter.instruction("mov rax, [rax]");                                      // read activation state
+    emitter.instruction("test rax, rax");                                       // has the interface been declared?
+    emitter.instruction("setne al");                                            // any raised state means declared
+    emitter.instruction("movzx eax, al");                                       // widen the boolean byte into the result register
     emitter.instruction("jmp L_rt_interface_exists_release_x");                 // give the lowered copy back before returning
 
     // -- search the interface registry --

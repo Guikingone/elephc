@@ -56,16 +56,22 @@ pub(crate) fn lower_array_map(ctx: &mut FunctionContext<'_>, inst: &Instruction)
         source_ty,
         PhpType::Array(ref value) if value.codegen_repr() == PhpType::Mixed
     );
+    // The list helpers pass an element in integer registers, so a list of floats takes the
+    // boxed path as well.
+    let float_list = matches!(
+        source_ty,
+        PhpType::Array(ref value) if value.codegen_repr() == PhpType::Float
+    );
     // A hash whose values `__rt_hash_map` cannot hand to the callback directly (arrays, objects,
     // floats: `array_map('array_keys', $mappedClasses)` in Symfony's `AttributeMetadataPass`)
     // is normalized to the same owned Mixed-valued hash a gradual source gets.
     let boxed_value_hash = matches!(&source_ty, PhpType::AssocArray { .. })
         && hash_map_source_value_type(&source_ty).is_err();
     let normalize_source_to_hash =
-        gradual_source || runtime_promotable_mixed_array || boxed_value_hash;
+        gradual_source || runtime_promotable_mixed_array || boxed_value_hash || float_list;
     let (elem_ty, target) = if boxed_source {
         (PhpType::Mixed, ArrayMapTarget::Boxed)
-    } else if gradual_source || runtime_promotable_mixed_array || boxed_value_hash {
+    } else if normalize_source_to_hash {
         (PhpType::Mixed, ArrayMapTarget::Hash)
     } else if matches!(source_ty, PhpType::AssocArray { .. }) {
         (

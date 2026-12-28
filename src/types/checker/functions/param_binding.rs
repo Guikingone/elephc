@@ -583,6 +583,7 @@ impl Checker {
                 if self.defer_definite_param_mismatch(expected, actual, arg, context, by_ref)
                     || self.defer_runtime_int_coercion(expected, actual, arg, context, by_ref)
                     || self.collector_binds_scalar(expected, actual, arg, context, by_ref)
+                    || self.bind_at_run_time(expected, actual, arg, by_ref)
                 {
                     Ok(())
                 } else {
@@ -754,10 +755,74 @@ impl Checker {
             Some(
                 crate::types::ThrowAccessKind::CallArgumentType { .. }
                     | crate::types::ThrowAccessKind::CallArgumentIntCoercion { .. }
+                    | crate::types::ThrowAccessKind::BoundAtRunTime
             )
         ) {
             self.throw_access_sites.remove(&key);
         }
+    }
+
+    /// Leaves the binding of `arg` to the check a `mixed` argument meets when the call runs, and
+    /// returns whether it did.
+    ///
+    /// php compiles `(function (int $x) {})([1])`, `call_user_func('need', [1])` and a string at a
+    /// `?int` parameter, then converts the value or throws. Only parameter types that check covers
+    /// qualify, and only values a box can hold.
+    pub(crate) fn bind_at_run_time(
+        &mut self,
+        expected: &PhpType,
+        actual: &PhpType,
+        arg: &Expr,
+        by_ref: bool,
+    ) -> bool {
+        fn checked(ty: &PhpType) -> bool {
+            match ty {
+                PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::False | PhpType::Str
+                | PhpType::Void | PhpType::Object(_) | PhpType::Iterable | PhpType::Callable
+                | PhpType::DeclaredCallable => true,
+                PhpType::Array(element) => element.codegen_repr() == PhpType::Mixed,
+                PhpType::AssocArray { key, value } => {
+                    key.codegen_repr() == PhpType::Mixed && value.codegen_repr() == PhpType::Mixed
+                }
+                PhpType::Union(members) => members.iter().all(checked),
+                _ => false,
+            }
+        }
+        fn boxable(ty: &PhpType) -> bool {
+            match ty {
+                PhpType::Union(members) => members.iter().all(boxable),
+                PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::False | PhpType::Str
+                | PhpType::Void | PhpType::Object(_) | PhpType::Array(_)
+                | PhpType::AssocArray { .. } | PhpType::Callable | PhpType::Mixed => true,
+                _ => false,
+            }
+        }
+        if by_ref || !checked(expected) || !boxable(actual) {
+            return false;
+        }
+        // The engine hands its callback an element, not an argument the source wrote: the
+        // callable invoker binds the element by the callback's signature.
+        if self.internal_callback_binding {
+            return true;
+        }
+        if !arg.span.identifies_a_node()
+            || matches!(arg.kind, ExprKind::Spread(_))
+            || self.argument_is_provisional_recursive_call(arg)
+        {
+            return false;
+        }
+        self.binding_type_error_sites.insert(arg.span);
+        self.record_scalar_guard_arg_site(arg.span);
+        crate::types::checker::record_throw_access_site(
+            &mut self.throw_access_sites,
+            self.current_loop_storage_scope.clone(),
+            arg.span,
+            crate::types::ThrowAccessInfo {
+                span: arg.span,
+                kind: crate::types::ThrowAccessKind::BoundAtRunTime,
+            },
+        );
+        true
     }
 
     /// Records `arg` as a definite binding failure to throw at run time and returns whether it

@@ -535,22 +535,34 @@ fn emit_source_activate(module: &Module, emitter: &mut Emitter, data: &mut DataS
 }
 
 /// Every class-like activation event belonging to a source the autoload pass pre-included, as
-/// (canonical source path, activation cell symbol), deduplicated.
+/// (canonical source path, activation cell symbol), deduplicated, each file's cells in the order
+/// php declares them.
 pub(super) fn preincluded_interface_activation_cells(module: &Module) -> Vec<(std::path::PathBuf, String)> {
     let Some(catalog) = module.source_catalog() else { return Vec::new() };
-    let mut cells = std::collections::BTreeSet::new();
+    let mut cells: std::collections::BTreeMap<std::path::PathBuf, [Vec<String>; 2]> = Default::default();
     for event in crate::codegen::classlike_activation::activation_events(module).iter() {
         let Some(unit) = catalog.get(event.source) else { continue };
         if !module.preincluded_sources.contains(&unit.canonical_path) {
             continue;
         }
-        for cell in crate::codegen::classlike_activation::activation_closure_cells(
+        // php compiles the whole file before it binds any of its classes, so the file's own
+        // declarations are listed before the ancestors their binding loads.
+        let [own, ancestors] = cells.entry(unit.canonical_path.clone()).or_default();
+        own.push(crate::names::classlike_activation_symbol(event.kind, &event.name));
+        ancestors.extend(crate::codegen::classlike_activation::activation_closure_cells(
             module, event.kind, &event.name,
-        ) {
-            cells.insert((unit.canonical_path.clone(), cell));
+        ));
+    }
+    let mut ordered = Vec::new();
+    for (path, [own, ancestors]) in cells {
+        let mut seen = std::collections::HashSet::new();
+        for cell in own.into_iter().chain(ancestors) {
+            if seen.insert(cell.clone()) {
+                ordered.push((path.clone(), cell));
+            }
         }
     }
-    cells.into_iter().collect()
+    ordered
 }
 
 /// Emits the load-state table for classes the build without the interpreter carries only to answer a probe.

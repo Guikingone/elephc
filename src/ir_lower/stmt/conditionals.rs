@@ -695,6 +695,12 @@ fn join_arm_types(
         if arm_types.windows(2).all(|pair| pair[0] == pair[1]) {
             continue;
         }
+        if arm_types.iter().all(|ty| matches!(ty, PhpType::Object(_))) {
+            if let Some(class) = object_class_arm_join(ctx, &name, &arm_types) {
+                joined.insert(name, class);
+            }
+            continue;
+        }
         if containers == ContainerJoin::KeepFirst
             && arm_types
                 .iter()
@@ -815,6 +821,48 @@ fn join_arm_types(
     (joined, edge_boxed)
 }
 
+/// Joins arms that leave one local as objects of different classes: the class every arm is.
+///
+/// The arms share one object pointer, so nothing converts; what must not survive the merge is
+/// the class one arm alone proves. `if (!$e instanceof FatalError) { … } else { … }` narrows the
+/// `else` arm only, and keeping that arm's class made every later `$e instanceof FatalError` of
+/// the function true. Classes with no common ancestor join at the class of the slot, boxed when
+/// the slot is; `None` means nothing better than the resumed arm's fact is known.
+fn object_class_arm_join(
+    ctx: &LoweringContext<'_, '_>,
+    name: &str,
+    arm_types: &[PhpType],
+) -> Option<PhpType> {
+    let classes: Vec<&str> = arm_types
+        .iter()
+        .map(|ty| match ty {
+            PhpType::Object(class) => class.as_str(),
+            _ => "",
+        })
+        .collect();
+    if classes.contains(&"") {
+        return Some(PhpType::Object(String::new()));
+    }
+    let mut common = Some(classes[0].to_string());
+    for class in &classes[1..] {
+        common = common.and_then(|joined| crate::ir_lower::expr::common_object_class(ctx, &joined, class));
+    }
+    if let Some(class) = common {
+        return Some(PhpType::Object(class));
+    }
+    let slot = ctx.local_slots.get(name).copied()?;
+    match ctx.builder.local_php_type(slot).codegen_repr() {
+        PhpType::Mixed => Some(PhpType::Mixed),
+        PhpType::Object(slot_class)
+            if slot_class.is_empty()
+                || classes.iter().all(|class| crate::ir_lower::expr::object_class_is_a(ctx, class, &slot_class)) =>
+        {
+            Some(PhpType::Object(slot_class))
+        }
+        _ => None,
+    }
+}
+
 /// Joins packed-list and hash arms that share one value layout into a hash of that layout.
 ///
 /// A list is a hash keyed `0..n-1`, so `if ($c) { asort($a); }` leaves an int-keyed hash on
@@ -911,8 +959,8 @@ enum ScalarDivergenceJoin {
 /// a zero pointer, so neither can tell the arms apart after the merge. Those are boxed on each
 /// merge edge, which widens the slot to `Mixed` through the ordinary retaining store.
 ///
-/// Arms that agree on the representation KIND (two object classes, say) keep the previous
-/// behaviour: their storage is one shape and their difference is a class fact, not a value loss.
+/// Arms that agree on the representation KIND keep the resumed arm's fact: their storage is one
+/// shape (two object classes were joined by `object_class_arm_join` before this question).
 /// So do locals whose storage is not an ordinary frame slot (reference-bound, program-global,
 /// static) and locals some arm leaves uninitialized, which have no single slot value to box.
 fn scalar_divergence_join(

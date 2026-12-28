@@ -1612,7 +1612,7 @@ fn emit_dynamic_exit(ctx: &mut FunctionContext<'_>) {
         (Platform::MacOS, Arch::AArch64) | (Platform::Linux, Arch::AArch64) => {
             ctx.emitter.instruction("mov x19, x0");                             // stash the exit code in a callee-saved register (this path never returns)
             // php unwinds the frames `exit()` abandons, so their objects are destroyed first.
-            crate::codegen_support::runtime::emit_unwind_to_main(ctx.emitter);
+            crate::codegen_support::runtime::emit_unwind_for_exit(ctx.emitter);
             abi::emit_shutdown_functions_call(ctx.emitter, false);
             ctx.emitter.instruction("bl __rt_ob_flush_all");                    // drain still-active output buffers to stdout, as at the end of the script
             ctx.emitter.instruction("bl __rt_shutdown_destruct");               // php destructs every live object on exit() too
@@ -1629,7 +1629,7 @@ fn emit_dynamic_exit(ctx: &mut FunctionContext<'_>) {
             ctx.emitter.instruction("mov rbx, rax");                            // stash the exit code in a callee-saved register (this path never returns)
             ctx.emitter.instruction("and rsp, -16");                            // realign the stack for the flush call (this path never returns)
             // php unwinds the frames `exit()` abandons, so their objects are destroyed first.
-            crate::codegen_support::runtime::emit_unwind_to_main(ctx.emitter);
+            crate::codegen_support::runtime::emit_unwind_for_exit(ctx.emitter);
             abi::emit_shutdown_functions_call(ctx.emitter, false);
             ctx.emitter.instruction("call __rt_ob_flush_all");                  // drain still-active output buffers to stdout, as at the end of the script
             ctx.emitter.instruction("call __rt_shutdown_destruct");             // php destructs every live object on exit() too

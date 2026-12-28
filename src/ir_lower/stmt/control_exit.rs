@@ -889,6 +889,12 @@ pub(super) fn acquire_borrowed_return_value(
         };
         source = operand;
     }
+    // A boxed runtime-named static read already owns the cell it answers.
+    if ctx.builder.value_defining_op(source) == Some(Op::LoadDynamicStaticProperty)
+        && ctx.builder.value_ownership(source) == Ownership::Owned
+    {
+        return value;
+    }
     // The relabelled value may itself be an owning load -- a frame local whose reference the
     // return moves out (the epilogue then skips that slot, `return_cleanup_skip_slot`).
     // Acquiring it as well left one reference nobody drops: `$r = []; foreach (...) { if (...)

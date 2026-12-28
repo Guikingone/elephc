@@ -1288,7 +1288,7 @@ fn validate_opcode_rules(
         | ThrowNamedParameterOverwrite | PtrCheckNonnull => {
             check_count(inst_id, inst, 1, "1")
         }
-        LoadDynamicStaticProperty => {
+        LoadDynamicStaticProperty | ProbeDynamicStaticProperty => {
             check_count(inst_id, inst, 1, "1")?;
             check_operand_type(function, inst_id, inst, 0, IrType::Str, "Str")
         }

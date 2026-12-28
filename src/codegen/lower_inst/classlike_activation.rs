@@ -59,11 +59,9 @@ pub(super) fn lower_classlike_activate(
         ctx.module, *kind, name,
     );
     if autoloaded {
-        let value = abi::temp_int_reg(ctx.emitter.target);
-        abi::emit_load_int_immediate(ctx.emitter, value, 1);
         for cell in &closure {
             ctx.data.add_comm(cell.clone(), 8);
-            abi::emit_store_reg_to_symbol(ctx.emitter, value, cell, 0);
+            crate::codegen::classlike_activation::emit_raise_cell(ctx.emitter, cell);
         }
         return Ok(());
     }
@@ -99,28 +97,44 @@ pub(super) fn lower_classlike_activate(
                 ctx.emitter.instruction(&format!("jne {}", done));              // already declared: the failed early bind is silent
             }
         }
-        abi::emit_load_int_immediate(ctx.emitter, value, 2);
+        crate::codegen::classlike_activation::emit_raise_cell(ctx.emitter, &cell);
+        abi::emit_load_symbol_to_reg(ctx.emitter, value, &cell, 0);
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => ctx.emitter.instruction(&format!("add {0}, {0}, #1", value)), // from state 1 to 2, keeping its rank
+            Arch::X86_64 => ctx.emitter.instruction(&format!("add {}, 1", value)), // from state 1 to 2, keeping its rank
+        }
         abi::emit_store_reg_to_symbol(ctx.emitter, value, &cell, 0);
         ctx.emitter.label(&active);
         ctx.emitter.label(&done);
         return Ok(());
     }
+    // The state is the low byte; the declaration's rank sits above it.
+    let clear = ctx.next_label("classlike_activate_clear");
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
-            ctx.emitter.instruction(&format!("cmp {}, #{}", value, PRELOADED_DECLARATION)); // did `opcache.preload` declare it?
+            ctx.emitter.instruction(&format!("cbz {}, {}", value, clear));      // nothing declared the name yet
+            ctx.emitter.instruction(&format!("and x11, {}, #0xff", value));     // the state without the rank
+            ctx.emitter.instruction(&format!("cmp x11, #{}", PRELOADED_DECLARATION)); // did `opcache.preload` declare it?
             ctx.emitter.instruction(&format!("b.eq {}", done));                 // then this include declares nothing
-            ctx.emitter.instruction(&format!("cmp {}, #1", value));             // a cell at 1 was raised by a completed declaration
+            ctx.emitter.instruction("cmp x11, #1");                             // a cell at 1 was raised by a completed declaration
             ctx.emitter.instruction(&format!("b.eq {}", active));               // so this is a redeclaration
+            ctx.emitter.instruction(&format!("sub {0}, {0}, #1", value));       // bound early: from state 2 to 1, keeping its rank
         }
         Arch::X86_64 => {
-            ctx.emitter.instruction(&format!("cmp {}, {}", value, PRELOADED_DECLARATION)); // did `opcache.preload` declare it?
+            ctx.emitter.instruction(&format!("test {0}, {0}", value));          // is the name already declared?
+            ctx.emitter.instruction(&format!("je {}", clear));                  // nothing declared it yet
+            ctx.emitter.instruction("movzx r11d, r10b");                        // the state without the rank
+            ctx.emitter.instruction(&format!("cmp r11, {}", PRELOADED_DECLARATION)); // did `opcache.preload` declare it?
             ctx.emitter.instruction(&format!("je {}", done));                   // then this include declares nothing
-            ctx.emitter.instruction(&format!("cmp {}, 1", value));              // a cell at 1 was raised by a completed declaration
+            ctx.emitter.instruction("cmp r11, 1");                              // a cell at 1 was raised by a completed declaration
             ctx.emitter.instruction(&format!("je {}", active));                 // so this is a redeclaration
+            ctx.emitter.instruction(&format!("sub {}, 1", value));              // bound early: from state 2 to 1, keeping its rank
         }
     }
-    abi::emit_load_int_immediate(ctx.emitter, value, 1);
     abi::emit_store_reg_to_symbol(ctx.emitter, value, &cell, 0);
+    abi::emit_jump(ctx.emitter, &done);
+    ctx.emitter.label(&clear);
+    crate::codegen::classlike_activation::emit_raise_cell(ctx.emitter, &cell);
     abi::emit_jump(ctx.emitter, &done);
 
     ctx.emitter.label(&active);

@@ -133,7 +133,10 @@ fn trait_method_reflection_sig(method: &ClassMethod) -> FunctionSig {
     if method.variadic.is_some() {
         ref_params.push(method.variadic_by_ref);
     }
-    callable_wrapper_sig(&FunctionSig { decl_site: crate::types::DeclSite::of(method.span),
+    callable_wrapper_sig(&FunctionSig { decl_site: crate::types::DeclSite::of(method.span).returning(
+            method.return_type.as_ref(),
+            crate::types::checker::yield_validation::body_contains_yield(&method.body),
+        ),
         params,
         param_type_exprs: method
             .params

@@ -235,6 +235,9 @@ pub(in crate::types::checker) fn widen_property_for_element_reference(
     let Some(slot) = info.visible_property_index(property) else {
         return Ok(false);
     };
+    if checker.is_native_throwable_payload_property(&access_class, property) {
+        return Ok(false);
+    }
     let declared = info.declared_properties.contains(property);
     let widenable = !declared || info.properties[slot].1.codegen_repr() == PhpType::Mixed;
     // A scalar-typed property is widened too (`private int $cursor`, which Symfony's

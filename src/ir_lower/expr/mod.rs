@@ -133,7 +133,7 @@ mod indexed_array_literals;
 mod int_keyed_hash_adapters;
 pub(in crate::ir_lower) use indexed_array_literals::box_tagged_scalar_element;
 mod object_element_join;
-pub(crate) use object_element_join::{merge_ir_literal_element_type, object_class_is_a};
+pub(crate) use object_element_join::{common_object_class, merge_ir_literal_element_type, object_class_is_a};
 mod array_cast_source;
 mod assoc_array_literals;
 mod match_expr;
@@ -1131,7 +1131,8 @@ fn static_callable_builtin_result_type(
     let checked = if span.line != 0 {
         ctx.first_class_builtin_call_types
             .get(&span)
-            .map(|checked| normalize_value_php_type(checked.clone()))
+            .filter(|(builtin, _)| *builtin == php_symbol_key(name.trim_start_matches('\\')))
+            .map(|(_, checked)| normalize_value_php_type(checked.clone()))
     } else {
         None
     };

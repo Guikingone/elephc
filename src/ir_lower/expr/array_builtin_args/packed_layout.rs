@@ -225,7 +225,7 @@ pub(super) fn reindex_usort_receiver_after_arguments(
 pub(super) fn checked_call_result(ctx: &LoweringContext<'_, '_>) -> Option<PhpType> {
     let span = ctx.call_site_span?;
     ctx.builtin_call_type_at(span)
-        .or_else(|| ctx.first_class_builtin_call_types.get(&span))
+        .or_else(|| ctx.first_class_builtin_call_types.get(&span).map(|(_, checked)| checked))
         .cloned()
 }
 

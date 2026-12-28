@@ -396,6 +396,8 @@ fn store_open_failure(dsn: &str, message: &str) {
         {
             (String::new(), 0)
         }
+    } else if dsn.starts_with("sqlite:") {
+        sqlite::open_diagnostic()
     } else {
         (String::new(), 0)
     };

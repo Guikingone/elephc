@@ -197,6 +197,16 @@ pub fn sqlite_sqlstate(rc: c_int) -> &'static str {
     }
 }
 
+thread_local! {
+    /// SQLite's extended result code for this thread's last failed open.
+    static OPEN_ERROR_CODE: Cell<i64> = const { Cell::new(0) };
+}
+
+/// SQLSTATE and native code of this thread's last failed open.
+pub(crate) fn open_diagnostic() -> (String, i64) {
+    ("HY000".to_string(), OPEN_ERROR_CODE.with(Cell::get))
+}
+
 impl SqliteConn {
     /// Opens the SQLite database at `path` (the DSN body after `sqlite:`),
     /// returning the connection or an error message.
@@ -212,6 +222,7 @@ impl SqliteConn {
     pub fn open(path: &str, open_flags: i64) -> Result<SqliteConn, String> {
         assert_sqlite_threadsafe();
         let Ok(c_path) = CString::new(path) else {
+            OPEN_ERROR_CODE.with(|code| code.set(0));
             return Err("invalid database path".to_string());
         };
         let mut db: *mut ffi::sqlite3 = ptr::null_mut();
@@ -225,6 +236,7 @@ impl SqliteConn {
         }
         let rc = unsafe { ffi::sqlite3_open_v2(c_path.as_ptr(), &mut db, flags, ptr::null()) };
         if rc != ffi::SQLITE_OK {
+            OPEN_ERROR_CODE.with(|code| code.set(i64::from(rc)));
             let msg = if db.is_null() {
                 "unable to allocate database handle".to_string()
             } else {

@@ -200,7 +200,7 @@ pub(super) fn lower_store_static_property(
                 emit_branch_if_class_id_matches(ctx, class_id_reg, branch.class_id, &label);
                 labels.push((label, branch));
             }
-            load_guarded_static_store_value(ctx, value, &slot, strict, !release_previous)?;
+            load_guarded_static_store_value(ctx, value, &slot, strict, !release_previous, false)?;
             emit_direct_store_static_property_result(ctx, inst, &slot, release_previous, transfer_owner)?;
             abi::emit_jump(ctx.emitter, &done);
             for (label, branch) in labels {
@@ -210,7 +210,7 @@ pub(super) fn lower_store_static_property(
                     continue;
                 }
                 let branch_slot = branch_static_property_slot(ctx, &slot, branch);
-                load_guarded_static_store_value(ctx, value, &branch_slot, strict, !release_previous)?;
+                load_guarded_static_store_value(ctx, value, &branch_slot, strict, !release_previous, false)?;
                 emit_direct_store_static_property_result(ctx, inst, &branch_slot, release_previous, transfer_owner)?;
                 abi::emit_jump(ctx.emitter, &done);
             }
@@ -221,7 +221,7 @@ pub(super) fn lower_store_static_property(
             return Ok(());
         }
     }
-    load_guarded_static_store_value(ctx, value, &slot, strict, !release_previous)?;
+    load_guarded_static_store_value(ctx, value, &slot, strict, !release_previous, false)?;
     if slot.late_bound && !slot.branches.is_empty() {
         let class_id_reg = class_id_work_reg(ctx.emitter);
         if emit_called_class_id_to_reg(ctx, class_id_reg)? {
@@ -263,13 +263,15 @@ fn declares_int(declared: &PhpType) -> bool {
 /// in the result registers.
 ///
 /// A boxed value stored into a DECLARED slot meets php's typed-property rules (convert, or throw
-/// `TypeError`) in the shared out-of-line guard the instance stores use.
+/// `TypeError`) in the shared out-of-line guard the instance stores use. `retain_box` keeps the
+/// caller's own reference to a boxed value the slot adopts as it is.
 fn load_guarded_static_store_value(
     ctx: &mut FunctionContext<'_>,
     value: ValueId,
     slot: &StaticPropertySlot,
     strict: bool,
     slot_already_owns: bool,
+    retain_box: bool,
 ) -> Result<()> {
     let done_label = if slot.is_declared
         && matches!(ctx.value_php_type(value)?.codegen_repr(), PhpType::Mixed)
@@ -291,6 +293,9 @@ fn load_guarded_static_store_value(
         );
     let materialize_ty = if boxed_declared { &slot.declared_type } else { &slot.php_type };
     load_static_property_store_value_to_result(ctx, value, materialize_ty, slot_already_owns)?;
+    if retain_box && materialize_ty.codegen_repr() == PhpType::Mixed {
+        abi::emit_incref_if_refcounted(ctx.emitter, &PhpType::Mixed);
+    }
     if let Some(done_label) = done_label {
         ctx.emitter.label(&done_label);
     }
@@ -317,7 +322,7 @@ pub(super) fn lower_load_dynamic_static_property(
     inst: &Instruction,
 ) -> Result<()> {
     let result_ty = inst.result_php_type.codegen_repr();
-    dispatch_dynamic_static_property(ctx, inst, |ctx, slot| {
+    dispatch_dynamic_static_property(ctx, inst, false, |ctx, slot| {
         if result_ty != PhpType::Mixed && slot.php_type.codegen_repr() != result_ty {
             return Err(CodegenIrError::unsupported(format!(
                 "{} with candidate {}::${} PHP type {:?} and result PHP type {:?}",
@@ -329,12 +334,52 @@ pub(super) fn lower_load_dynamic_static_property(
             )));
         }
         emit_direct_load_static_property_result(ctx, slot);
-        if result_ty == PhpType::Mixed && slot.php_type.codegen_repr() != PhpType::Mixed {
-            emit_box_current_value_as_mixed(ctx.emitter, &slot.php_type.codegen_repr());
+        if result_ty == PhpType::Mixed {
+            own_dynamic_static_result(ctx, slot);
         }
         Ok(())
     })?;
     store_if_result(ctx, inst)
+}
+
+/// Lowers a runtime-named static-property read inside a silent probe: a name that selects no
+/// readable, initialized slot answers a boxed null.
+pub(super) fn lower_probe_dynamic_static_property(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    dispatch_dynamic_static_property(ctx, inst, true, |ctx, slot| {
+        if !slot.is_declared {
+            emit_direct_load_static_property_result(ctx, slot);
+            own_dynamic_static_result(ctx, slot);
+            return Ok(());
+        }
+        let unset = ctx.next_label("dyn_static_probe_unset");
+        let done = ctx.next_label("dyn_static_probe_done");
+        emit_static_property_initialized_bool(ctx, slot);
+        let answer = abi::int_result_reg(ctx.emitter);
+        abi::emit_branch_if_int_result_zero(ctx.emitter, &unset);
+        emit_direct_load_static_property_result(ctx, slot);
+        own_dynamic_static_result(ctx, slot);
+        abi::emit_jump(ctx.emitter, &done);
+        ctx.emitter.label(&unset);
+        abi::emit_load_int_immediate(ctx.emitter, answer, 0);
+        emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Void);
+        ctx.emitter.label(&done);
+        Ok(())
+    })?;
+    store_if_result(ctx, inst)
+}
+
+/// Makes the loaded slot value a boxed result with an owner of its own: a slot that holds a box
+/// lends it, so it is retained; a concrete slot is boxed, which already makes a new owner.
+fn own_dynamic_static_result(ctx: &mut FunctionContext<'_>, slot: &StaticPropertySlot) {
+    let ty = slot.php_type.codegen_repr();
+    if ty == PhpType::Mixed {
+        abi::emit_incref_if_refcounted(ctx.emitter, &PhpType::Mixed);
+    } else {
+        emit_box_current_value_as_mixed(ctx.emitter, &ty);
+    }
 }
 
 /// Lowers a runtime-named static-property write through a candidate compare chain.
@@ -344,19 +389,22 @@ pub(super) fn lower_store_dynamic_static_property(
 ) -> Result<()> {
     let value = expect_operand(inst, 1)?;
     let value_ty = ctx.value_php_type(value)?;
-    let release_previous = !value_is_same_dynamic_static_property_load(ctx, value, inst)?;
+    // A boxed value stays the caller's whichever slot the name picks: a boxed slot takes its own
+    // reference and a concrete one unboxes a copy, so the previous value is always released.
+    let boxed = value_ty.codegen_repr() == PhpType::Mixed;
+    let release_previous = boxed || !value_is_same_dynamic_static_property_load(ctx, value, inst)?;
     let class_name = resolve_static_property_receiver(
         ctx,
         static_property_label(ctx, inst)?.trim_start_matches('\\'),
         inst,
     )?;
     let strict = assignment_is_strict(ctx, inst, 2);
-    dispatch_dynamic_static_property(ctx, inst, |ctx, slot| {
+    dispatch_dynamic_static_property(ctx, inst, false, |ctx, slot| {
         if ensure_static_property_value_supported(slot, &value_ty, inst).is_err() {
             emit_dynamic_static_property_type_mismatch_fatal(ctx, &class_name, &slot.property);
             return Ok(());
         }
-        load_guarded_static_store_value(ctx, value, slot, strict, !release_previous)?;
+        load_guarded_static_store_value(ctx, value, slot, strict, !release_previous, boxed)?;
         // A runtime-named store has no frame slot recorded for an in-flight owner to move through.
         emit_direct_store_static_property_result(ctx, inst, slot, release_previous, None)?;
         Ok(())
@@ -386,9 +434,13 @@ fn emit_dynamic_static_property_type_mismatch_fatal(
 }
 
 /// Emits the shared runtime-name dispatch scaffolding for static-property reads and writes.
+///
+/// A `silent` dispatch answers a boxed null for a name that selects no slot, or one the scope
+/// cannot see, where the others throw.
 fn dispatch_dynamic_static_property<F>(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
+    silent: bool,
     mut per_slot: F,
 ) -> Result<()>
 where
@@ -440,6 +492,10 @@ where
             .cloned()
             .unwrap_or(Visibility::Public);
         if !static_property_is_visible(ctx, &slot.declaring_class, &visibility) {
+            if silent {
+                abi::emit_jump(ctx.emitter, &miss_label);
+                continue;
+            }
             let word = if visibility == Visibility::Private { "private" } else { "protected" };
             abi::emit_release_temporary_stack(ctx.emitter, 16);
             super::exceptions::emit_error(
@@ -486,7 +542,14 @@ where
     }
 
     ctx.emitter.label(&miss_label);
-    emit_undeclared_dynamic_static_property_error(ctx, &class_name);
+    if silent {
+        abi::emit_release_temporary_stack(ctx.emitter, 16);
+        let result = abi::int_result_reg(ctx.emitter);
+        abi::emit_load_int_immediate(ctx.emitter, result, 0);
+        emit_box_current_value_as_mixed(ctx.emitter, &PhpType::Void);
+    } else {
+        emit_undeclared_dynamic_static_property_error(ctx, &class_name);
+    }
     ctx.emitter.label(&done_label);
     Ok(())
 }

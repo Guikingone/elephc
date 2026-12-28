@@ -106,7 +106,8 @@ fn lower_ordinary_assignment_expr(
                 // A property (named, static or runtime-named) steps a string, a null or a boxed capture through the kernel
                 // below; only an int or a float takes this plain `old ± 1` path.
                 if (super::ordinary_property_incdec::numeric_operand(ctx, old)
-                    || (!matches!(target.kind, ExprKind::PropertyAccess { .. } | ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicPropertyAccess { .. })
+                    || (!matches!(target.kind, ExprKind::PropertyAccess { .. } | ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicPropertyAccess { .. }
+                | ExprKind::DynamicStaticPropertyAccess { .. })
                         && super::ordinary_property_incdec::scalar_operand(ctx, old)))
                     && (result_target.is_some()
                         || super::ordinary_property_incdec::plain_prefix_readback(ctx, target)) {
@@ -153,7 +154,8 @@ fn lower_ordinary_assignment_expr(
         // The captured step of a property `++`/`--` runs php's kernel when `old` may hold a string,
         // a null or anything boxed; an int or a float took the plain `old ± 1` fast path above.
         if let (Some((operation, old)), StmtKind::Assign { name, .. }) = (incdec, &stmt.kind) {
-            let is_property = matches!(target.kind, ExprKind::PropertyAccess { .. } | ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicPropertyAccess { .. });
+            let is_property = matches!(target.kind, ExprKind::PropertyAccess { .. } | ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicPropertyAccess { .. }
+                | ExprKind::DynamicStaticPropertyAccess { .. });
             let applies = position + 1 == prelude.len() && is_property
                 && super::ordinary_property_incdec::kernel_step_applies(ctx, old);
             // The kernel result feeds the write directly, like the numeric `old ± 1` above, when
@@ -757,6 +759,15 @@ pub(super) fn non_local_assignment_stmt_kind(target: &Expr, value: &Expr) -> Opt
                     value: value.clone(),
                 })
             }
+            ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+                Some(StmtKind::DynamicStaticPropertyWrite {
+                    receiver: receiver.clone(),
+                    property: property.clone(),
+                    index: Some((**index).clone()),
+                    append: false,
+                    value: value.clone(),
+                })
+            }
             _ => Some(StmtKind::NestedArrayAssign {
                 target: target.clone(),
                 value: value.clone(),
@@ -771,6 +782,15 @@ pub(super) fn non_local_assignment_stmt_kind(target: &Expr, value: &Expr) -> Opt
             Some(StmtKind::StaticPropertyAssign {
                 receiver: receiver.clone(),
                 property: property.clone(),
+                value: value.clone(),
+            })
+        }
+        ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+            Some(StmtKind::DynamicStaticPropertyWrite {
+                receiver: receiver.clone(),
+                property: property.clone(),
+                index: None,
+                append: false,
                 value: value.clone(),
             })
         }

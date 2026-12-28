@@ -3001,7 +3001,7 @@ impl Checker {
     /// Allows compiler-generated PDO methods to construct exceptions with private driver state.
     fn can_access_pdo_exception_internal_factory(&self, class_name: &str, method: &str) -> bool {
         class_name == "PDOException"
-            && php_symbol_key(method) == "__elephcfromerrorinfo"
+            && php_symbol_key(method) == "__elephc_from_error_info"
             && matches!(self.current_class.as_deref(), Some("PDO" | "PDOStatement"))
     }
 

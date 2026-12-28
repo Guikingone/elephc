@@ -1130,8 +1130,51 @@ pub(crate) fn lower_get_declared_names(
 ) -> Result<()> {
     super::ensure_arg_count(inst, name, 0)?;
     let names = declared_names(ctx, name)?;
-    emit_string_array(ctx, &names)?;
+    emit_declared_names(ctx, name, &names);
     store_if_result(ctx, inst)
+}
+
+/// Lists `names` as php's class table holds them: what is declared from the start, then what an
+/// include or the autoloader declared so far, in that order. A name nothing declared yet is left
+/// out. Each table row is {name, length, activation cell or 0} (`__rt_declared_names`).
+fn emit_declared_names(ctx: &mut FunctionContext<'_>, builtin: &str, names: &[String]) {
+    use crate::codegen::data_section::DataWord;
+    use crate::parser::ast::ClassLikeKind;
+    let kinds: &[ClassLikeKind] = match builtin {
+        "get_declared_classes" => &[ClassLikeKind::Class, ClassLikeKind::Enum],
+        "get_declared_interfaces" => &[ClassLikeKind::Interface],
+        _ => &[ClassLikeKind::Trait],
+    };
+    let mut words = Vec::with_capacity(names.len() * crate::codegen_support::runtime::DECLARED_NAME_ROW / 8);
+    for name in names {
+        let folded = name.trim_start_matches('\\').to_ascii_lowercase();
+        // A class carried only to answer existence probes has its own load flag: its activation
+        // event may have run where the splice landed, before php loads it.
+        let cell = if ctx.module.deferred_class_loads.contains(&folded) {
+            Some(crate::codegen::source_units::deferred_class_symbol(&folded))
+        } else {
+            kinds.iter().find_map(|kind| {
+                crate::codegen::classlike_activation::activation_cell(ctx.module, *kind, name)
+            })
+        };
+        let (label, length) = ctx.data.add_string(name.as_bytes());
+        words.extend([
+            DataWord::Symbol(label),
+            DataWord::U64(length as u64),
+            match cell {
+                Some(cell) => DataWord::Symbol(ctx.data.add_comm(cell, 8)),
+                None => DataWord::U64(0),
+            },
+        ]);
+    }
+    let table = if words.is_empty() { ctx.data.add_words(vec![DataWord::U64(0)]) } else { ctx.data.add_words(words) };
+    let (rows, count) = (
+        abi::int_arg_reg_name(ctx.emitter.target, 0),
+        abi::int_arg_reg_name(ctx.emitter.target, 1),
+    );
+    abi::emit_symbol_address(ctx.emitter, rows, &table);
+    abi::emit_load_int_immediate(ctx.emitter, count, names.len() as i64);
+    abi::emit_call_label(ctx.emitter, "__rt_declared_names");
 }
 
 /// Lowers `get_loaded_extensions($zend_extensions)` as a string array.

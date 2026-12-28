@@ -432,6 +432,8 @@ pub(crate) struct Checker {
     pub next_callable_array_target_version: u64,
     /// Tracks first-class callable targets assigned to variables, keyed by variable name.
     pub first_class_callable_targets: HashMap<String, CallableTarget>,
+    /// Builtin named by the string literal last assigned to a local, keyed by scope and local.
+    pub string_builtin_callees: HashMap<(String, String), String>,
     /// Tracks `ReflectionClass` locals whose reflected class is statically known.
     pub reflection_class_targets: HashMap<String, String>,
     /// Interface definitions collected during the first pass, keyed by canonical name.
@@ -965,8 +967,9 @@ pub(crate) struct Checker {
     /// Lowering resolves `$f` statically and would otherwise read the outer call's `Mixed` as
     /// the inner builtin's result — the exact span collision that made a `bool`-returning
     /// builtin's raw result get dereferenced as a pointer. Only a span whose callee the checker
-    /// itself resolved gets an entry here.
-    pub first_class_builtin_call_types: HashMap<Span, PhpType>,
+    /// itself resolved gets an entry here. The builtin's lowercase name is filed with the type,
+    /// so a site whose string callee the checker tracked differently is not misread.
+    pub first_class_builtin_call_types: HashMap<Span, (String, PhpType)>,
     /// Fixed-point storage contracts keyed by function-like scope and loop span.
     pub loop_storage_types: crate::types::LoopStorageTypes,
     /// The loop spans `loop_storage_types` holds for each scope, so a re-walk clears its scope

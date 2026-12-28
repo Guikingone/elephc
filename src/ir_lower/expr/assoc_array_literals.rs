@@ -701,12 +701,10 @@ fn assoc_array_literal_value_type_for_ir_unboxed(
         .unwrap_or(PhpType::Mixed),
         // `A::$name` names its static property at run time: same unknown storage.
         ExprKind::DynamicStaticPropertyAccess { .. } => PhpType::Mixed,
-        // A static buffer or pointer slot holds a raw word the syntactic `int` would cast.
-        ExprKind::StaticPropertyAccess { receiver, property } => {
-            static_property_word_type(ctx, receiver, property, value)
-                .map(ir_array_storage_type)
-                .unwrap_or_else(|| ir_array_storage_type(infer_expr_type_syntactic(value)))
-        }
+        // The slot's own type stamps the element, as in an indexed literal.
+        ExprKind::StaticPropertyAccess { receiver, property } => materializable_array_element_type(
+            static_property_result_type(ctx, receiver, property, value),
+        ),
         // A call through a runtime callable (`$f()`, `($arr[0])()`) has no syntactic return
         // type: `infer_expr_type_syntactic` answers `Int` for it, which would stamp the
         // literal with an integer element and cast away (or release) the returned string or

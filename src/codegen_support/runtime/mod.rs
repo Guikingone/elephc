@@ -103,7 +103,7 @@ pub(crate) fn curl_abi_slots() -> &'static [(&'static str, &'static str)] {
 /// `codegen::lower_inst::exceptions` that report their own synthesized errors without ever
 /// reaching `__rt_report_uncaught_exception`.
 pub(crate) use exceptions::UNCAUGHT_EXIT_STATUS;
-pub(crate) use exceptions::{emit_publish_engine_site, emit_unwind_to_main};
+pub(crate) use exceptions::{emit_publish_engine_site, emit_unwind_for_exit};
 pub(crate) use exceptions::emit_creation_line_load;
 pub(crate) use exceptions::emit_internal_reader_mark;
 /// Invokes unary cleanup while accumulating destructor exceptions in the caller's frame slot.
@@ -148,6 +148,7 @@ pub(crate) use arrays::HashMapResultKind;
 pub(crate) use arrays::heap_live_bases::emit_reset as emit_heap_live_bases_reset;
 /// The call-stack overflow guard's shared symbol name. Codegen's prologue check and the
 /// runtime emitter must name the same `.comm` word or the guard silently never fires.
+pub(crate) use system::{DECLARED_COUNT_SYMBOL, DECLARED_NAME_ROW};
 pub(crate) use system::STACK_LIMIT_SYMBOL;
 /// The tick list's head, tail and counter words, which the `--web` exit landing forgets.
 pub(crate) use system::TICK_WORDS;

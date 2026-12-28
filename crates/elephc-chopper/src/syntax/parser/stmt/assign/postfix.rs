@@ -1041,11 +1041,29 @@ pub fn assignment_target_store_stmt(
                     value,
                 })
             }
+            ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+                Ok(StmtKind::DynamicStaticPropertyWrite {
+                    receiver,
+                    property,
+                    index: Some(*index),
+                    append: false,
+                    value,
+                })
+            }
             _ => Ok(StmtKind::NestedArrayAssign {
                 target: Expr::new(ExprKind::ArrayAccess { array, index }, span),
                 value,
             }),
         },
+        ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+            Ok(StmtKind::DynamicStaticPropertyWrite {
+                receiver,
+                property,
+                index: None,
+                append: false,
+                value,
+            })
+        }
         ExprKind::DynamicPropertyAccess { object, property } => {
             Ok(dynamic_property_store(*object, *property, value, span))
         }
@@ -1138,7 +1156,10 @@ pub(in crate::syntax::parser::stmt) fn try_parse_scoped_postfix_incdec(
         return Err(CompileError::new(span, "Invalid increment target"));
     }
 
-    if !matches!(lhs_expr.kind, ExprKind::StaticPropertyAccess { .. }) {
+    if !matches!(
+        lhs_expr.kind,
+        ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicStaticPropertyAccess { .. }
+    ) {
         return Ok(None);
     }
 
@@ -1511,7 +1532,10 @@ fn storage_receiver_root(target: &Expr) -> bool {
     match &target.kind {
         ExprKind::PropertyAccess { object, .. } | ExprKind::DynamicPropertyAccess { object, .. } => storage_receiver_root(object),
         ExprKind::ArrayAccess { array, .. } => storage_receiver_root(array),
-        ExprKind::Variable(_) | ExprKind::This | ExprKind::StaticPropertyAccess { .. } => true,
+        ExprKind::Variable(_)
+        | ExprKind::This
+        | ExprKind::StaticPropertyAccess { .. }
+        | ExprKind::DynamicStaticPropertyAccess { .. } => true,
         _ => false,
     }
 }
@@ -1519,7 +1543,7 @@ fn storage_receiver_root(target: &Expr) -> bool {
 /// Finds a delayed static receiver through literal, runtime-name, and array traversal.
 fn has_delayed_static_receiver(target: &Expr) -> bool {
     match &target.kind {
-        ExprKind::StaticPropertyAccess { .. } => true,
+        ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicStaticPropertyAccess { .. } => true,
         ExprKind::PropertyAccess { object, .. }
         | ExprKind::DynamicPropertyAccess { object, .. } => has_delayed_static_receiver(object),
         ExprKind::ArrayAccess { array, .. } => has_delayed_static_receiver(array),
@@ -1653,6 +1677,7 @@ pub(super) fn find_top_level_postfix_incdec(tokens: &[SpannedToken], start: usiz
 pub fn can_replay_assignment_target(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Variable(_) | ExprKind::This | ExprKind::StaticPropertyAccess { .. } => true,
+        ExprKind::DynamicStaticPropertyAccess { property, .. } => can_replay_assignment_target(property),
         ExprKind::ArrayAccess { array, index } => {
             can_replay_assignment_target(array) && can_replay_assignment_target(index)
         }
@@ -1745,6 +1770,7 @@ pub fn update_dimension_base_is_snapshotted(array: &Expr) -> bool {
             | ExprKind::PropertyAccess { .. }
             | ExprKind::DynamicPropertyAccess { .. }
             | ExprKind::StaticPropertyAccess { .. }
+            | ExprKind::DynamicStaticPropertyAccess { .. }
     )
 }
 
@@ -1966,8 +1992,11 @@ pub fn lower_postfix_incdec_assignment(
         return Ok(Stmt::new(StmtKind::ExprStmt(expression), span));
     }
 
-    if matches!(lhs_expr.kind, ExprKind::DynamicPropertyAccess { .. }) {
-        // `$o->{$name}++;` reads the runtime-named property once and steps it like php.
+    if matches!(
+        lhs_expr.kind,
+        ExprKind::DynamicPropertyAccess { .. } | ExprKind::DynamicStaticPropertyAccess { .. }
+    ) {
+        // `$o->{$name}++;` and `C::${$name}++;` read the property once and step it like php.
         if let Some(expression) = crate::syntax::parser::expr::desugar_scoped_lvalue_incdec(
             lhs_expr.clone(), is_increment, false, span,
         ) {
@@ -2082,7 +2111,7 @@ fn lower_effectful_static_assignment(
                     span,
                 ));
                 let value = assignment_value(target.clone(), op, rhs, span);
-                StmtKind::NestedArrayAssign { target, value }
+                assignment_target_store_stmt(target, value, span)?
             }
         },
         ExprKind::StaticPropertyAccess { receiver, property } => {
@@ -2099,6 +2128,12 @@ fn lower_effectful_static_assignment(
                 property,
                 value,
             }
+        }
+        ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+            let property = Box::new(lowerer.stabilize_unconditionally(*property));
+            let target = Expr::new(ExprKind::DynamicStaticPropertyAccess { receiver, property }, span);
+            let value = assignment_value(target.clone(), op, rhs, span);
+            assignment_target_store_stmt(target, value, span)?
         }
         _ => return Err(CompileError::new(span, "Invalid assignment target")),
     };
@@ -2329,6 +2364,13 @@ impl EffectfulTargetLowerer {
             ExprKind::DynamicPropertyAccess { object, property } => Expr::new(
                 ExprKind::DynamicPropertyAccess {
                     object: Box::new(self.stabilize_array_base(*object)),
+                    property: Box::new(self.stabilize(*property)),
+                },
+                span,
+            ),
+            ExprKind::DynamicStaticPropertyAccess { receiver, property } => Expr::new(
+                ExprKind::DynamicStaticPropertyAccess {
+                    receiver,
                     property: Box::new(self.stabilize(*property)),
                 },
                 span,

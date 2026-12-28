@@ -592,7 +592,8 @@ fn is_list_destructuring_target(expr: &Expr) -> bool {
         ExprKind::Variable(_)
         | ExprKind::PropertyAccess { .. }
         | ExprKind::DynamicPropertyAccess { .. }
-        | ExprKind::StaticPropertyAccess { .. } => true,
+        | ExprKind::StaticPropertyAccess { .. }
+        | ExprKind::DynamicStaticPropertyAccess { .. } => true,
         // Any depth, as php allows: Doctrine's `DoctrineDataCollector` destructures into
         // `$query['params'][$j]`.
         ExprKind::ArrayAccess { array, .. } => is_append_target_base(array),
@@ -607,7 +608,8 @@ fn is_append_target_base(expr: &Expr) -> bool {
         ExprKind::Variable(_)
         | ExprKind::PropertyAccess { .. }
         | ExprKind::DynamicPropertyAccess { .. }
-        | ExprKind::StaticPropertyAccess { .. } => true,
+        | ExprKind::StaticPropertyAccess { .. }
+        | ExprKind::DynamicStaticPropertyAccess { .. } => true,
         ExprKind::ArrayAccess { array, .. } => is_append_target_base(array),
         _ => false,
     }

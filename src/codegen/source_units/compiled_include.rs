@@ -107,11 +107,9 @@ fn emit_declaration_activation(
     if emitter.target.arch == Arch::AArch64 { emitter.raw(".align 2"); }
     emitter.label_global(&label);
     abi::emit_frame_prologue(emitter, 16);
-    let value = abi::temp_int_reg(emitter.target);
     for cell in cells {
         let cell = data.add_comm(cell.clone(), 8);
-        abi::emit_load_int_immediate(emitter, value, 1);
-        abi::emit_store_reg_to_symbol(emitter, value, &cell, 0);
+        crate::codegen::classlike_activation::emit_raise_cell(emitter, &cell);
     }
     abi::emit_load_int_immediate(emitter, abi::int_result_reg(emitter), 1); // a declaration file evaluates to int 1
     emit_box_current_value_as_mixed(emitter, &PhpType::Int);

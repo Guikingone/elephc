@@ -1740,13 +1740,20 @@ fn directory_construct_body(directory: Expr, flags: Expr, filter_dots: bool, ent
     body
 }
 
+/// Lists `directory` in the order the system returns its entries, as php's `readdir()` walk does:
+/// `scandir()` with `SCANDIR_SORT_NONE`.
+fn directory_stream_order_call(directory: Expr) -> Expr {
+    const SCANDIR_SORT_NONE: i64 = 2;
+    function_call("scandir", vec![string_copy_expr(directory), int_expr(SCANDIR_SORT_NONE)])
+}
+
 /// Builds statements that populate the directory entry snapshot.
 fn directory_rebuild_entries_body(directory: Expr, flags: Expr, filter_dots: bool) -> Vec<Stmt> {
     if !filter_dots {
         return vec![
             property_assign_stmt(this_expr(), "entries", empty_array_expr()),
             foreach_stmt(
-                function_call("scandir", vec![string_copy_expr(directory)]),
+                directory_stream_order_call(directory),
                 None,
                 "entry",
                 vec![property_array_push_stmt(this_expr(), "entries", var_expr("entry"))],
@@ -1756,7 +1763,7 @@ fn directory_rebuild_entries_body(directory: Expr, flags: Expr, filter_dots: boo
     vec![
         property_assign_stmt(this_expr(), "entries", empty_array_expr()),
         foreach_stmt(
-            function_call("scandir", vec![string_copy_expr(directory)]),
+            directory_stream_order_call(directory),
             None,
             "entry",
             vec![if_stmt(

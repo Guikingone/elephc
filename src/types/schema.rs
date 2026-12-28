@@ -1261,7 +1261,17 @@ impl ClassInfo {
 
     /// Gives `slot` boxed `Mixed` storage, keeping its declaration for the stores that judge values
     /// (php converts or refuses what a reference bound to a typed property receives).
+    ///
+    /// The builtin exceptions' own slots never change: their constructor and accessors read and
+    /// write them as plain values, so a boxed `line` made `getLine()` answer the box's address.
     pub(crate) fn box_property_slot(&mut self, slot: usize) {
+        if self
+            .property_slot_declaring_classes
+            .get(slot)
+            .is_some_and(|declarer| matches!(declarer.as_str(), "Exception" | "Error"))
+        {
+            return;
+        }
         let (property, declared) = self.properties[slot].clone();
         if declared != PhpType::Mixed && self.property_slot_is_declared(slot, &property) {
             if crate::types::param_binding::property_reference_is_judged(&declared) {

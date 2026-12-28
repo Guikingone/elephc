@@ -12,6 +12,7 @@ mod build_argv;
 mod rt_class_method_names;
 mod rt_class_exists;
 mod rt_class_relation_lookup;
+mod declared_names;
 mod rt_class_relation_probe;
 mod rt_constant;
 mod rt_defined;
@@ -110,6 +111,9 @@ pub(crate) use rt_defined::emit_rt_defined;
 pub(crate) use rt_enum_exists::emit_rt_enum_exists;
 pub(crate) use rt_constants_fill::emit_rt_constants_fill;
 pub(crate) use rt_hash_from_name_list::emit_rt_hash_from_name_list;
+pub(crate) use declared_names::{
+    emit_classlike_raise, emit_declared_names, DECLARED_COUNT_SYMBOL, DECLARED_NAME_ROW,
+};
 pub(crate) use rt_interface_exists::emit_rt_interface_exists;
 pub(crate) use rt_member_exists::emit_rt_member_exists;
 pub(crate) use rt_sorted_name_search::emit_rt_sorted_name_search;

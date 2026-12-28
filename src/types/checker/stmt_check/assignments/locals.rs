@@ -1358,6 +1358,25 @@ pub(super) fn update_callable_assignment_metadata(
             checker.promote_descriptor_variadic_container(&function_name)?;
         }
     }
+    let scope = checker.current_loop_storage_scope.clone();
+    let named_builtin = match &callable_source.kind {
+        ExprKind::StringLiteral(callback) => {
+            crate::types::checker::builtins::callable_builtin_function_name(callback)
+        }
+        ExprKind::Variable(source) => checker
+            .string_builtin_callees
+            .get(&(scope.clone(), source.clone()))
+            .cloned(),
+        _ => None,
+    };
+    match named_builtin {
+        Some(builtin) => {
+            checker.string_builtin_callees.insert((scope, name.to_string()), builtin);
+        }
+        None => {
+            checker.string_builtin_callees.remove(&(scope, name.to_string()));
+        }
+    }
     update_callable_array_assignment_metadata(checker, name, callable_source, env)?;
     let resolved_callable_sig = checker.resolve_expr_callable_sig(callable_source, env)?;
 

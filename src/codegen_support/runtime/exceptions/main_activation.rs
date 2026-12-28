@@ -3,8 +3,8 @@
 //! one of `{main}`, below every PHP frame that will never resume.
 //!
 //! Called from:
-//! - `__rt_dispatch_uncaught_exception` and `exit()`, which unwind to it with
-//!   `__rt_exception_cleanup_frames`, and `__rt_shutdown_run`, which only leaves the dead frames.
+//! - `__rt_dispatch_uncaught_exception` and `exit()` (through `__rt_unwind_for_exit`), which unwind
+//!   to it with `__rt_exception_cleanup_frames`, and `__rt_shutdown_run`, which only leaves the dead frames.
 //!
 //! Key details:
 //! - php unwinds the whole stack before it calls the exception handler or a shutdown function:
@@ -68,6 +68,46 @@ pub fn emit_main_activation(emitter: &mut Emitter) {
     emitter.label("__rt_main_activation_done");
     emitter.instruction("ret");                                                 // the surviving record, or zero
     emit_unwind_routine(emitter);
+    emit_exit_unwind_routine(emitter);
+}
+
+/// Emits `__rt_unwind_for_exit`.
+///
+/// `exit()` abandons its frames one `try` at a time. A destructor that throws while the frames
+/// inside a `try` are destroyed ends the exit, as in php: the exception lands in that `try`, whose
+/// own frame is still intact. A `try` left without a throw is dropped from the handler chain, so
+/// what a shutdown function or a later destructor throws never lands in a dead frame. Returns once
+/// only the script's own record survives; the stack must be 16-byte aligned.
+fn emit_exit_unwind_routine(emitter: &mut Emitter) {
+    let result = abi::int_result_reg(emitter);
+    let argument = abi::int_arg_reg_name(emitter.target, 0);
+    emitter.blank();
+    emitter.comment("--- runtime: unwind_for_exit ---");
+    emitter.label_global("__rt_unwind_for_exit");
+    abi::emit_frame_prologue(emitter, 32);
+    // An exception still in flight (exit() in a `finally`) is dropped with the frames.
+    abi::emit_store_zero_to_symbol(emitter, "_exc_value", 0);
+    emitter.label("__rt_unwind_for_exit_try");
+    abi::emit_load_symbol_to_reg(emitter, result, "_exc_handler_top", 0);
+    abi::emit_branch_if_zero_wide(emitter, result, "__rt_unwind_for_exit_script");
+    abi::store_at_offset(emitter, result, 8);
+    abi::emit_load_from_address(emitter, argument, result, 8);
+    abi::emit_call_label(emitter, "__rt_exception_cleanup_frames");
+    abi::emit_load_symbol_to_reg(emitter, result, "_exc_value", 0);
+    abi::emit_branch_if_int_result_nonzero(emitter, "__rt_unwind_for_exit_thrown");
+    abi::load_at_offset(emitter, result, 8);
+    abi::emit_load_from_address(emitter, result, result, 0);
+    abi::emit_store_reg_to_symbol(emitter, result, "_exc_handler_top", 0);
+    abi::emit_jump(emitter, "__rt_unwind_for_exit_try");
+    emitter.label("__rt_unwind_for_exit_script");
+    emit_unwind_to_main(emitter);
+    abi::emit_load_symbol_to_reg(emitter, result, "_exc_value", 0);
+    abi::emit_branch_if_int_result_nonzero(emitter, "__rt_unwind_for_exit_thrown");
+    abi::emit_frame_restore(emitter, 32);
+    abi::emit_return(emitter);
+    emitter.label("__rt_unwind_for_exit_thrown");
+    abi::emit_frame_restore(emitter, 32);
+    abi::emit_jump(emitter, "__rt_throw_current");
 }
 
 /// Emits `__rt_unwind_to_main`.
@@ -125,6 +165,12 @@ pub(crate) fn emit_unwind_to_main(emitter: &mut Emitter) {
     abi::emit_call_label(emitter, "__rt_unwind_to_main");
 }
 
+/// Unwinds the frames `exit()` abandons, see `emit_exit_unwind_routine`. Same contract as
+/// `emit_unwind_to_main`, except that a throwing destructor resumes in the enclosing `try`.
+pub(crate) fn emit_unwind_for_exit(emitter: &mut Emitter) {
+    abi::emit_call_label(emitter, "__rt_unwind_for_exit");
+}
+
 /// Publishes the call site of a function the engine itself calls: no file and no line, which a
 /// backtrace prints as `[internal function]`. Clobbers x9 and x10, or r10.
 pub(crate) fn emit_publish_engine_site(emitter: &mut Emitter) {
@@ -178,6 +224,35 @@ mod tests {
                 ["__rt_incref", "__rt_exception_cleanup_frames", "_fiber_main_saved_call_frame"]
                     .map(|step| unwind.find(step).unwrap_or_else(|| panic!("{name}: {step}")));
             assert!(retained < cleaned && cleaned < resumer, "{name}: {unwind}");
+        }
+    }
+
+    /// `exit()` leaves one `try` at a time on every target: it cleans the frames above the newest
+    /// handler, throws what a destructor left pending while that handler still stands, and only
+    /// then drops it. The script's own frames go last.
+    #[test]
+    fn exit_unwinding_drops_each_handler_after_its_frames_on_every_target() {
+        for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            emit_exit_unwind_routine(&mut emitter);
+            let asm = emitter.output();
+            let mut from = asm.find("__rt_unwind_for_exit:").unwrap();
+            for step in [
+                "_exc_handler_top",
+                "__rt_exception_cleanup_frames",
+                "_exc_value",
+                "__rt_unwind_for_exit_thrown",
+                "_exc_handler_top",
+                "__rt_unwind_for_exit_try",
+                "__rt_unwind_for_exit_script:",
+                "__rt_unwind_to_main",
+                "_exc_value",
+                "__rt_unwind_for_exit_thrown:",
+                "__rt_throw_current",
+            ] {
+                let at = asm[from..].find(step).unwrap_or_else(|| panic!("{name}: {step} in {asm}"));
+                from += at + step.len();
+            }
         }
     }
 }

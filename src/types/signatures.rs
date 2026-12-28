@@ -91,6 +91,10 @@ pub struct DeclSite {
     pub line: u32,
     /// Canonical path of the declaring file; `None` is the entry file.
     pub file: Option<std::sync::Arc<str>>,
+    /// The return type as written, kept where `FunctionSig::return_type` says something else:
+    /// a generator returns `Generator` whatever it declares, and an `iterable` returned through
+    /// a method chosen at run time is stored as `Traversable|array`. Reflection shows this one.
+    pub written_return: Option<std::sync::Arc<TypeExpr>>,
 }
 
 impl DeclSite {
@@ -100,7 +104,19 @@ impl DeclSite {
             .then(|| crate::source::canonical_span_source_path(span))
             .flatten()
             .map(std::sync::Arc::from);
-        Self { line: span.line, file }
+        Self { line: span.line, file, written_return: None }
+    }
+
+    /// Records the written return type of a declaration whose resolved one differs from it.
+    pub fn returning(mut self, written: Option<&TypeExpr>, is_generator: bool) -> Self {
+        let iterable = |ty: &TypeExpr| match ty {
+            TypeExpr::Nullable(inner) => matches!(**inner, TypeExpr::Iterable),
+            ty => matches!(ty, TypeExpr::Iterable),
+        };
+        self.written_return = written
+            .filter(|ty| is_generator || iterable(ty))
+            .map(|ty| std::sync::Arc::new(ty.clone()));
+        self
     }
 }
 

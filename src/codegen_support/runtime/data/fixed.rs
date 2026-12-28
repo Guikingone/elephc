@@ -908,6 +908,8 @@ pub(crate) fn emit_runtime_data_fixed(
     // One when the program declares the Throwable `$code` as boxed `mixed`: `__rt_throwable_seed_code`
     // then boxes `int(0)` into every natively allocated Throwable. The main prologue publishes it.
     out.push_str(&comm_directive("_rt_throwable_code_boxed", 8, target));
+    // How many class-likes this request declared: the rank `__rt_classlike_raise` gives the next one.
+    out.push_str(&comm_directive(super::super::system::DECLARED_COUNT_SYMBOL, 8, target));
     // One engine diagnostic, accumulated as rendered bytes so it can be offered WHOLE to a
     // `set_error_handler()` callback. Raise sites deliver a diagnostic in fragments — the
     // undefined-array-key warning is prefix, key, newline, three `__rt_diag_warning` calls —

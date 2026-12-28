@@ -45,6 +45,25 @@ pub(super) fn supports(ctx: &LoweringContext<'_, '_>, array: &Expr) -> bool {
     mixed_value
         && (ctx.classes.contains_key("SimpleXMLElement") || variable_receiver)
         && (!is_storage_receiver(ctx, array) || matches!(array.kind, ExprKind::ArrayAccess { .. }))
+        && !static_element_is_array(ctx, array)
+}
+
+/// Returns true for `Class::$property[...]` whose inferred storage proves the element an array.
+///
+/// No XML adapter can sit there, and the typed nested removal writes that storage directly; the
+/// erased write-back has no store for a concretely typed container.
+fn static_element_is_array(ctx: &LoweringContext<'_, '_>, element: &Expr) -> bool {
+    let (mut node, mut depth) = (element, 0);
+    while let ExprKind::ArrayAccess { array, .. } = &node.kind { node = array; depth += 1; }
+    let ExprKind::StaticPropertyAccess { receiver, property } = &node.kind else { return false; };
+    let mut ty = static_property_result_type(ctx, receiver, property, node).codegen_repr();
+    for _ in 0..depth {
+        ty = match ty {
+            PhpType::Array(value) | PhpType::AssocArray { value, .. } => value.codegen_repr(),
+            _ => return false,
+        };
+    }
+    matches!(ty, PhpType::Array(_) | PhpType::AssocArray { .. })
 }
 
 /// Returns true for `SimpleXMLElement`, including a nullable or otherwise unioned receiver.
@@ -187,7 +206,12 @@ fn remove_through_element_write_back(
     let at = |kind| Expr::new(kind, expr.span);
     crate::ir_lower::stmt::lower_stmt(ctx, &Stmt::new(
         StmtKind::Assign { name: slot.clone(), value: receiver.clone() }, expr.span));
-    lower_unset_boxed_array_element(ctx, &slot, expr.span, key, expr);
+    if ctx.local_type(&slot).codegen_repr() == PhpType::Mixed {
+        lower_unset_boxed_array_element(ctx, &slot, expr.span, key, expr);
+    } else {
+        // An untyped property's inferred element type narrows the local to concrete storage.
+        lower_unset_array_access(ctx, &at(ExprKind::Variable(slot.clone())), key, expr);
+    }
     let stored = at(ExprKind::Variable(slot.clone()));
     let write_back = match &receiver.kind {
         ExprKind::ArrayAccess { array, index } if matches!(array.kind, ExprKind::Variable(_)) => {

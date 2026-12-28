@@ -872,3 +872,232 @@ fn test_php_parity_variadic_contract_counts_arguments() {
         include_str!("../../fixtures/php_parity/variadic_contract_counts_arguments_no_unpack.out"),
     );
 }
+
+/// A `file`, `line` or `trace` written through `ReflectionProperty` by a constructor's by-value
+/// loop keeps its native type for getters, casts and arithmetic.
+#[test]
+fn test_php_parity_throwable_location_written_by_reflection() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/throwable_location_written_by_reflection.php"),
+        include_str!("../../fixtures/php_parity/throwable_location_written_by_reflection.out"),
+    );
+}
+
+/// `$code` of an exception holds any type its class or a reflection writes, as the SQLSTATE of a
+/// database error.
+#[test]
+fn test_php_parity_exception_string_codes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/exception_string_codes.php"),
+        include_str!("../../fixtures/php_parity/exception_string_codes.out"),
+    );
+}
+
+/// An array cast lists the inherited exception properties where php does, whether or not the
+/// class redeclares one.
+#[test]
+fn test_php_parity_exception_cast_property_order() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/exception_cast_property_order.php"),
+        include_str!("../../fixtures/php_parity/exception_cast_property_order.out"),
+    );
+}
+
+/// A builtin called through a name built at run time answers its own result type, inside a
+/// namespace and through `call_user_func`.
+#[test]
+fn test_php_parity_builtin_result_through_a_name() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/builtin_result_through_a_name.php"),
+        include_str!("../../fixtures/php_parity/builtin_result_through_a_name.out"),
+    );
+}
+
+/// The same in the global namespace, for list, count and numeric results.
+#[test]
+fn test_php_parity_builtin_result_through_a_name_global() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/builtin_result_through_a_name_global.php"),
+        include_str!("../../fixtures/php_parity/builtin_result_through_a_name_global.out"),
+    );
+}
+
+/// Reflection of a generator gives the return type as written, not the generator it returns.
+#[test]
+fn test_php_parity_generator_declared_return_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/generator_declared_return_types.php"),
+        include_str!("../../fixtures/php_parity/generator_declared_return_types.out"),
+    );
+}
+
+/// Sort and map callbacks convert each element to their declared scalar type, or raise the
+/// `TypeError`.
+#[test]
+fn test_php_parity_sort_and_map_callbacks_convert_elements() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/sort_and_map_callbacks_convert_elements.php"),
+        include_str!("../../fixtures/php_parity/sort_and_map_callbacks_convert_elements.out"),
+    );
+}
+
+/// An array handed to a scalar parameter raises php's `TypeError` through every callback form.
+#[test]
+fn test_php_parity_callback_array_given_to_scalar_parameter() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/callback_array_given_to_scalar_parameter.php"),
+        include_str!("../../fixtures/php_parity/callback_array_given_to_scalar_parameter.out"),
+    );
+}
+
+/// Numeric text reaches a `?int` parameter as an int, whatever the call form.
+#[test]
+fn test_php_parity_nullable_int_parameter_takes_numeric_text() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/nullable_int_parameter_takes_numeric_text.php"),
+        include_str!("../../fixtures/php_parity/nullable_int_parameter_takes_numeric_text.out"),
+    );
+}
+
+/// A variable that branches leave as different classes answers `instanceof` and dispatches by the
+/// object it holds.
+#[test]
+fn test_php_parity_object_classes_join_after_branches() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/object_classes_join_after_branches.php"),
+        include_str!("../../fixtures/php_parity/object_classes_join_after_branches.out"),
+    );
+}
+
+/// The same inside methods, where the branch tails are not copied: the last branch's class used
+/// to win.
+#[test]
+fn test_php_parity_object_classes_join_after_branches_in_methods() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/object_classes_join_after_branches_in_methods.php"),
+        include_str!("../../fixtures/php_parity/object_classes_join_after_branches_in_methods.out"),
+    );
+}
+
+/// `if (!$e instanceof A) … else …` leaves later `instanceof A` tests to the object: every error
+/// was reported as `Fatal`.
+#[test]
+fn test_php_parity_throwable_class_after_negated_instanceof() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/throwable_class_after_negated_instanceof.php"),
+        include_str!("../../fixtures/php_parity/throwable_class_after_negated_instanceof.out"),
+    );
+}
+
+/// Chains of `instanceof` over a `Throwable` parameter pick the right branch after an earlier
+/// chain.
+#[test]
+fn test_php_parity_throwable_classes_after_instanceof_branches() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/throwable_classes_after_instanceof_branches.php"),
+        include_str!("../../fixtures/php_parity/throwable_classes_after_instanceof_branches.out"),
+    );
+}
+
+/// `wordwrap()` with any break text, which restarts the line where the text already holds it.
+#[test]
+fn test_php_parity_wordwrap_custom_break() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/wordwrap_custom_break.php"),
+        include_str!("../../fixtures/php_parity/wordwrap_custom_break.out"),
+    );
+}
+
+/// A `PDOException` carries the SQLSTATE as its code and `errorInfo`, with php's members and
+/// constructor.
+#[test]
+fn test_php_parity_pdo_exception_shape() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/pdo_exception_shape.php"),
+        include_str!("../../fixtures/php_parity/pdo_exception_shape.out"),
+    );
+}
+
+/// The array cast of a `PDOException` lists php's properties with their types.
+#[test]
+fn test_php_parity_pdo_exception_cast() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/pdo_exception_cast.php"),
+        include_str!("../../fixtures/php_parity/pdo_exception_cast.out"),
+    );
+}
+
+/// Directory iterators list entries in the order the directory stream gives them, unsorted.
+#[test]
+fn test_php_parity_directory_iterator_stream_order() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/directory_iterator_stream_order.php"),
+        include_str!("../../fixtures/php_parity/directory_iterator_stream_order.out"),
+    );
+}
+
+/// `count()` of a value known not to be countable raises the `TypeError` when it runs.
+#[test]
+fn test_php_parity_count_of_a_scalar_property() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/count_of_a_scalar_property.php"),
+        include_str!("../../fixtures/php_parity/count_of_a_scalar_property.out"),
+    );
+}
+
+/// `exit()` runs destructors as php does: one that throws lands in the enclosing `try`, which then
+/// runs on, and the exit status stays the one `exit()` was given.
+#[test]
+fn test_php_parity_exit_with_throwing_destructors() {
+    for (source, expected, status) in [
+        (
+            include_str!("../../fixtures/php_parity/exit_destructor_throw_is_caught.php"),
+            include_str!("../../fixtures/php_parity/exit_destructor_throw_is_caught.out"),
+            3,
+        ),
+        (
+            include_str!("../../fixtures/php_parity/exit_unwinds_generators_and_callbacks.php"),
+            include_str!("../../fixtures/php_parity/exit_unwinds_generators_and_callbacks.out"),
+            6,
+        ),
+        (
+            include_str!("../../fixtures/php_parity/exit_in_a_fiber_destructor_throws.php"),
+            include_str!("../../fixtures/php_parity/exit_in_a_fiber_destructor_throws.out"),
+            2,
+        ),
+    ] {
+        let output = compile_and_run_capture(source);
+        assert_eq!(output.stdout, expected);
+        assert_eq!(output.status.code(), Some(status), "{expected}");
+    }
+}
+
+/// A throw after `exit()` left every `try` is uncaught: a shutdown function's, a global's
+/// destructor's, and one raised under an error handler. The dead `try` used to be re-entered.
+#[test]
+fn test_php_parity_throws_after_exit_are_uncaught() {
+    const THROWER: &str = "class D { function __destruct() { echo \"d\\n\"; throw new Exception('late'); } }";
+    for (setup, body) in [
+        (
+            "register_shutdown_function(function () { echo \"d\\n\"; throw new Exception('late'); });".to_string(),
+            "exit(3);",
+        ),
+        (format!("{THROWER} $d = new D;"), "exit(3);"),
+        (
+            format!("{THROWER} $d = new D; set_error_handler(function () {{ exit(3); }});"),
+            "trigger_error('x');",
+        ),
+    ] {
+        let output = compile_and_run_capture_merged(&format!(
+            "<?php\n{setup}\nfunction f() {{ try {{ {body} }} catch (Throwable $e) {{ echo 'caught'; }} echo 'after'; }}\nf(); echo 'end';\n"
+        ));
+        assert!(output.stdout.starts_with("d\n"), "{}", output.stdout);
+        assert!(output.stdout.contains("Uncaught Exception: late"), "{}", output.stdout);
+        assert!(
+            !["caught\n", "after", "end"].iter().any(|word| output.stdout.contains(word)),
+            "{}",
+            output.stdout
+        );
+        assert_eq!(output.status.code(), Some(255));
+    }
+}

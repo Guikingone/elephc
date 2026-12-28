@@ -1,7 +1,7 @@
 //! Purpose:
 //! Program-wide pre-pass that stores an UNTYPED static property as a boxed `Mixed` slot when the
-//! program takes a reference to it or addresses it through a run-time class, so a store of any
-//! type through the alias lands in storage that can hold it.
+//! program takes a reference to it, addresses it through a run-time class or writes it
+//! under a run-time name, so a store of any type lands in storage that can hold it.
 //!
 //! Called from:
 //! - `crate::types::checker::driver::check_bodies`, once, before any body is checked.
@@ -14,6 +14,9 @@
 //!   the enclosing class (`self`, `static`, `parent`, a name).
 //! - A `$c::$p` receiver names no class at compile time, so every untyped static called `p` is
 //!   widened.
+//! - `C::${$name} = $value` and `C::${$name}[$key] = $value` name the class but not the property:
+//!   the write goes to the cell the name selects, so every untyped static of `C` needs a cell of its
+//!   own. A concretely typed slot would hand an element write a detached copy and lose it.
 //! - The slot is shared by every class that inherits it, so the widening applies to each class
 //!   that resolves the property to the same declaring class.
 //! - A static passed to a by-reference parameter of a method counts for the receiver's class when the
@@ -47,9 +50,34 @@ fn class_key(name: &str) -> String {
 struct Callees {
     flags: HashMap<String, Vec<bool>>,
     parents: HashMap<String, String>,
+    /// Lowercased trait name → the classes and traits that use it directly.
+    trait_users: HashMap<String, Vec<String>>,
 }
 
 impl Callees {
+    /// Records that `user` (a class or a trait) uses each trait of `uses`.
+    fn add_trait_uses(&mut self, user: &str, uses: &[crate::parser::ast::TraitUse]) {
+        for name in uses.iter().flat_map(|usage| &usage.trait_names) {
+            let users = self.trait_users.entry(class_key(name.as_str())).or_default();
+            users.push(user.trim_start_matches('\\').to_string());
+        }
+    }
+
+    /// The classes a body written in `scope` runs in: the class itself, or, for a trait, every
+    /// class that uses it directly or through another trait.
+    fn scope_classes(&self, scope: &str) -> Vec<String> {
+        let mut classes = Vec::new();
+        let mut pending = vec![scope.trim_start_matches('\\').to_string()];
+        while let Some(name) = pending.pop() {
+            if classes.contains(&name) {
+                continue;
+            }
+            pending.extend(self.trait_users.get(&class_key(&name)).into_iter().flatten().cloned());
+            classes.push(name);
+        }
+        classes
+    }
+
     /// Records the by-reference flags of one class's methods under both key shapes.
     fn add_methods(&mut self, class: &str, methods: &[crate::parser::ast::ClassMethod]) {
         for method in methods {
@@ -94,6 +122,8 @@ impl Callees {
 struct References {
     named: Vec<Referenced>,
     dynamic: Vec<String>,
+    /// Classes whose static properties are written under a run-time name.
+    runtime_named: Vec<(Option<String>, StaticReceiver)>,
     /// Property names with a run-time-class reference function (`__elephc_dsp_ref_<name>`).
     dsp_ref: Vec<String>,
 }
@@ -112,13 +142,16 @@ impl Checker {
                     params.iter().map(|param| param.3).collect(),
                 );
             }
-            StmtKind::ClassDecl { name, extends, methods, .. } => {
+            StmtKind::ClassDecl { name, extends, methods, trait_uses, .. } => {
+                functions.add_trait_uses(name, trait_uses);
                 if let Some(parent) = extends {
                     functions.parents.insert(class_key(name), class_key(parent.as_str()));
                 }
                 functions.add_methods(name, methods);
             }
-            StmtKind::TraitDecl { name, methods, .. } | StmtKind::EnumDecl { name, methods, .. } => {
+            StmtKind::TraitDecl { name, methods, trait_uses, .. }
+            | StmtKind::EnumDecl { name, methods, trait_uses, .. } => {
+                functions.add_trait_uses(name, trait_uses);
                 functions.add_methods(name, methods);
             }
             _ => {}
@@ -141,10 +174,19 @@ impl Checker {
         });
         collect_references(None, false, program, functions, &mut found);
         for (scope, receiver, property) in found.named {
-            let Some(class) = self.static_receiver_in_scope(scope.as_deref(), &receiver) else {
-                continue;
-            };
-            self.widen_untyped_static(&class, &property);
+            for class in self.static_receivers_in_scope(scope.as_deref(), &receiver, functions) {
+                self.widen_untyped_static(&class, &property);
+            }
+        }
+        for (scope, receiver) in found.runtime_named {
+            for class in self.static_receivers_in_scope(scope.as_deref(), &receiver, functions) {
+                let properties: Vec<String> = self.classes.get(&class).map_or_else(Vec::new, |info| {
+                    info.static_properties.iter().map(|(name, _)| name.clone()).collect()
+                });
+                for property in properties {
+                    self.widen_untyped_static(&class, &property);
+                }
+            }
         }
         for property in found.dsp_ref {
             self.box_heterogeneous_typed_statics(&property);
@@ -162,16 +204,52 @@ impl Checker {
         }
     }
 
-    /// Resolves a static receiver against an explicit enclosing class instead of the checker's
-    /// current one.
-    fn static_receiver_in_scope(&self, scope: Option<&str>, receiver: &StaticReceiver) -> Option<String> {
-        let class = match receiver {
-            StaticReceiver::Named(name) => name.as_str().to_string(),
-            StaticReceiver::Self_ | StaticReceiver::Static => scope?.to_string(),
-            StaticReceiver::Parent => self.classes.get(scope?.trim_start_matches('\\'))?.parent.clone()?,
-            StaticReceiver::Generic(_) | StaticReceiver::Dynamic(_) => return None,
-        };
-        Some(class.trim_start_matches('\\').to_string())
+    /// Resolves a static receiver to every class it can name in a body written in `scope`.
+    ///
+    /// A trait body stands for each class that uses the trait. `static::` also reaches the
+    /// descendants, which may redeclare the property: the late-bound access shares one storage
+    /// type between the redeclarations, so all of them must be widened together.
+    fn static_receivers_in_scope(
+        &self,
+        scope: Option<&str>,
+        receiver: &StaticReceiver,
+        callees: &Callees,
+    ) -> Vec<String> {
+        let scopes = || scope.map_or_else(Vec::new, |scope| callees.scope_classes(scope));
+        match receiver {
+            StaticReceiver::Named(name) => vec![name.as_str().trim_start_matches('\\').to_string()],
+            StaticReceiver::Self_ => scopes(),
+            StaticReceiver::Static => {
+                let mut classes = scopes();
+                let descendants: Vec<String> = self
+                    .classes
+                    .keys()
+                    .filter(|class| self.descends_from_any(class, &classes))
+                    .cloned()
+                    .collect();
+                classes.extend(descendants);
+                classes
+            }
+            StaticReceiver::Parent => scopes()
+                .iter()
+                .filter_map(|class| self.classes.get(class)?.parent.clone())
+                .map(|parent| parent.trim_start_matches('\\').to_string())
+                .collect(),
+            StaticReceiver::Generic(_) | StaticReceiver::Dynamic(_) => Vec::new(),
+        }
+    }
+
+    /// Whether a proper ancestor of `class` is one of `ancestors`.
+    fn descends_from_any(&self, class: &str, ancestors: &[String]) -> bool {
+        let mut parent = self.classes.get(class).and_then(|info| info.parent.as_deref());
+        while let Some(name) = parent {
+            let name = name.trim_start_matches('\\');
+            if ancestors.iter().any(|ancestor| ancestor == name) {
+                return true;
+            }
+            parent = self.classes.get(name).and_then(|info| info.parent.as_deref());
+        }
+        false
     }
 
     /// Stores the scalar-typed slots of `property` boxed when a run-time-class reference site
@@ -265,6 +343,17 @@ fn record_place(scope: Option<&String>, expr: &Expr, out: &mut References) {
     }
 }
 
+/// Records the class of `Class::${$name}`, written whole or through any of its elements.
+fn record_runtime_named_root(scope: Option<&String>, target: &Expr, out: &mut References) {
+    let mut root = target;
+    while let ExprKind::ArrayAccess { array, .. } = &root.kind {
+        root = array;
+    }
+    if let ExprKind::DynamicStaticPropertyAccess { receiver, .. } = &root.kind {
+        out.runtime_named.push((scope.cloned(), receiver.clone()));
+    }
+}
+
 /// Collects the static properties `body` takes a reference to (`=&`, `return` in a by-ref
 /// function, a by-reference argument) or addresses through a run-time class, with the class scope
 /// the body runs under.
@@ -285,11 +374,21 @@ fn collect_references(
             | StmtKind::StaticPropertyElementRefAssign {
                 receiver: StaticReceiver::Dynamic(_), property, ..
             } => out.dynamic.push(property.clone()),
+            StmtKind::DynamicStaticPropertyWrite { receiver, .. } => {
+                out.runtime_named.push((scope.cloned(), receiver.clone()));
+            }
+            StmtKind::NestedArrayAssign { target, .. } => record_runtime_named_root(scope, target, out),
             _ => {}
         },
         Node::Expr(expr) => match &expr.kind {
             ExprKind::StaticPropertyAccess { receiver: StaticReceiver::Dynamic(_), property } => {
                 out.dynamic.push(property.clone());
+            }
+            ExprKind::Assignment { target, .. } => record_runtime_named_root(scope, target, out),
+            ExprKind::FunctionCall { name, args } if name.as_str().eq_ignore_ascii_case("unset") => {
+                for arg in args {
+                    record_runtime_named_root(scope, arg, out);
+                }
             }
             ExprKind::FunctionCall { .. }
             | ExprKind::MethodCall { .. }

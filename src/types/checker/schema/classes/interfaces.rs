@@ -21,7 +21,7 @@ use super::super::super::Checker;
 use super::super::super::builtin_interfaces::interface_return_type_is_tentative;
 use super::super::validation::{
     declaration_is_source, declared_return_type_compatible,
-    is_pdo_exception_get_code_contract, late_static_return_compatible,
+    late_static_return_compatible,
     method_parameter_widening, validate_signature_compatibility, ParameterWidening,
 };
 use super::state::ClassBuildState;
@@ -475,16 +475,7 @@ fn validate_static_interface_method(
             .map(|method| method.span)
             .unwrap_or_else(crate::span::Span::dummy),
     )?;
-    let contract_owner = state
-        .method_declaring_classes
-        .get(method_name)
-        .map(String::as_str)
-        .unwrap_or(&class.name);
-    let return_compatible = is_pdo_exception_get_code_contract(
-        contract_owner,
-        method_name,
-        &actual_sig.return_type,
-    ) || late_static_compatible.unwrap_or_else(|| {
+    let return_compatible = late_static_compatible.unwrap_or_else(|| {
         interface_self_return_conforms(
             checker,
             class,
@@ -849,38 +840,19 @@ fn validate_interface_method(
             .map(|method| method.span)
             .unwrap_or_else(crate::span::Span::dummy),
     )?;
-    let contract_owner = state
-        .method_declaring_classes
-        .get(method_name)
-        .map(String::as_str)
-        .unwrap_or(&class.name);
-    // The prelude's SQLSTATE `getCode()` keeps `Exception` as its declaring class, so a
-    // subclass that inherits the body is recognized through the class implementing it.
-    let implementing_class = state
-        .method_impl_classes
-        .get(method_name)
-        .map(String::as_str)
-        .unwrap_or(&class.name);
-    // Only Throwable's original contract has PDO's internal SQLSTATE exception.
-    // A user interface can inherit that contract, but its own getCode declaration cannot.
-    let pdo_throwable_exemption = php_symbol_key(required_owner) == "throwable"
-        && [contract_owner, implementing_class, class.name.as_str()]
-        .into_iter()
-        .any(|owner| is_pdo_exception_get_code_contract(owner, method_name, &actual_sig.return_type));
-    let return_compatible = pdo_throwable_exemption
-        || late_static_compatible.unwrap_or_else(|| {
-            interface_self_return_conforms(
-                checker,
-                class,
-                interface_name,
-                &required_sig.return_type,
-                &actual_sig.return_type,
-            ) || declared_return_type_compatible(
-                checker,
-                &required_sig.return_type,
-                &actual_sig.return_type,
-            )
-        });
+    let return_compatible = late_static_compatible.unwrap_or_else(|| {
+        interface_self_return_conforms(
+            checker,
+            class,
+            interface_name,
+            &required_sig.return_type,
+            &actual_sig.return_type,
+        ) || declared_return_type_compatible(
+            checker,
+            &required_sig.return_type,
+            &actual_sig.return_type,
+        )
+    });
     // An implementation that declares NO return type has nothing to compare: the missing
     // declaration was settled above (refused, or accepted as php's tentative-type deprecation),
     // and `actual_sig.return_type` is only this checker's inference of the body. Comparing that

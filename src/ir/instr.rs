@@ -1341,7 +1341,13 @@ pub enum Op {
     StaticLocalUninitialized,
     LoadStaticProperty,
     /// Loads a static property selected by a runtime string name.
+    ///
+    /// A boxed result is an owner of its cell: the candidates mix slots that already hold a box
+    /// with concrete slots that are boxed for the read, so one rule serves both.
     LoadDynamicStaticProperty,
+    /// The same read inside `isset()`, `empty()` or `??`: a name the class does not declare, does
+    /// not show to the scope or has not initialized reads as null instead of throwing.
+    ProbeDynamicStaticProperty,
     /// Returns the address of a native static-property storage slot.
     ///
     /// The pointer is borrowed from process-lifetime symbol storage and lets a synthetic local
@@ -2182,7 +2188,7 @@ impl Op {
             | ClassAttrArgs
             | ClassGetAttributes
             | CatchCurrent => E::READS_GLOBAL,
-            LoadDynamicStaticProperty => E::READS_HEAP | E::MAY_FATAL,
+            LoadDynamicStaticProperty | ProbeDynamicStaticProperty => E::READS_HEAP | E::MAY_FATAL,
             // Address selection can raise a catchable typed-uninitialized error or a
             // late-static visibility fatal before exposing the writable symbol slot.
             LoadStaticPropertyRefCell => E::READS_GLOBAL | E::MAY_THROW | E::MAY_FATAL,
@@ -2649,6 +2655,7 @@ impl Op {
             StaticLocalUninitialized => "static_local_uninitialized",
             LoadStaticProperty => "load_static_property",
             LoadDynamicStaticProperty => "load_dynamic_static_property",
+            ProbeDynamicStaticProperty => "probe_dynamic_static_property",
             LoadStaticPropertyRefCell => "load_static_property_ref_cell",
             StoreStaticProperty => "store_static_property",
             StoreDynamicStaticProperty => "store_dynamic_static_property",

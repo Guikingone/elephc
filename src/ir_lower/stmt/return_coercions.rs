@@ -615,7 +615,8 @@ pub(super) fn coerce_container_to_return_type(
                 | Op::DynamicPropGet
                 | Op::NullsafePropGet
         )
-    ) {
+    ) || ctx.value_is_owning_temporary(value)
+    {
         return coerce_owned_container_to_return_type(ctx, value, span);
     }
     let source_ty = ctx.builder.value_php_type(value.value).codegen_repr();

@@ -22,7 +22,7 @@ use crate::syntax::span::Span;
 /// Recognizes property and indexed traversal rooted in a delayed static-property load.
 pub(super) fn static_property_receiver_chain(expr: &Expr) -> bool {
     match &expr.kind {
-        ExprKind::StaticPropertyAccess { .. } => true,
+        ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicStaticPropertyAccess { .. } => true,
         ExprKind::PropertyAccess { object, .. }
         | ExprKind::DynamicPropertyAccess { object, .. } => static_property_receiver_chain(object),
         ExprKind::ArrayAccess { array, .. } => static_property_receiver_chain(array),
@@ -33,7 +33,7 @@ pub(super) fn static_property_receiver_chain(expr: &Expr) -> bool {
 /// Recognizes writes whose static owner must be fetched after the RHS settles.
 pub(super) fn delayed_static_assignment_target(target: &Expr) -> bool {
     match &target.kind {
-        ExprKind::StaticPropertyAccess { .. } => true,
+        ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicStaticPropertyAccess { .. } => true,
         ExprKind::PropertyAccess { object, .. }
         | ExprKind::DynamicPropertyAccess { object, .. } => static_property_receiver_chain(object),
         ExprKind::ArrayAccess { array, .. } => delayed_static_assignment_target(array),
@@ -194,6 +194,7 @@ fn desugar_lvalue_incdec_with_scope(
                 | ExprKind::PropertyAccess { .. }
                 | ExprKind::DynamicPropertyAccess { .. }
                 | ExprKind::StaticPropertyAccess { .. }
+                | ExprKind::DynamicStaticPropertyAccess { .. }
         ) {
             let old_name = crate::syntax::names::generated_local_name(&format!(
                 "__elephc_incdec_old_{}_{}", span.line, span.col
@@ -243,7 +244,7 @@ fn desugar_lvalue_incdec_with_scope(
         }
     }
     if matches!(target.kind, ExprKind::PropertyAccess { .. } | ExprKind::DynamicPropertyAccess { .. }
-        | ExprKind::StaticPropertyAccess { .. }) {
+        | ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicStaticPropertyAccess { .. }) {
         let stem = if scoped { crate::syntax::parser::ast::SCOPED_WRITE_TEMP_PREFIX } else { "" };
         let old = crate::syntax::names::generated_local_name(&format!("{stem}__elephc_incdec_old_{}_{}", span.line, span.col));
         let new = crate::syntax::names::generated_local_name(&format!("{stem}__elephc_incdec_new_{}_{}", span.line, span.col));
@@ -348,6 +349,7 @@ pub(super) fn is_non_local_assignment_target(expr: &Expr) -> bool {
             | ExprKind::PropertyAccess { .. }
             | ExprKind::DynamicPropertyAccess { .. }
             | ExprKind::StaticPropertyAccess { .. }
+            | ExprKind::DynamicStaticPropertyAccess { .. }
     )
 }
 
@@ -359,7 +361,8 @@ pub(super) fn is_assignment_expression_target(expr: &Expr) -> bool {
         ExprKind::Variable(_)
         | ExprKind::PropertyAccess { .. }
         | ExprKind::DynamicPropertyAccess { .. }
-        | ExprKind::StaticPropertyAccess { .. } => true,
+        | ExprKind::StaticPropertyAccess { .. }
+        | ExprKind::DynamicStaticPropertyAccess { .. } => true,
         ExprKind::Runtime(runtime) if crate::syntax::parser::runtime_fragment() => matches!(runtime.as_ref(),
             crate::syntax::parser::ast::RuntimeExpr::AppendSlot(_)
                 | crate::syntax::parser::ast::RuntimeExpr::VariableVariable(_)
@@ -400,7 +403,8 @@ fn is_array_assignment_base(expr: &Expr) -> bool {
         ExprKind::Variable(_)
         | ExprKind::PropertyAccess { .. }
         | ExprKind::DynamicPropertyAccess { .. }
-        | ExprKind::StaticPropertyAccess { .. } => true,
+        | ExprKind::StaticPropertyAccess { .. }
+        | ExprKind::DynamicStaticPropertyAccess { .. } => true,
         ExprKind::ArrayAccess { array, .. } => is_array_assignment_base(array),
         _ => is_temporary_write_base(expr),
     }
@@ -486,6 +490,17 @@ impl AssignmentExpressionLowerer {
                     object, property: Box::new(property),
                 }, span)
             }
+            ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+                let property = if matches!(property.kind, ExprKind::StringLiteral(_)) {
+                    property
+                } else {
+                    let name_span = property.span;
+                    Box::new(self.bind_temp(Expr::new(ExprKind::Cast {
+                        target: CastType::String, expr: property,
+                    }, name_span)))
+                };
+                Expr::new(ExprKind::DynamicStaticPropertyAccess { receiver, property }, span)
+            }
             ExprKind::ArrayAccess { array, index }
                 if update_dimension_base_is_snapshotted(&array) =>
             {
@@ -562,7 +577,7 @@ impl AssignmentExpressionLowerer {
                         array_span,
                     ),
                     other @ Expr {
-                        kind: ExprKind::ArrayAccess { .. },
+                        kind: ExprKind::ArrayAccess { .. } | ExprKind::DynamicStaticPropertyAccess { .. },
                         ..
                     } => self.stabilize_receiver(other, rhs),
                     // `f()[k] = v` / `$this[k] = v`: the write goes to the evaluated value.
@@ -593,6 +608,9 @@ impl AssignmentExpressionLowerer {
             ),
             ExprKind::StaticPropertyAccess { receiver, property } => {
                 Expr::new(ExprKind::StaticPropertyAccess { receiver, property }, span)
+            }
+            kind @ ExprKind::DynamicStaticPropertyAccess { .. } => {
+                self.stabilize_receiver(Expr::new(kind, span), rhs)
             }
             // The append form hands the base itself here (`f()[] = v`, `$this[] = v`).
             other => {
@@ -629,6 +647,14 @@ impl AssignmentExpressionLowerer {
                 ExprKind::ArrayAccess {
                     array: Box::new(self.stabilize_receiver(*array, rhs)),
                     index: Box::new(self.stabilize_dimension_index(*index, rhs)),
+                },
+                span,
+            ),
+            // The name is an operand; the property itself is fetched when the write runs.
+            ExprKind::DynamicStaticPropertyAccess { receiver, property } => Expr::new(
+                ExprKind::DynamicStaticPropertyAccess {
+                    receiver,
+                    property: Box::new(self.stabilize_dimension_index(*property, rhs)),
                 },
                 span,
             ),
@@ -1107,7 +1133,7 @@ fn assignment_target_may_write_dependency(target: &Expr, dependencies: &HashSet<
         | ExprKind::NullsafePropertyAccess { object, .. } => {
             expr_contains_dependency(object, dependencies)
         }
-        ExprKind::StaticPropertyAccess { .. } => false,
+        ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicStaticPropertyAccess { .. } => false,
         _ => expr_contains_dependency(target, dependencies),
     }
 }

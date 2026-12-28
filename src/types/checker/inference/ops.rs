@@ -836,6 +836,7 @@ impl Checker {
                 for arg in args {
                     self.infer_descriptor_call_arg_type(arg, env)?;
                 }
+                self.file_string_callee_builtin_result(var, args, expr.span, env);
                 // The callee is resolved at runtime, so `clone` is reachable through this
                 // variable and the destination object is not knowable here. An override that
                 // this call can carry has to find runtime-shaped property storage waiting
@@ -1492,8 +1493,34 @@ impl Checker {
             // runs although `array_reverse($mixed)` is refused. The generic path decides.
             Err(_) => return Ok(None),
         };
-        self.first_class_builtin_call_types.insert(span, result.clone());
+        self.first_class_builtin_call_types.insert(span, (builtin, result.clone()));
         Ok(Some(result))
+    }
+
+    /// Files the result of the builtin a string variable names at `$f(...)`, for the lowering that
+    /// resolves the same name.
+    ///
+    /// The call itself stays opaque to the checker: a refusal is the direct call's own view and
+    /// belongs to the run-time call, and a by-reference parameter binds the caller's place there.
+    pub(crate) fn file_string_callee_builtin_result(
+        &mut self,
+        var: &str,
+        args: &[Expr],
+        span: Span,
+        env: &TypeEnv,
+    ) {
+        let key = (self.current_loop_storage_scope.clone(), var.to_string());
+        let Some(builtin) = self.string_builtin_callees.get(&key).cloned() else {
+            return;
+        };
+        let by_reference = crate::types::first_class_callable_builtin_sig(&builtin)
+            .is_none_or(|sig| sig.ref_params.iter().any(|by_ref| *by_ref));
+        if by_reference || self.canonical_extern_function_name_folded(&builtin).is_some() {
+            return;
+        }
+        if let Ok(Some(result)) = self.check_builtin(&builtin, args, span, env) {
+            self.first_class_builtin_call_types.insert(span, (builtin, result));
+        }
     }
 
     /// Resolves a callable-array receiver expression to a static class receiver.

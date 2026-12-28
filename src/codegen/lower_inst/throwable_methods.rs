@@ -12,10 +12,6 @@ use super::*;
 use crate::codegen_support::emit::Emitter;
 
 /// Returns true when a direct method call can be satisfied from the compact Throwable payload.
-///
-/// PDOException keeps getCode on its PHP implementation because its SQLSTATE string lives
-/// outside the compiler-owned integer code payload. getPrevious uses the inherited final
-/// Throwable accessor.
 pub(super) fn is_throwable_standard_method_call(
     ctx: &FunctionContext<'_>,
     class_name: &str,
@@ -33,21 +29,6 @@ pub(crate) fn is_throwable_standard_method_call_in(
     method_name: &str,
 ) -> bool {
     let method_key = php_symbol_key(method_name);
-    let mut current = Some(class_name.trim_start_matches('\\'));
-    let mut pdo_exception_receiver = false;
-    while let Some(name) = current {
-        if name == "PDOException" {
-            pdo_exception_receiver = true;
-            break;
-        }
-        current = module
-            .class_infos
-            .get(name)
-            .and_then(|info| info.parent.as_deref());
-    }
-    if pdo_exception_receiver && method_key == "getcode" {
-        return false;
-    }
     is_throwable_standard_method_key(&method_key)
         && class_is_throwable_like_in(module, class_name)
 }

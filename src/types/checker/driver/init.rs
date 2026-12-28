@@ -110,6 +110,7 @@ impl Checker {
             callable_array_target_versions: HashMap::default(),
             next_callable_array_target_version: 0,
             first_class_callable_targets: HashMap::default(),
+            string_builtin_callees: HashMap::default(),
             reflection_class_targets: HashMap::default(),
             interfaces: HashMap::default(),
             interface_doc_comments: HashMap::default(),

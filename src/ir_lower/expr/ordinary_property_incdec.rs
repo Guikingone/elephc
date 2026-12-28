@@ -18,7 +18,8 @@ pub(super) fn captured_arithmetic<'a>(
     conditional: Option<&str>,
 ) -> Option<(&'a Expr, &'a str)> {
     if conditional.is_some() || !matches!(target.kind,
-        ExprKind::PropertyAccess { .. } | ExprKind::DynamicPropertyAccess { .. } | ExprKind::StaticPropertyAccess { .. }) { return None; }
+        ExprKind::PropertyAccess { .. } | ExprKind::DynamicPropertyAccess { .. } | ExprKind::StaticPropertyAccess { .. }
+            | ExprKind::DynamicStaticPropertyAccess { .. }) { return None; }
     let ExprKind::Variable(name) = &value.kind else { return None; };
     if !crate::names::is_generated_local_name(name) || !name.contains("__elephc_incdec_new_") {
         return None;

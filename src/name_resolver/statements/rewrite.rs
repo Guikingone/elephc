@@ -233,6 +233,19 @@ pub(super) fn resolve_regular_stmt(
             index: ctx.expr(index),
             source: ctx.expr(source),
         },
+        StmtKind::DynamicStaticPropertyWrite {
+            receiver,
+            property,
+            index,
+            append,
+            value,
+        } => StmtKind::DynamicStaticPropertyWrite {
+            receiver: ctx.static_receiver(receiver),
+            property: Box::new(ctx.expr(property)),
+            index: index.as_ref().map(|index| ctx.expr(index)),
+            append: *append,
+            value: ctx.expr(value),
+        },
         StmtKind::PropertyArrayPush {
             object,
             property,

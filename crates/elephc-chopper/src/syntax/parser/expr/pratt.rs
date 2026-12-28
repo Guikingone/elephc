@@ -1220,7 +1220,8 @@ pub(super) fn is_runtime_write_target(target: &Expr) -> bool {
     matches!(
         target.kind,
         ExprKind::PropertyAccess { .. } | ExprKind::DynamicPropertyAccess { .. }
-            | ExprKind::StaticPropertyAccess { .. } | ExprKind::ArrayAccess { .. }
+            | ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicStaticPropertyAccess { .. }
+            | ExprKind::ArrayAccess { .. }
     ) || matches!(&target.kind, ExprKind::Runtime(runtime) if matches!(runtime.as_ref(),
         crate::syntax::parser::ast::RuntimeExpr::AppendSlot(_)
             | crate::syntax::parser::ast::RuntimeExpr::VariableVariable(_)

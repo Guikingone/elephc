@@ -122,6 +122,32 @@ pub(super) fn static_callback_operand_is_recoverable(ctx: &FunctionContext<'_>, 
         })
 }
 
+/// Whether a statically bound user callback takes the runtime's arguments in the registers the
+/// runtime passes them in.
+///
+/// A string handed to an `int` parameter, or an int to a `float` one, needs php's conversion or
+/// `TypeError`, which only the descriptor invoker performs. Boxed arguments go through the direct
+/// adapter, and a callback that is not a user function has its own binding.
+pub(super) fn static_callback_takes_argument_types(
+    ctx: &FunctionContext<'_>,
+    value: ValueId,
+    argument_types: &[PhpType],
+) -> bool {
+    let Ok(callback) = static_callback_name_operand(ctx, value, "static callback probe") else {
+        return false;
+    };
+    ctx.callable_function_by_name(&callback.name).is_none_or(|callee| {
+        callee.params.iter().zip(argument_types).all(|(param, argument)| {
+            let argument = argument.codegen_repr();
+            let param = param.php_type.codegen_repr();
+            let scalar = |ty: &PhpType| {
+                matches!(ty, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::TaggedScalar)
+            };
+            param == argument || !(scalar(&param) && scalar(&argument))
+        })
+    })
+}
+
 /// Returns true when a callback operand is a dynamic callable local, such as a parameter.
 pub(super) fn descriptor_callback_local_without_same_block_store(
     ctx: &FunctionContext<'_>,

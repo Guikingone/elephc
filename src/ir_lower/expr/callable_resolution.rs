@@ -93,6 +93,41 @@ pub(super) fn static_callable_call_accepts_args(callback_args: &[Expr]) -> bool 
     !(callback_args.iter().any(is_spread_arg) && !has_static_call_spread_args(callback_args))
 }
 
+/// Whether a builtin declared `mixed` returns a type only its checker hook knows, at a call site
+/// the checker has no answer for.
+///
+/// A by-reference parameter needs the caller's own storage, and a builtin without a descriptor
+/// wrapper has no other path, so both keep the direct call.
+fn builtin_result_needs_the_checker(
+    ctx: &LoweringContext<'_, '_>,
+    name: &str,
+    sig: Option<&FunctionSig>,
+    span: crate::span::Span,
+) -> bool {
+    use crate::builtins::semantics::{BuiltinCallablePolicy, BuiltinValidation};
+    let name = php_symbol_key(name.trim_start_matches('\\'));
+    let filed = ctx.first_class_builtin_call_types.get(&span);
+    if span.line != 0 && filed.is_some_and(|(builtin, _)| *builtin == name) {
+        return false;
+    }
+    let Some(def) = crate::builtins::registry::lookup(&name)
+    else {
+        return false;
+    };
+    let semantics = &def.spec.semantics;
+    matches!(def.return_type, PhpType::Mixed)
+        && matches!(semantics.validation, BuiltinValidation::CheckerHook { .. })
+        && matches!(
+            semantics.callable,
+            BuiltinCallablePolicy::Dynamic(_) | BuiltinCallablePolicy::DynamicRuntime(_)
+        )
+        && !matches!(
+            semantics.result_type,
+            crate::builtins::semantics::BuiltinResultType::Shared(_)
+        )
+        && !sig.is_some_and(|sig| sig.ref_params.iter().any(|by_ref| *by_ref))
+}
+
 /// Returns the static PHP type of one callable argument at this lowering point.
 ///
 /// The checker does not validate the arguments of a `$callable(...)` site; it only knows the
@@ -725,6 +760,12 @@ pub(super) fn lower_static_callable_call(
                 ctx, &function_name, sig.as_ref(), callback_args, expr,
             ) {
                 return Some(call);
+            }
+            // `$f = 'array_diff'; $f([1, 2], [1])`: the checker answered nothing for this site, and
+            // the declared `mixed` is not what the runtime function returns. The descriptor's
+            // wrapper is typed from its own operands, so the call goes through it.
+            if builtin_result_needs_the_checker(ctx, &function_name, sig.as_ref(), expr.span) {
+                return None;
             }
             // Source-order argument evaluation publishes each owned argument before the next one
             // is evaluated, so a later argument that throws cannot strand an earlier one. The

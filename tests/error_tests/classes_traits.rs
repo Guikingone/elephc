@@ -1409,8 +1409,8 @@ fn test_error_pdo_row_constructor_is_private() {
 #[test]
 fn test_error_pdo_exception_internal_factory_is_private() {
     expect_pdo_error(
-        "<?php $error = PDOException::__elephcFromErrorInfo('x', ['HY000', 1]);",
-        "Cannot access private method: PDOException::__elephcFromErrorInfo",
+        "<?php $error = PDOException::__elephc_from_error_info('x', ['HY000', 1]);",
+        "Cannot access private method: PDOException::__elephc_from_error_info",
     );
 }
 

@@ -5402,6 +5402,25 @@ fn run_startup(name: &str, files: &[(&str, &str)], preload_script: Option<&str>)
     text(&run(&dir).stdout)
 }
 
+/// An interface only the preload's `$classes[] = '…'` list names, under a CLI SAPI where the
+/// script returns before it declares anything: it does not exist until the loader includes its
+/// file, and exists afterwards. Its activation event used to be dropped, so Symfony's
+/// `DebugClassLoader` refused `HttpClientInterface` as missing from its own file.
+#[test]
+fn test_a_class_the_preload_list_names_is_declared_by_its_include() {
+    let mut files = STARTUP_FILES.to_vec();
+    files.retain(|(path, _)| *path != "main.php");
+    files.extend([
+        ("src/Face.php", "<?php\nnamespace App;\ninterface Face { const K = 1; }\n"),
+        ("main.php", "<?php\nrequire __DIR__ . '/autoload.php';\n$n = $argc > 0 ? 'App\\Face' : 'x';\nvar_dump(interface_exists($n, false));\nvar_dump(interface_exists($n));\nvar_dump(interface_exists($n, false));\n"),
+    ]);
+    let preload = "<?php\nif (in_array(PHP_SAPI, ['cli', 'phpdbg', 'embed'], true)) { return; }\nrequire __DIR__ . '/../autoload.php';\n$classes = [];\n$classes[] = 'App\\Face';\nforeach ($classes as $c) { interface_exists($c); }\n";
+    assert_eq!(
+        run_startup("preload_list_interface", &files, Some(preload)),
+        "bool(false)\n<App\\Face>bool(true)\nbool(true)\n"
+    );
+}
+
 /// The composer layout and echoing loader of the startup tests.
 const STARTUP_FILES: &[(&str, &str)] = &[
     ("composer.json", r#"{"autoload":{"psr-4":{"App\\":"src/","Lib\\":"vendor/lib/"}}}"#),

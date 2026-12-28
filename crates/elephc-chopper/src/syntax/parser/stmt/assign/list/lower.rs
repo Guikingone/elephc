@@ -241,6 +241,15 @@ fn lower_assignment_target(target: Expr, value: Expr, span: Span) -> Option<Stmt
                     value,
                 }
             }
+            ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+                StmtKind::DynamicStaticPropertyWrite {
+                    receiver,
+                    property,
+                    index: Some(*index),
+                    append: false,
+                    value,
+                }
+            }
             _ => return None,
         },
         ExprKind::PropertyAccess { object, property } => StmtKind::PropertyAssign {
@@ -256,6 +265,15 @@ fn lower_assignment_target(target: Expr, value: Expr, span: Span) -> Option<Stmt
             property,
             value,
         },
+        ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+            StmtKind::DynamicStaticPropertyWrite {
+                receiver,
+                property,
+                index: None,
+                append: false,
+                value,
+            }
+        }
         _ => return None,
     };
     Some(Stmt::new(kind, span))
@@ -289,6 +307,15 @@ fn lower_append_target(base: Expr, value: Expr, span: Span) -> Option<Stmt> {
             StmtKind::StaticPropertyArrayPush {
                 receiver,
                 property,
+                value,
+            }
+        }
+        ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+            StmtKind::DynamicStaticPropertyWrite {
+                receiver,
+                property,
+                index: None,
+                append: true,
                 value,
             }
         }

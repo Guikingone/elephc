@@ -649,7 +649,15 @@ pub(super) fn resolve_expr(
         }
         ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
             ExprKind::DynamicStaticPropertyAccess {
-                receiver: resolve_other_receiver(receiver, current_namespace, imports, symbols),
+                receiver: match receiver {
+                    StaticReceiver::Named(name) => StaticReceiver::Named(resolved_name(
+                        resolve_special_or_class_name(name, current_namespace, imports, symbols),
+                    )),
+                    StaticReceiver::Generic(class_type) => StaticReceiver::Generic(
+                        resolve_type_expr(class_type, current_namespace, imports, symbols),
+                    ),
+                    _ => resolve_other_receiver(receiver, current_namespace, imports, symbols),
+                },
                 property: Box::new(resolve_expr(property, current_namespace, imports, symbols)),
             }
         }

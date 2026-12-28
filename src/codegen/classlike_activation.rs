@@ -116,9 +116,21 @@ pub(super) fn activation_cell(module: &Module, kind: ClassLikeKind, name: &str) 
         .then(|| crate::names::classlike_activation_symbol(kind, name))
 }
 
+/// Raises an activation cell that is still clear, giving it the next declaration rank
+/// (`__rt_classlike_raise`); a raised one keeps its state and rank.
+pub(super) fn emit_raise_cell(emitter: &mut crate::codegen_support::emit::Emitter, cell: &str) {
+    use crate::codegen_support::abi;
+    let address = abi::temp_int_reg(emitter.target);
+    abi::emit_symbol_address(emitter, address, cell);
+    abi::emit_call_label(emitter, "__rt_classlike_raise");
+}
+
 /// Activation cells raised when `kind`/`name` is declared: its own cell followed by the cells
 /// of every ancestor PHP must load to bind it (parent classes, implemented or extended
-/// interfaces, and used traits, transitively), deduplicated in breadth-first order.
+/// interfaces, and used traits, transitively), deduplicated.
+///
+/// The order is the one php's class table gets: a file's class is listed before the parent its
+/// binding loads, then come the parent's own ancestors, the traits and the interfaces.
 ///
 /// PHP resolves the whole inheritance chain when it binds a class declaration, so an autoloaded
 /// subclass makes every ancestor `class_exists(..., false)`. Compiled classes link statically
@@ -132,9 +144,9 @@ pub(super) fn activation_closure_cells(
 ) -> Vec<String> {
     let mut cells = Vec::new();
     let mut visited: std::collections::HashSet<(u8, String)> = std::collections::HashSet::default();
-    let mut queue: std::collections::VecDeque<(ClassLikeKind, String)> = std::collections::VecDeque::new();
-    queue.push_back((kind, name.trim_start_matches('\\').to_string()));
-    while let Some((kind, name)) = queue.pop_front() {
+    let mut pending = vec![(kind, name.trim_start_matches('\\').to_string())];
+    while let Some((kind, name)) = pending.pop() {
+        let mut queue: Vec<(ClassLikeKind, String)> = Vec::new();
         let key = php_symbol_key(&name);
         let rank = match kind {
             ClassLikeKind::Class => 0,
@@ -146,7 +158,12 @@ pub(super) fn activation_closure_cells(
         if !visited.insert((rank, key.clone())) {
             continue;
         }
-        if let Some(cell) = activation_cell(module, kind, &name) {
+        // A class carried only to answer existence probes is loaded through its own flag.
+        let load_flag = module
+            .deferred_class_loads
+            .contains(&key)
+            .then(|| super::source_units::deferred_class_symbol(&key));
+        for cell in activation_cell(module, kind, &name).into_iter().chain(load_flag) {
             if !cells.contains(&cell) {
                 cells.push(cell);
             }
@@ -155,23 +172,23 @@ pub(super) fn activation_closure_cells(
             ClassLikeKind::Class | ClassLikeKind::Enum => {
                 if let Some((_, info)) = module.class_info_by_key(&key) {
                     if let Some(parent) = &info.parent {
-                        queue.push_back((ClassLikeKind::Class, parent.clone()));
-                    }
-                    for interface in &info.declared_interfaces {
-                        queue.push_back((ClassLikeKind::Interface, interface.clone()));
-                    }
-                    for interface in &info.interfaces {
-                        queue.push_back((ClassLikeKind::Interface, interface.clone()));
+                        queue.push((ClassLikeKind::Class, parent.clone()));
                     }
                     for used in &info.used_traits {
-                        queue.push_back((ClassLikeKind::Trait, used.clone()));
+                        queue.push((ClassLikeKind::Trait, used.clone()));
+                    }
+                    for interface in &info.declared_interfaces {
+                        queue.push((ClassLikeKind::Interface, interface.clone()));
+                    }
+                    for interface in &info.interfaces {
+                        queue.push((ClassLikeKind::Interface, interface.clone()));
                     }
                 }
             }
             ClassLikeKind::Interface => {
                 if let Some((_, info)) = module.interface_info_by_key(&key) {
                     for parent in &info.parents {
-                        queue.push_back((ClassLikeKind::Interface, parent.clone()));
+                        queue.push((ClassLikeKind::Interface, parent.clone()));
                     }
                 }
             }
@@ -181,12 +198,14 @@ pub(super) fn activation_closure_cells(
                 });
                 if let Some(uses) = uses {
                     for used in uses {
-                        queue.push_back((ClassLikeKind::Trait, used.clone()));
+                        queue.push((ClassLikeKind::Trait, used.clone()));
                     }
                 }
             }
             ClassLikeKind::Function => {}
         }
+        // The last one pushed is visited first, so the ancestors go in backwards.
+        pending.extend(queue.into_iter().rev());
     }
     cells
 }

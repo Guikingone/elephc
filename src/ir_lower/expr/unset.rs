@@ -83,9 +83,17 @@ pub(super) fn lower_unset_locals(
     Some(null)
 }
 
-/// Splits `$object->$name[$k1]…[$kn]` into the receiver, the name expression and the keys, outermost
-/// container first. `None` for any other `unset()` target.
-fn runtime_named_element(arg: &Expr) -> Option<(&Expr, &Expr, Vec<&Expr>)> {
+/// The holder of a property an `unset()` target names at run time.
+enum RuntimeNamedOwner<'a> {
+    /// `$object->$name[...]`.
+    Object(&'a Expr),
+    /// `Class::${$name}[...]`.
+    Class(&'a StaticReceiver),
+}
+
+/// Splits `$object->$name[$k1]…[$kn]`, or its static form, into the holder, the name expression and
+/// the keys, outermost container first. `None` for any other `unset()` target.
+fn runtime_named_element(arg: &Expr) -> Option<(RuntimeNamedOwner<'_>, &Expr, Vec<&Expr>)> {
     let mut keys = Vec::new();
     let mut base = arg;
     while let ExprKind::ArrayAccess { array, index } = &base.kind {
@@ -95,19 +103,27 @@ fn runtime_named_element(arg: &Expr) -> Option<(&Expr, &Expr, Vec<&Expr>)> {
     keys.reverse();
     match &base.kind {
         ExprKind::DynamicPropertyAccess { object, property } if !keys.is_empty() => {
-            Some((object, property, keys))
+            Some((RuntimeNamedOwner::Object(object), property, keys))
+        }
+        ExprKind::DynamicStaticPropertyAccess { receiver, property } if !keys.is_empty() => {
+            Some((RuntimeNamedOwner::Class(receiver), property, keys))
         }
         _ => None,
     }
 }
 
 /// Returns whether an element of a runtime-named property is left to
-/// [`lower_unset_runtime_named_element`]: a program with native XML objects lowers these targets
-/// through its own dimension paths.
+/// [`lower_unset_runtime_named_element`]: a program with native XML objects lowers the instance
+/// targets through its own dimension paths, which know no static property.
 fn needs_runtime_named_element(ctx: &LoweringContext<'_, '_>, arg: &Expr, array: &Expr) -> bool {
-    runtime_named_element(arg).is_some()
-        && !opaque_property_dimension::supports(ctx, array)
-        && !mixed_dimension::supports(ctx, array)
+    match runtime_named_element(arg) {
+        Some((RuntimeNamedOwner::Class(_), _, _)) => true,
+        Some((RuntimeNamedOwner::Object(_), _, _)) => {
+            !opaque_property_dimension::supports(ctx, array)
+                && !mixed_dimension::supports(ctx, array)
+        }
+        None => false,
+    }
 }
 
 /// Lowers `unset($object->$name[$key]…)`: every operand is evaluated once, then the property's
@@ -116,7 +132,7 @@ fn needs_runtime_named_element(ctx: &LoweringContext<'_, '_>, arg: &Expr, array:
 /// the removal through its own `offsetUnset()`, so it is not stored again.
 fn lower_unset_runtime_named_element(ctx: &mut LoweringContext<'_, '_>, arg: &Expr) {
     use crate::synthetic_class::{e_call, e_not, e_var, s_assign, s_expr, s_if};
-    let Some((object, property, keys)) = runtime_named_element(arg) else {
+    let Some((owner, property, keys)) = runtime_named_element(arg) else {
         return;
     };
     let mut temps = Vec::new();
@@ -125,13 +141,21 @@ fn lower_unset_runtime_named_element(ctx: &mut LoweringContext<'_, '_>, arg: &Ex
         temps.push(temp);
         named
     };
-    let object = once(ctx, object);
-    let property = once(ctx, property);
+    let object = match owner {
+        RuntimeNamedOwner::Object(object) => Some(once(ctx, object)),
+        RuntimeNamedOwner::Class(_) => None,
+    };
+    let property = Box::new(once(ctx, property));
     let keys: Vec<Expr> = keys.into_iter().map(|key| once(ctx, key)).collect();
     let member = Expr::new(
-        ExprKind::DynamicPropertyAccess {
-            object: Box::new(object.clone()),
-            property: Box::new(property.clone()),
+        match owner {
+            RuntimeNamedOwner::Object(_) => ExprKind::DynamicPropertyAccess {
+                object: Box::new(object.expect("an instance target captured its object")),
+                property,
+            },
+            RuntimeNamedOwner::Class(receiver) => {
+                ExprKind::DynamicStaticPropertyAccess { receiver: receiver.clone(), property }
+            }
         },
         arg.span,
     );

@@ -2327,7 +2327,7 @@ fn lower_body_into_function(
         (String, Span),
         crate::fast_hash::FastSet<String>,
     >,
-    first_class_builtin_call_types: &crate::fast_hash::FastMap<Span, PhpType>,
+    first_class_builtin_call_types: &crate::fast_hash::FastMap<Span, (String, PhpType)>,
     generic_call_sites: &crate::fast_hash::FastMap<(String, Span), String>,
     doc_return_sites: &crate::fast_hash::FastMap<(String, Span), crate::types::PhpType>,
     doc_inline_sites: &crate::fast_hash::FastMap<(String, Span), crate::types::PhpType>,
@@ -3616,6 +3616,8 @@ fn closure_signature_from_ast(
     }
     signature.is_generator = source_is_generator
         || crate::types::checker::yield_validation::body_contains_yield(body);
+    signature.decl_site =
+        std::mem::take(&mut signature.decl_site).returning(return_type, signature.is_generator);
     if signature.is_generator {
         signature.return_type = PhpType::Object("Generator".to_string());
         return signature;

@@ -40,6 +40,7 @@ use crate::codegen::platform::Arch;
 use crate::codegen_support::fd_tables::FdTable;
 use crate::codegen::UNINITIALIZED_TYPED_PROPERTY_SENTINEL;
 use crate::ir::{Module, RuntimeFnId};
+use crate::codegen_support::runtime::DECLARED_COUNT_SYMBOL;
 use crate::names::{classlike_activation_symbol, ir_global_symbol, ir_global_written_symbol};
 use std::collections::BTreeSet;
 use super::classlike_activation::PRELOADED_DECLARATION;
@@ -675,6 +676,8 @@ fn preload_activation_cells(module: &Module, data: &DataSection) -> Option<Vec<S
                     .map(|event| classlike_activation_symbol(event.kind, &event.name))
                     .filter(|cell| data.has_comm(cell)),
             );
+            // The ranks a request gives continue after the preload's.
+            cells.insert(DECLARED_COUNT_SYMBOL.to_string());
             cells.into_iter().collect()
         })
 }
@@ -708,14 +711,15 @@ const FN_VARIANT_CELL_PREFIX: &str = "_fn_variant_active_";
 fn emit_preloaded_state(emitter: &mut Emitter, value: &str) {
     match emitter.target.arch {
         Arch::AArch64 => {
+            emitter.instruction(&format!("orr x11, {value}, #{PRELOADED_DECLARATION}")); // 3 in the low byte marks a preloaded declaration, under its rank
             emitter.instruction(&format!("cmp {value}, #0"));                   // did the preload declare this name?
-            emitter.instruction(&format!("cset {value}, ne"));                  // 1 when it did
-            emitter.instruction(&format!("add {value}, {value}, {value}, lsl #1")); // 3 marks a preloaded declaration
+            emitter.instruction(&format!("csel {value}, x11, {value}, ne"));    // a clear cell stays clear
         }
         Arch::X86_64 => {
-            emitter.instruction(&format!("neg {value}"));                       // the carry says whether the preload declared this name
-            emitter.instruction(&format!("sbb {value}, {value}"));              // all ones when it did, else zero
-            emitter.instruction(&format!("and {value}, {PRELOADED_DECLARATION}")); // 3 marks a preloaded declaration
+            emitter.instruction(&format!("mov r11, {value}"));                  // the cell's state and rank
+            emitter.instruction(&format!("or r11, {PRELOADED_DECLARATION}"));   // 3 in the low byte marks a preloaded declaration
+            emitter.instruction(&format!("test {value}, {value}"));             // did the preload declare this name?
+            emitter.instruction(&format!("cmovne {value}, r11"));               // a clear cell stays clear
         }
     }
 }
@@ -729,7 +733,7 @@ fn emit_preload_cell_copies(emitter: &mut Emitter, cells: &[String], restore: bo
             abi::emit_store_reg_to_symbol(emitter, value, cell, 0);
         } else {
             abi::emit_load_symbol_to_reg(emitter, value, cell, 0);
-            if !cell.starts_with(FN_VARIANT_CELL_PREFIX) {
+            if !cell.starts_with(FN_VARIANT_CELL_PREFIX) && cell != DECLARED_COUNT_SYMBOL {
                 emit_preloaded_state(emitter, value);
             }
             abi::emit_store_reg_to_symbol(emitter, value, PRELOAD_CELLS_SYMBOL, 8 * index);
@@ -800,6 +804,8 @@ fn emit_define_flag_resets(emitter: &mut Emitter, module: &Module, data: &DataSe
 /// a flag a previous request raised would otherwise make the next one skip the branch that the
 /// probe guards.
 fn emit_deferred_class_load_resets(emitter: &mut Emitter, module: &Module, data: &DataSection) {
+    // The next request ranks its own declarations from the first one.
+    abi::emit_store_zero_to_symbol(emitter, DECLARED_COUNT_SYMBOL, 0);
     for name in &module.deferred_class_loads {
         let label = super::source_units::deferred_class_symbol(name);
         if data.has_comm(&label) {

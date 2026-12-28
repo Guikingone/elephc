@@ -53,6 +53,7 @@ fn scan_referenced_static_property_class_names(module: &Module) -> HashSet<Strin
                 inst.op,
                 Op::LoadStaticProperty
                     | Op::LoadDynamicStaticProperty
+                    | Op::ProbeDynamicStaticProperty
                     | Op::LoadStaticPropertyRefCell
                     | Op::StoreStaticProperty
                     | Op::StoreDynamicStaticProperty
@@ -71,7 +72,8 @@ fn scan_referenced_static_property_class_names(module: &Module) -> HashSet<Strin
             };
             if matches!(
                 inst.op,
-                Op::LoadDynamicStaticProperty | Op::StoreDynamicStaticProperty
+                Op::LoadDynamicStaticProperty | Op::ProbeDynamicStaticProperty
+                    | Op::StoreDynamicStaticProperty
             ) {
                 if let Some(class_name) =
                     resolve_static_property_metadata_class(module, function, label)

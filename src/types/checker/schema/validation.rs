@@ -107,7 +107,10 @@ pub(crate) fn build_method_sig(
     if method.variadic.is_some() {
         ref_params.push(method.variadic_by_ref);
     }
-    let mut sig = Checker::callable_wrapper_sig(&FunctionSig { decl_site: crate::types::DeclSite::of(method.span),
+    let mut sig = Checker::callable_wrapper_sig(&FunctionSig { decl_site: crate::types::DeclSite::of(method.span).returning(
+            method.return_type.as_ref(),
+            crate::types::checker::yield_validation::body_contains_yield(&method.body),
+        ),
         params,
         param_type_exprs: method
             .params
@@ -659,22 +662,6 @@ fn with_by_ref_variadic_element(
     Ok(sig)
 }
 
-/// Returns true for PDO's internal SQLSTATE-aware widening of `Exception::getCode()`.
-pub(crate) fn is_pdo_exception_get_code_contract(
-    class_name: &str,
-    method_name: &str,
-    return_type: &PhpType,
-) -> bool {
-    let PhpType::Union(types) = return_type else {
-        return false;
-    };
-    class_name.trim_start_matches('\\') == "PDOException"
-        && php_symbol_key(method_name) == "getcode"
-        && types.len() == 2
-        && types.contains(&PhpType::Str)
-        && types.contains(&PhpType::Int)
-}
-
 /// Checks a preserved late-static parent/interface return against a child declaration.
 ///
 /// A concrete class name cannot replace `static`: that would become unsound for further
@@ -867,11 +854,7 @@ pub(crate) fn validate_override_signature(
         });
     let return_compatible = omits_to_string_return
         || tentative_simplexml_count
-        || is_pdo_exception_get_code_contract(
-            class_name,
-            &method.name,
-            &child_sig.return_type,
-        ) || late_static_compatible.unwrap_or_else(|| {
+        || late_static_compatible.unwrap_or_else(|| {
         declared_return_type_compatible(
             checker,
             &parent_sig.return_type,

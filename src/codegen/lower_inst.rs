@@ -592,6 +592,9 @@ fn lower_instruction_by_op(
         Op::LoadDynamicStaticProperty => {
             static_properties::lower_load_dynamic_static_property(ctx, &inst)
         }
+        Op::ProbeDynamicStaticProperty => {
+            static_properties::lower_probe_dynamic_static_property(ctx, &inst)
+        }
         Op::StoreStaticProperty => static_properties::lower_store_static_property(ctx, &inst),
         Op::StoreDynamicStaticProperty => {
             static_properties::lower_store_dynamic_static_property(ctx, &inst)

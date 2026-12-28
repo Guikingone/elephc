@@ -161,7 +161,7 @@ pub(crate) fn lower_count(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> 
         require_recursive_count_is_flat(&ty)?;
         emit_count_mode_guard(ctx, expect_operand(inst, 1)?)?;
     }
-    match ty {
+    match ty.clone() {
         PhpType::Array(_) | PhpType::AssocArray { .. } => {
             ctx.load_value_to_result(value)?;
             let result_reg = abi::int_result_reg(ctx.emitter);
@@ -277,6 +277,29 @@ pub(crate) fn lower_count(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> 
                 ctx,
                 &format!("{COUNT_TYPE_ERROR_PREFIX}{class_name} given"),
             );
+            store_if_result(ctx, inst)
+        }
+        PhpType::Bool | PhpType::False => {
+            // php prints a boolean by value.
+            let true_case = ctx.next_label("count_true");
+            ctx.load_value_to_result(value)?;
+            abi::emit_branch_if_int_result_nonzero(ctx.emitter, &true_case);
+            emit_count_type_error(ctx, "false");
+            ctx.emitter.label(&true_case);
+            emit_count_type_error(ctx, "true");
+            store_if_result(ctx, inst)
+        }
+        // `is_array($s) ? count($s) : 0` over a value of a known scalar type is never reached,
+        // and php refuses the count only when it runs.
+        PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Void | PhpType::Resource(_) => {
+            let type_name = match ty {
+                PhpType::Int => "int",
+                PhpType::Float => "float",
+                PhpType::Str => "string",
+                PhpType::Void => "null",
+                _ => "resource",
+            };
+            emit_count_type_error(ctx, type_name);
             store_if_result(ctx, inst)
         }
         other => Err(CodegenIrError::unsupported(format!(

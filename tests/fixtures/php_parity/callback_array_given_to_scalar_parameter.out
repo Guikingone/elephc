@@ -1,0 +1,4 @@
+{closure): Argument #1 ($z) must be of type string, array given, called on line 4
+need(): Argument #1 ($a) must be of type int, array given, called on line 6
+need(): Argument #1 ($a) must be of type int, array given, called on line 7
+{closure): Argument #1 ($z) must be of type int, array given

@@ -54,7 +54,7 @@ pub use boxed_owner::emit_throwable_boxed_owners;
 pub use cleanup_frames::emit_exception_cleanup_frames;
 pub use main_activation::emit_main_activation;
 pub use recorded_trace::emit_recorded_trace;
-pub(crate) use main_activation::{emit_publish_engine_site, emit_unwind_to_main};
+pub(crate) use main_activation::{emit_publish_engine_site, emit_unwind_for_exit, emit_unwind_to_main};
 pub use call_operand_owner::emit_cleanup_call_operand_owner;
 pub use call_operand_records::emit_call_operand_records;
 pub(crate) use protected::emit as emit_protected;

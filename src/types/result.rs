@@ -184,6 +184,11 @@ pub enum ThrowAccessKind {
         /// (`Checker::callee_is_php_internal`).
         internal_callee: bool,
     },
+    /// An argument whose static type the parameter refuses, or converts only for some values, with
+    /// no more precise record: a closure's or a callback's parameter, a string at `?int`. Keyed by
+    /// the ARGUMENT's span. Lowering boxes the value, so the check every `mixed` argument meets
+    /// converts it or throws php's `TypeError` when the call runs.
+    BoundAtRunTime,
     /// Where the callee an argument binds against is declared. Keyed by the ARGUMENT's span; php
     /// raises a binding diagnostic (the float-string precision deprecation, for one) inside the
     /// callee, so it names this line, not the call's.
@@ -379,7 +384,7 @@ pub struct CheckResult {
     /// not hold.
     pub branch_boxed_store_sites: HashSet<Span>,
     /// See `Checker::first_class_builtin_call_types`.
-    pub first_class_builtin_call_types: HashMap<Span, PhpType>,
+    pub first_class_builtin_call_types: HashMap<Span, (String, PhpType)>,
     /// Fixed-point array-local storage contracts keyed by function-like scope and loop span.
     pub loop_storage_types: LoopStorageTypes,
     /// `(function-like scope, local name)` pairs for `string` locals that are a `++`/`--`

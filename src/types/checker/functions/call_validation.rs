@@ -1246,11 +1246,14 @@ impl Checker {
 
     /// `require_compatible_arg_type()` for an argument a callback receives: in weak mode php
     /// converts a `Stringable` object handed to a `string` parameter, so it is not refused.
+    ///
+    /// Any other mismatch is left to the run-time check when it covers the parameter's type.
     fn require_callback_arg_type(
-        &self,
+        &mut self,
         expected: &PhpType,
         actual: &PhpType,
-        span: crate::span::Span,
+        arg: &Expr,
+        by_ref: bool,
         context: &str,
     ) -> Result<(), CompileError> {
         if !self.strict_types
@@ -1259,7 +1262,11 @@ impl Checker {
         {
             return Ok(());
         }
-        self.require_compatible_arg_type(expected, actual, span, context)
+        let refused = self.require_compatible_arg_type(expected, actual, arg.span, context);
+        if refused.is_err() && self.bind_at_run_time(expected, actual, arg, by_ref) {
+            return Ok(());
+        }
+        refused
     }
 
     /// Returns `Ok(())` if `actual` is compatible with `expected` (via `types_compatible` or
@@ -2174,6 +2181,8 @@ impl Checker {
                                 supplied_reference,
                             );
                             self.binding_position = outer_position;
+                            let deferred = deferred
+                                || self.bind_at_run_time(&strict_ty, &actual_ty, arg, supplied_reference);
                             if deferred {
                                 // php binds this argument when the call RUNS and throws there.
                                 param_idx += 1;
@@ -2253,7 +2262,8 @@ impl Checker {
                             self.require_callback_arg_type(
                                 expected_ty,
                                 &actual_ty,
-                                arg.span,
+                                arg,
+                                supplied_reference,
                                 &format!("{} parameter ${}", callee_desc, param_name),
                             )?;
                         }
@@ -2349,7 +2359,8 @@ impl Checker {
                                 self.require_callback_arg_type(
                                     expected_ty,
                                     &actual_ty,
-                                    arg.span,
+                                    arg,
+                                    supplied_reference,
                                     &format!("{} parameter ${}", callee_desc, param_name),
                                 )?;
                             }
@@ -2447,7 +2458,7 @@ impl Checker {
                         if !declared_variadic
                             || !self.collector_binds_scalar(expected_ty, &actual_ty, arg, &context, variadic_by_ref)
                         {
-                            self.require_callback_arg_type(expected_ty, &actual_ty, arg.span, &context)?;
+                            self.require_callback_arg_type(expected_ty, &actual_ty, arg, variadic_by_ref, &context)?;
                         }
                         }
                     }

@@ -5,6 +5,7 @@
 //! Called from:
 //! - `crate::ir_lower::expr::indexed_array_literals::array_literal_type_for_ir()`.
 //! - `crate::ir_lower::function` when it types a closure's returned literal.
+//! - `crate::ir_lower::stmt::conditionals` when branches leave a local as different classes.
 //! - `crate::ir_lower::stmt::array_write_storage` for the nominal upcast of an element write.
 //!
 //! Key details:
@@ -40,7 +41,11 @@ pub(crate) fn object_class_is_a(
 /// One side wins when the other is an instance of it (a subclass, or an implementation of
 /// that interface). Otherwise the nearest class both extend is the join, and two classes with
 /// no shared class ancestor have none, even when they implement the same interface.
-fn common_object_class(ctx: &LoweringContext<'_, '_>, left: &str, right: &str) -> Option<String> {
+pub(crate) fn common_object_class(
+    ctx: &LoweringContext<'_, '_>,
+    left: &str,
+    right: &str,
+) -> Option<String> {
     if object_class_is_a(ctx, right, left) {
         return Some(left.to_string());
     }

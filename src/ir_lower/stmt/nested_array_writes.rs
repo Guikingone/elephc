@@ -191,13 +191,7 @@ fn lower_nested_array_assign_dispatch(
         let (read, write) = snapshot_nested_update_keys(ctx, &target, &mut snapshots, true);
         let ExprKind::ArrayAccess { array, index } = &read.kind else { unreachable!() };
         let parent = lower_nested_assign_parent_with_diagnosed_key(ctx, array, span, true);
-        let parent = if ctx.builder.value_php_type(parent.value).codegen_repr() == PhpType::Mixed {
-            let resolved = ctx.emit_owned_value(Op::RuntimeCall, vec![parent.value],
-                Some(Immediate::RuntimeCall(RuntimeCallTarget::MixedCellResolveForWrite)),
-                PhpType::Mixed, effects_lookup::runtime_effects(), Some(span));
-            crate::ir_lower::ownership::release_if_owned(ctx, parent, Some(span));
-            resolved
-        } else { parent };
+        let parent = super::nested_plain_writes::resolve_parent_for_write(ctx, parent, span);
         let (parent, owner) = root_static_update_receiver(ctx, parent, span);
         let Some(ElementUpdate::IncDec { increment }) = update else { unreachable!() };
         let handled = super::native_dimension_incdec::lower(ctx, parent, index, increment, value_incdec_locals(value), span,
@@ -351,20 +345,7 @@ fn lower_selected_runtime_property_native_incdec(
             ctx, object, name, PhpType::Mixed, crate::ir::PropertyFetchMode::Read, true, array,
         )
     } else { lower_nested_assign_parent_with_diagnosed_key(ctx, array, span, true) };
-    let parent = if ctx.builder.value_php_type(parent.value).codegen_repr() == PhpType::Mixed {
-        let resolved = ctx.emit_owned_value(
-            Op::RuntimeCall,
-            vec![parent.value],
-            Some(Immediate::RuntimeCall(RuntimeCallTarget::MixedCellResolveForWrite)),
-            PhpType::Mixed,
-            effects_lookup::runtime_effects(),
-            Some(span),
-        );
-        crate::ir_lower::ownership::release_if_owned(ctx, parent, Some(span));
-        resolved
-    } else {
-        parent
-    };
+    let parent = super::nested_plain_writes::resolve_parent_for_write(ctx, parent, span);
     let (parent, owner) = root_static_update_receiver(ctx, parent, span);
     let ElementUpdate::IncDec { increment } = update else {
         unreachable!("runtime property native routing is limited to incdec")
@@ -885,15 +866,7 @@ fn lower_nested_array_assign_selected(
         } else {
             lower_nested_assign_parent(ctx, array, span)
         };
-        let parent = if ctx.builder.value_php_type(parent.value).codegen_repr() == PhpType::Mixed {
-            let resolved = ctx.emit_owned_value(
-                Op::RuntimeCall, vec![parent.value],
-                Some(Immediate::RuntimeCall(RuntimeCallTarget::MixedCellResolveForWrite)),
-                PhpType::Mixed, effects_lookup::runtime_effects(), Some(span),
-            );
-            crate::ir_lower::ownership::release_if_owned(ctx, parent, Some(span));
-            resolved
-        } else { parent };
+        let parent = super::nested_plain_writes::resolve_parent_for_write(ctx, parent, span);
         let parent = root_operand(ctx, parent);
         let key = lower_expr(ctx, index);
         let key = crate::ir_lower::ownership::persist_string_byte_view(
@@ -1002,6 +975,17 @@ fn lower_nested_assign_parent_with_diagnosed_key_inner(
         }
         if let ExprKind::DynamicPropertyAccess { object, property } = &expr.kind {
             return crate::ir_lower::expr::lower_dynamic_property_write_fetch(ctx, object, property, expr);
+        }
+        if let ExprKind::DynamicStaticPropertyAccess { receiver, property } = &expr.kind {
+            let name = lower_expr(ctx, property);
+            let name = coerce_to_string_at_span(ctx, name, Some(property.span));
+            let parent = super::static_property_writes::separate_dynamic_static_property(
+                ctx, receiver, name.value, expr.span,
+            );
+            if ctx.value_is_owning_temporary(name) {
+                crate::ir_lower::ownership::release_if_owned(ctx, name, Some(expr.span));
+            }
+            return parent;
         }
         return lower_expr(ctx, expr);
     };

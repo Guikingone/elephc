@@ -775,13 +775,15 @@ fn test_indexed_array_unrelated_object_values_widen_to_mixed() {
     );
 }
 
-/// Verifies contextual callback checking still rejects declarations incompatible with known elements.
+/// A callback parameter whose type the known elements do not have is converted, or refused with a
+/// `TypeError`, when php calls it: both programs compile.
 #[test]
-fn test_error_array_callback_rejects_known_element_mismatch() {
-    expect_error(
-        "<?php array_map(static fn(string $value): string => $value, [1, 2]);",
-        "array_map() callback parameter $value expects string, got int",
-    );
+fn test_array_callback_element_mismatch_is_left_to_run_time() {
+    for elements in ["[1, 2]", "[[1], [2]]"] {
+        let source =
+            format!("<?php array_map(static fn(string $value): string => $value, {elements});");
+        assert!(check_source(&source).is_ok(), "{source}");
+    }
 }
 
 /// Verifies that error call user func array ref callback param requires variable.

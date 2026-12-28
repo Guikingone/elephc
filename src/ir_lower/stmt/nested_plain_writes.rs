@@ -139,7 +139,11 @@ fn lower_independent_parent(
 }
 
 /// Resolves boxed caller-reference markers before conversion or mutation of the selected cell.
-fn resolve_parent_for_write(
+///
+/// The resolved cell carries its own reference, so the selected parent is retired here. A static
+/// property loaded in place is the exception: that load lends the slot's own cell, and retiring
+/// it frees the property under the program.
+pub(super) fn resolve_parent_for_write(
     ctx: &mut LoweringContext<'_, '_>, parent: LoweredValue, span: Span,
 ) -> LoweredValue {
     if ctx.builder.value_php_type(parent.value).codegen_repr() != PhpType::Mixed {
@@ -153,7 +157,11 @@ fn resolve_parent_for_write(
         effects_lookup::runtime_effects(),
         Some(span),
     );
-    crate::ir_lower::ownership::release_if_owned(ctx, parent, Some(span));
+    let lent_by_static_slot = ctx.builder.value_defining_op(parent.value) == Some(Op::LoadStaticProperty)
+        && ctx.builder.value_ownership(parent.value) != crate::ir::Ownership::Owned;
+    if !lent_by_static_slot {
+        crate::ir_lower::ownership::release_if_owned(ctx, parent, Some(span));
+    }
     resolved
 }
 

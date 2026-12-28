@@ -1569,20 +1569,13 @@ fn array_literal_element_type_for_ir_unboxed(
         )
         .map(materializable_array_element_type)
         .unwrap_or(PhpType::Mixed),
-        // A static buffer or pointer slot holds a raw word the syntactic `int` would cast.
-        ExprKind::StaticPropertyAccess { receiver, property } => {
-            static_property_word_type(ctx, receiver, property, item)
-                .map(ir_array_storage_type)
-                .unwrap_or_else(|| {
-                    let loaded = static_property_result_type(ctx, receiver, property, item);
-                    if matches!(loaded.codegen_repr(), PhpType::Void | PhpType::Never) {
-                        // A null-only static slot reads back as null: box it as `mixed`.
-                        PhpType::Mixed
-                    } else {
-                        ir_array_storage_type(infer_expr_type_syntactic(item))
-                    }
-                })
-        }
+        // The slot's own type stamps the element: the syntactic `int` read a boxed slot, or a
+        // buffer or pointer word, as an integer. A null-only slot is boxed as `mixed`.
+        ExprKind::StaticPropertyAccess { receiver, property } => materializable_array_element_type(
+            static_property_result_type(ctx, receiver, property, item),
+        ),
+        // `A::${$name}` picks its slot at run time.
+        ExprKind::DynamicStaticPropertyAccess { .. } => PhpType::Mixed,
         ExprKind::ErrorSuppress(inner) => array_literal_element_type_for_ir(ctx, inner),
         // A call through a runtime callable (`$f()`, `($arr[0])()`) has no syntactic return
         // type: `infer_expr_type_syntactic` answers `Int` for it, which would stamp the

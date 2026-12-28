@@ -2734,18 +2734,17 @@ pub(super) fn lower_dynamic_static_property_get(
     property: &Expr,
     expr: &Expr,
 ) -> LoweredValue {
+    // Only the root of the probed chain is silent, not a read inside its name or a key.
+    let silent = ctx.silent_static_root.take_if(|root| root == expr).is_some();
     let name = lower_expr(ctx, property);
     let name = coerce_to_string_at_span(ctx, name, Some(property.span));
-    let class_name = crate::ir_lower::stmt::dynamic_static_property_label(ctx, receiver);
-    let data = ctx.intern_string(&class_name);
-    let result_type = dynamic_static_property_result_type(ctx, receiver);
-    let value = ctx.emit_value(
-        Op::LoadDynamicStaticProperty,
-        vec![name.value],
-        Some(Immediate::Data(data)),
-        result_type,
-        Op::LoadDynamicStaticProperty.default_effects(),
-        Some(expr.span),
+    let (op, result_type) = if silent {
+        (Op::ProbeDynamicStaticProperty, PhpType::Mixed)
+    } else {
+        (Op::LoadDynamicStaticProperty, dynamic_static_property_result_type(ctx, receiver))
+    };
+    let value = crate::ir_lower::stmt::emit_dynamic_static_read(
+        ctx, op, receiver, name.value, result_type, expr.span,
     );
     // A name computed for this read (`R::$$names[$i]`) is a temporary the lookup only reads.
     if ctx.value_is_owning_temporary(name) {

@@ -1169,6 +1169,20 @@ fn collect_refs_stmt(stmt: &Stmt, out: &mut ReferenceSet) {
             collect_refs_expr(index, out);
             collect_refs_expr(value, out);
         }
+        StmtKind::DynamicStaticPropertyWrite {
+            receiver,
+            property,
+            index,
+            value,
+            ..
+        } => {
+            collect_static_receiver(receiver, out);
+            collect_refs_expr(property, out);
+            if let Some(index) = index {
+                collect_refs_expr(index, out);
+            }
+            collect_refs_expr(value, out);
+        }
         StmtKind::StaticPropertyElementRefAssign {
             receiver,
             index,
@@ -1521,6 +1535,10 @@ fn collect_refs_expr(expr: &Expr, out: &mut ReferenceSet) {
         ExprKind::ScopedConstantAccess { receiver, .. }
         | ExprKind::StaticPropertyAccess { receiver, .. } => {
             collect_static_receiver(receiver, out);
+        }
+        ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+            collect_static_receiver(receiver, out);
+            collect_refs_expr(property, out);
         }
         ExprKind::DynamicScopedConstantAccess { receiver, .. } => {
             collect_refs_expr(receiver, out);

@@ -609,7 +609,9 @@ impl Checker {
             }
         }
 
-        let sig = FunctionSig { decl_site: crate::types::DeclSite::of(decl.span),
+        let sig = FunctionSig {
+            decl_site: crate::types::DeclSite::of(decl.span)
+                .returning(decl.return_type.as_ref(), contains_yield),
             params: param_types,
             param_type_exprs: decl
                 .param_types

@@ -30,6 +30,7 @@ pub(super) fn expr_is_quiet_fetch_chain(expr: &Expr) -> bool {
             expr_is_quiet_fetch_chain(object) && expr_is_quiet_fetch_chain(property)
         }
         ExprKind::StaticPropertyAccess { .. } => true,
+        ExprKind::DynamicStaticPropertyAccess { property, .. } => expr_is_quiet_fetch_chain(property),
         ExprKind::ArrayAccess { array, index } => {
             expr_is_quiet_fetch_chain(array) && expr_is_quiet_fetch_chain(index)
         }
@@ -54,7 +55,8 @@ fn expr_chain_fetches_a_property(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::PropertyAccess { .. }
         | ExprKind::DynamicPropertyAccess { .. }
-        | ExprKind::StaticPropertyAccess { .. } => true,
+        | ExprKind::StaticPropertyAccess { .. }
+        | ExprKind::DynamicStaticPropertyAccess { .. } => true,
         ExprKind::ArrayAccess { array, index } => {
             expr_chain_fetches_a_property(array) || expr_chain_fetches_a_property(index)
         }
@@ -87,6 +89,37 @@ pub(in crate::ir_lower) fn emit_quiet_property_fetch(ctx: &mut LoweringContext<'
 /// Only a pure property/dim walk is wrapped, which is what keeps "the mode does not cross a
 /// call" true without a barrier at every compiled call site.
 pub(super) fn lower_operand_in_quiet_property_fetch<F>(
+    ctx: &mut LoweringContext<'_, '_>,
+    operand: &Expr,
+    lower_operand: F,
+) -> LoweredValue
+where
+    F: FnOnce(&mut LoweringContext<'_, '_>) -> LoweredValue,
+{
+    let outer = std::mem::replace(&mut ctx.silent_static_root, runtime_named_static_root(operand).cloned());
+    let value = lower_operand_quietly(ctx, operand, lower_operand);
+    ctx.silent_static_root = outer;
+    value
+}
+
+/// Returns the `Class::${$name}` a property and dimension walk starts from, if it does.
+fn runtime_named_static_root(operand: &Expr) -> Option<&Expr> {
+    let mut root = operand;
+    loop {
+        root = match &root.kind {
+            ExprKind::ArrayAccess { array, .. } => array,
+            ExprKind::PropertyAccess { object, .. }
+            | ExprKind::DynamicPropertyAccess { object, .. }
+            | ExprKind::NullsafePropertyAccess { object, .. }
+            | ExprKind::NullsafeDynamicPropertyAccess { object, .. } => object,
+            ExprKind::DynamicStaticPropertyAccess { .. } => return Some(root),
+            _ => return None,
+        };
+    }
+}
+
+/// Lowers a probed operand under the property-fetch modes its shape can observe.
+fn lower_operand_quietly<F>(
     ctx: &mut LoweringContext<'_, '_>,
     operand: &Expr,
     lower_operand: F,

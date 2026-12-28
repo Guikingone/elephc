@@ -852,59 +852,25 @@ class PDOException extends RuntimeException {
     // coherent representation and keeps the null "no structured info" case (a
     // connection-open failure with no server-reported SQLSTATE).
     public ?array $errorInfo = null;
-    private string $sqlStateCode = "";
+    // php redeclares the inherited untyped slot, which holds the SQLSTATE string for a database
+    // error and an int otherwise.
+    protected $code = 0;
 
-    // F-SURF-11: the previous exception in the chain. The inherited final Exception
-    // getPrevious() reads this compiler-owned Throwable slot; this property preserves PDO's
-    // existing bridge-side access to the stored previous value.
-    public ?Throwable $previous = null;
-
-    // F-SURF-10/F-SURF-11: the public constructor matches inherited Exception. Structured
-    // driver metadata is populated only through the private factory below, which the
-    // checker exposes to PDO/PDOStatement prelude methods as an internal friend channel.
-    // php-src stores the SQLSTATE string in the inherited code slot. elephc's base
-    //    Exception slot is integer-only, so this class keeps the SQLSTATE in a dedicated
-    //    string property and dispatches getCode() through the PDOException method below.
-    //    The base integer slot still records errorInfo[1] for internal compatibility.
-    public function __construct(string $message = "", int $code = 0, ?Throwable $previous = null) {
-        // The built-in Exception constructor is a checker-synthesized method with
-        // no linkable symbol of its own; `parent::__construct()` is lowered onto the compact
-        // Throwable payload, which is the slot the inherited final getPrevious() reads. The
-        // redeclared public `$previous` is a separate slot (php's Exception::$previous is
-        // private), so assigning it alone left getPrevious() answering null.
-        parent::__construct($message, $code, $previous);
-        $this->previous = $previous;
-    }
-
-    private static function __elephcFromErrorInfo(string $message, ?array $errorInfo = null, ?Throwable $previous = null): PDOException {
-        $_error = new PDOException($message, 0, $previous);
+    private static function __elephc_from_error_info(string $message, ?array $errorInfo = null, ?Throwable $previous = null, int $connectionCode = 0): PDOException {
+        $_error = new PDOException($message, $connectionCode, $previous);
         $_error->errorInfo = $errorInfo;
-        // Keep both PDO's SQLSTATE code and the bridge's native integer code. is_array()
-        // narrowing is used because errorInfo is nullable at connection-failure sites.
-        if (is_array($errorInfo)) {
+        // A failed connection carries the driver's native code as an int, any other error its
+        // SQLSTATE. is_array() narrowing is used because errorInfo is nullable.
+        if ($connectionCode === 0 && is_array($errorInfo)) {
             if (count($errorInfo) > 0) {
                 $_sqlState = $errorInfo[0];
                 if (is_string($_sqlState)) {
-                    $_error->sqlStateCode = (string) $_sqlState;
-                }
-            }
-            if (count($errorInfo) > 1) {
-                $_driverCode = $errorInfo[1];
-                if (is_int($_driverCode)) {
-                    $_error->code = (int) $_driverCode;
+                    $_error->code = $_sqlState;
                 }
             }
         }
         return $_error;
     }
-
-    public function getCode(): string|int {
-        if ($this->sqlStateCode !== "") {
-            return $this->sqlStateCode;
-        }
-        return $this->code;
-    }
-
 }
 
 // Compiler-owned wrapper behind Pdo\Sqlite::openBlob(). The native bridge keeps
@@ -1836,13 +1802,13 @@ class PDO {
             throw new PDOException("SQLSTATE[HY000]: General error: PDO::ATTR_STATEMENT_CLASS cannot be used with persistent PDO instances");
         }
         if (str_starts_with($_dsn, "sqlsrv:") && $this->persistent) {
-            throw PDOException::__elephcFromErrorInfo(
+            throw PDOException::__elephc_from_error_info(
                 "SQLSTATE[IMSSP]: An unsupported attribute was designated on the PDO object.",
                 ["IMSSP", -38, "An unsupported attribute was designated on the PDO object."]
             );
         }
         if (str_starts_with($_dsn, "sqlsrv:") && isset($this->attributes[0])) {
-            throw PDOException::__elephcFromErrorInfo(
+            throw PDOException::__elephc_from_error_info(
                 "SQLSTATE[IMSSP]: An unsupported attribute was designated on the PDO object.",
                 ["IMSSP", -38, "An unsupported attribute was designated on the PDO object."]
             );
@@ -2025,7 +1991,8 @@ class PDO {
                 $_sqlstate = (str_starts_with($_dsn, "sqlite:") || str_starts_with($_dsn, "oci:")) ? "HY000" : "08006";
             }
             $_nativeInfo = $_nativeCode == 0 ? null : $_nativeCode;
-            throw PDOException::__elephcFromErrorInfo("SQLSTATE[" . $_sqlstate . "]: " . $_openMsg, [$_sqlstate, $_nativeInfo, $_openMsg]);
+            $_openLabel = $_nativeCode == 0 ? "]: " : "] [" . $_nativeCode . "] ";
+            throw PDOException::__elephc_from_error_info("SQLSTATE[" . $_sqlstate . $_openLabel . $_openMsg, [$_sqlstate, $_nativeInfo, $_openMsg], null, $_nativeCode);
         }
         // Reset pooled MySQL sessions as well as new ones: a prior persistent
         // borrower may have disabled autocommit. Other drivers reject this
@@ -2066,7 +2033,7 @@ class PDO {
         } elseif (str_starts_with($_dsn, "sqlsrv:")) {
             foreach ([10, 1003, 1009] as $_sqlsrvStatementOnlyAttribute) {
                 if (isset($this->attributes[$_sqlsrvStatementOnlyAttribute])) {
-                    throw PDOException::__elephcFromErrorInfo(
+                    throw PDOException::__elephc_from_error_info(
                         "SQLSTATE[IMSSP]: The given attribute is only supported on the PDOStatement object.",
                         ["IMSSP", -39, "The given attribute is only supported on the PDOStatement object."]
                     );
@@ -2086,7 +2053,7 @@ class PDO {
                     ? ($this->attrBoolValue($_sqlsrvRaw) ? 1 : 0)
                     : $this->attrIntValue($_sqlsrvRaw);
                 if (elephc_pdo_odbc_set_attribute($this->conn, $_sqlsrvAttribute, $_sqlsrvValue) !== 1) {
-                    throw PDOException::__elephcFromErrorInfo(
+                    throw PDOException::__elephc_from_error_info(
                         "SQLSTATE[IMSSP]: An invalid attribute was designated on the PDO object.",
                         ["IMSSP", 0, "An invalid attribute was designated on the PDO object."]
                     );
@@ -2167,7 +2134,7 @@ class PDO {
         }
         $_full = "SQLSTATE[" . $_sqlstate . "]: " . __elephc_pdo_sqlstate_description($_sqlstate) . ": " . $_native . " " . $message;
         if ($this->errMode == 2) {
-            throw PDOException::__elephcFromErrorInfo($_full, $_errorInfo);
+            throw PDOException::__elephc_from_error_info($_full, $_errorInfo);
         }
         fwrite(STDERR, "PDO error: " . $_full . "\n");
     }
@@ -2217,7 +2184,7 @@ class PDO {
         }
         $_full = __elephc_pdo_impl_error_message($sqlstate, $message);
         if ($this->errMode == 2) {
-            throw PDOException::__elephcFromErrorInfo($_full, [$sqlstate, 0]);
+            throw PDOException::__elephc_from_error_info($_full, [$sqlstate, 0]);
         }
         fwrite(STDERR, "PDO error: " . $_full . "\n");
     }
@@ -3918,7 +3885,7 @@ class PDOStatement implements IteratorAggregate {
         }
         $_full = "SQLSTATE[" . $_sqlstate . "]: " . __elephc_pdo_sqlstate_description($_sqlstate) . ": " . $_native . " " . $message;
         if ($this->errMode == 2) {
-            throw PDOException::__elephcFromErrorInfo($_full, $_errorInfo);
+            throw PDOException::__elephc_from_error_info($_full, $_errorInfo);
         }
         fwrite(STDERR, "PDO error: " . $_full . "\n");
     }
@@ -3936,7 +3903,7 @@ class PDOStatement implements IteratorAggregate {
         }
         $_full = __elephc_pdo_impl_error_message($sqlstate, $message);
         if ($this->errMode == 2) {
-            throw PDOException::__elephcFromErrorInfo($_full, [$sqlstate, 0]);
+            throw PDOException::__elephc_from_error_info($_full, [$sqlstate, 0]);
         }
         fwrite(STDERR, "PDO error: " . $_full . "\n");
     }

@@ -1984,6 +1984,20 @@ pub(crate) fn emit_runtime_data_user(
                 serprop_rows.insert(0, row);
             }
         }
+        // php lists a Throwable's private `string` right after `message` (the var_dump rows too).
+        let row_at = |rows: &[(Vec<u8>, usize, u64, u64, usize)], owner: &str| {
+            let key = format!("\0{owner}\0string").into_bytes();
+            rows.iter().position(|row| row.0 == key)
+        };
+        if let (Some(message), Some(string)) = (
+            serprop_rows.iter().position(|row| row.0 == b"\0*\0message"),
+            row_at(&serprop_rows, "Exception").or_else(|| row_at(&serprop_rows, "Error")),
+        ) {
+            if string > message + 1 {
+                let row = serprop_rows.remove(string);
+                serprop_rows.insert(message + 1, row);
+            }
+        }
         for (row_index, (mangled, _, _, _, _)) in serprop_rows.iter().enumerate() {
             out.push_str(&format!(
                 ".globl _class_serpname_{}_{}\n_class_serpname_{}_{}:\n",

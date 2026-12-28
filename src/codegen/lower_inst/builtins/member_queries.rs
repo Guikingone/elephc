@@ -1211,10 +1211,18 @@ fn emit_deferred_class_exists(
     ctx.data.add_comm(flag.clone(), 8);
     let result = abi::int_result_reg(ctx.emitter);
     if autoloads {
+        // Loading the class declares it and everything it extends, implements or uses.
+        for cell in crate::codegen::classlike_activation::activation_closure_cells(
+            ctx.module,
+            crate::parser::ast::ClassLikeKind::Class,
+            symbol_name,
+        ) {
+            ctx.data.add_comm(cell.clone(), 8);
+            crate::codegen::classlike_activation::emit_raise_cell(ctx.emitter, &cell);
+        }
         abi::emit_load_int_immediate(ctx.emitter, result, 1);
-        abi::emit_store_reg_to_symbol(ctx.emitter, result, &flag, 0);
     } else {
-        abi::emit_load_symbol_to_reg(ctx.emitter, result, &flag, 0);
+        emit_activation_cell_bool(ctx, &flag);
     }
     Ok(true)
 }

@@ -279,7 +279,7 @@ fn emit_runtime_callable_invoker_inline_impl(
     // give two callables of one signature two invokers.
     let line_free_sig;
     let sig = if sig.decl_site.line > 1 || sig.decl_site.file.is_some() {
-        line_free_sig = FunctionSig { decl_site: crate::types::DeclSite { line: 1, file: None }, ..sig.clone() };
+        line_free_sig = FunctionSig { decl_site: crate::types::DeclSite { line: 1, ..Default::default() }, ..sig.clone() };
         &line_free_sig
     } else {
         sig

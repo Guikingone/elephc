@@ -1,0 +1,25 @@
+string(5) "HY000"
+~*~message string SQLSTATE[HY000]: General error: 1 table a already exists
+~Exception~string string 
+~*~code string HY000
+~*~file string pdo_exception_cast.php
+~*~line integer 3
+~Exception~trace array 
+~Exception~previous NULL 
+errorInfo array 
+array(3) {
+  [0]=>
+  string(5) "HY000"
+  [1]=>
+  int(1)
+  [2]=>
+  string(22) "table a already exists"
+}
+~*~message string
+~Exception~string string
+~*~code integer
+~*~file string
+~*~line integer
+~Exception~trace array
+~Exception~previous NULL
+errorInfo NULL
