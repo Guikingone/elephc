@@ -66,7 +66,7 @@ pub(super) fn emit_runtime_builtin_invoker_inline(
         let owns_string_return = sig.return_type.codegen_repr() == PhpType::Str
             && (super::builtin_returns_owned_string(name)
                 || builtin_wrapper_string_cast_is_owning(name, sig));
-        if let Some(label) = emit_internal_arity_invoker(ctx, name, sig, owns_string_return) {
+        if let Some(label) = emit_internal_arity_invoker(ctx, name, sig, owns_string_return, false) {
             return label;
         }
         return emit_runtime_callable_invoker_with_string_owner(
@@ -137,11 +137,14 @@ pub(super) fn emit_runtime_builtin_invoker_inline(
 /// raises `ArgumentCountError: strlen() expects exactly 1 argument, 2 given` for an internal one.
 /// The body is keyed by the function's name, since its message names it. Returns `None` when the
 /// program carries no arity helper or the signature has named-only shapes the check cannot cover.
-fn emit_internal_arity_invoker(
+/// `from_contract` takes the bounds from the builtin's contract: the signature of a prelude
+/// wrapper also lists its hidden argument collector, which is no argument php counts.
+pub(super) fn emit_internal_arity_invoker(
     ctx: &mut FunctionContext<'_>,
     name: &str,
     sig: &FunctionSig,
     owns_string_return: bool,
+    from_contract: bool,
 ) -> Option<String> {
     let helper = crate::invalid_callback_prelude::ARITY_ERROR_HELPER_NAME;
     if !ctx.module.has_function_named(helper) {
@@ -157,6 +160,13 @@ fn emit_internal_arity_invoker(
         .max()
         .unwrap_or(0);
     let max = sig.variadic.is_none().then_some(regular);
+    let (min, max) = match elephc_builtin_contract::lookup(name).filter(|_| from_contract) {
+        Some(contract) => (
+            contract.min_args.unwrap_or_else(|| contract.signature().required_param_count()),
+            contract.variadic.is_none().then_some(contract.params.len()),
+        ),
+        None => (min, max),
+    };
     if crate::codegen::runtime_callable_invoker::needs_callable_argument_normalizer(sig) {
         ctx.shared.require_callable_argument_normalizer();
     }

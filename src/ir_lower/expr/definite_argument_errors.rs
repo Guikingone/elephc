@@ -98,7 +98,7 @@ pub(super) fn lower_definite_argument_mismatch(
         message
     } else {
         let file = call_site_file(ctx, expr.span);
-        format!("{}, called in {} on line {}", message, file, expr.span.line)
+        format!("{}, called in {} on line {}", with_php_callee(ctx, &message), file, expr.span.line)
     };
     let thrown = crate::ir_lower::stmt::lower_throw_access_class_expr(
         ctx,
@@ -145,6 +145,17 @@ fn object_result_placeholder(ctx: &mut LoweringContext<'_, '_>, expr: &Expr, thr
     LoweredValue { value: placeholder, ir_type }
 }
 
+/// `text`, a binding error starting with its callee, with that callee under the name php prints: the
+/// checker writes an anonymous class under the ordinal it is compiled as.
+pub(super) fn with_php_callee(ctx: &LoweringContext<'_, '_>, text: &str) -> String {
+    match text.split_once("(): ") {
+        Some((callee, refusal)) => {
+            format!("{}(): {refusal}", super::scalar_param_guards::guard_callee_label(ctx, callee))
+        }
+        None => text.to_string(),
+    }
+}
+
 /// Names the file the call was written in: the entry script's path for the root source, or the
 /// included/autoloaded file's recorded path.
 pub(super) fn call_site_file(ctx: &LoweringContext<'_, '_>, span: Span) -> String {
@@ -173,7 +184,9 @@ fn lower_through_callee_frame(
     }
     let (callee_label, _) = message.split_once("(): ")?;
     let file = call_site_file(ctx, expr.span);
-    let full_message = format!("{}, called in {} on line {}", message, file, expr.span.line);
+    // The frame keeps the compiled `class@anonymous#N::m`; the message prints php's name for it.
+    let shown = with_php_callee(ctx, message);
+    let full_message = format!("{shown}, called in {file} on line {}", expr.span.line);
     // Every evaluated argument is boxed into a fresh owned cell the throwing thunk only borrows.
     // Rooting each in a synthetic local registered as a call-operand owner lets the unwinder that
     // carries the thrown TypeError release them, instead of leaking one box per argument.
@@ -389,7 +402,7 @@ pub(super) fn lower_implementation_mismatch(
         expr.span,
     );
     let file = call_site_file(ctx, expr.span);
-    let message = format!("{}, called in {} on line {}", message, file, expr.span.line);
+    let message = format!("{}, called in {} on line {}", with_php_callee(ctx, message), file, expr.span.line);
     crate::ir_lower::stmt::lower_throw_access_class_expr_as(
         ctx,
         "TypeError",

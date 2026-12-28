@@ -1,0 +1,35 @@
+TypeError: Cannot auto-initialize an array inside property O::$f of type bool
+TypeError: Cannot auto-initialize an array inside property O::$f of type bool
+Error: Cannot use a scalar value as an array
+Error: Cannot use a scalar value as an array
+Error: Cannot use a scalar value as an array
+TypeError: Cannot auto-initialize an array inside property O::$n of type ?int
+TypeError: Cannot auto-initialize an array inside property O::$n of type ?int
+Error: [] operator not supported for strings
+Error: Cannot use a scalar value as an array
+Error: Cannot use a scalar value as an array
+ok
+Error: Cannot use a scalar value as an array
+object(O)#1 (9) {
+  ["f"]=>
+  bool(false)
+  ["i"]=>
+  int(3)
+  ["n"]=>
+  NULL
+  ["s"]=>
+  string(0) ""
+  ["t"]=>
+  string(3) "abc"
+  ["d"]=>
+  float(1.5)
+  ["u"]=>
+  int(5)
+  ["b"]=>
+  bool(true)
+  ["it"]=>
+  array(1) {
+    [0]=>
+    int(1)
+  }
+}

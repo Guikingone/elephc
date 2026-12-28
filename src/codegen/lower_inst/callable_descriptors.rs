@@ -134,6 +134,10 @@ pub(super) fn declared_callable_name_cases(
             )
             .is_some()
             || !declared_callable_wrapper_helpers_present(ctx, &key)
+            // Reads the caller's scope, which a wrapper's own frame is not.
+            || crate::builtin_callable_prelude::is_caller_scope_builtin(&key)
+            // Its sorter needs the element storage of every receiver at compile time.
+            || key == "array_multisort"
         {
             continue;
         }
@@ -144,9 +148,13 @@ pub(super) fn declared_callable_name_cases(
             continue;
         };
         let invoker_label = descriptor.sig.as_ref().map(|sig| {
-            emit_runtime_callable_invoker_in_class(
-                ctx, sig, &[], descriptor.owns_string_return, false, None,
-            )
+            // A wrong argument count is refused in the builtin's own words.
+            super::runtime_wrappers::emit_internal_arity_invoker(ctx, &key, sig, descriptor.owns_string_return, false)
+                .unwrap_or_else(|| {
+                    emit_runtime_callable_invoker_in_class(
+                        ctx, sig, &[], descriptor.owns_string_return, false, None,
+                    )
+                })
         });
         let descriptor_label = callable_descriptor::static_descriptor_with_optional_invoker_meta(
             ctx.data,

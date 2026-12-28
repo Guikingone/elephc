@@ -424,7 +424,7 @@ pub(super) fn lower_static_fiber_suspend(ctx: &mut FunctionContext<'_>, inst: &I
     let value_arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
     let result_reg = abi::int_result_reg(ctx.emitter);
     crate::codegen::frame::emit_instr_suspend(ctx, &[value_arg]);
-    abi::emit_call_label(ctx.emitter, "__rt_fiber_suspend");
+    abi::emit_call_label(ctx.emitter, "__rt_fiber_suspend_checked");
     crate::codegen::frame::emit_instr_resume(ctx, &[result_reg]);
     store_if_result(ctx, inst)
 }

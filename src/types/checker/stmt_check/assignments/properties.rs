@@ -1974,6 +1974,19 @@ fn updated_array_property_push_type(
         other if !property_has_declared_type && crate::types::checker::loop_storage::is_scalar_write_receiver(other) => {
             Ok(PhpType::Mixed)
         }
+        // A declared scalar can never hold the element: php raises its error when the write runs.
+        other if property_has_declared_type
+            && (*other == PhpType::Str || crate::types::checker::loop_storage::is_scalar_write_receiver(other)) =>
+        {
+            Ok(prop_ty.clone())
+        }
+        // Any other union with an array among its members (`iterable`) is boxed, and the member it
+        // holds when the write runs answers it.
+        PhpType::Union(members) if members.iter()
+            .any(|member| matches!(member, PhpType::Array(_) | PhpType::AssocArray { .. })) =>
+        {
+            Ok(prop_ty.clone())
+        }
         other => Err(CompileError::new(
             span,
             &format!("Array push requires an array property, got {}", other),
@@ -2162,6 +2175,12 @@ pub(super) fn updated_array_property_assign_type(
         // write runs, any other scalar raises php's Error there.
         other if !property_has_declared_type && crate::types::checker::loop_storage::is_scalar_write_receiver(other) => {
             Ok(PhpType::Mixed)
+        }
+        // A declared scalar can never hold the element: php raises its error when the write runs.
+        other if property_has_declared_type
+            && (*other == PhpType::Str || crate::types::checker::loop_storage::is_scalar_write_receiver(other)) =>
+        {
+            Ok(prop_ty.clone())
         }
         other => Err(CompileError::new(
             span,

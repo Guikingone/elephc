@@ -1499,7 +1499,7 @@ pub(in crate::codegen::lower_inst) fn emit_dynamic_object_class_name(ctx: &mut F
         let fallback_label = ctx.next_label("get_class_aot_fallback");
         super::eval::emit_context_free_object_class_name(
             ctx,
-            if name == "get_class" { 0 } else { 1 },
+            if name == "get_parent_class" { 1 } else { 0 },
             &fallback_label,
             &done_label,
         );
@@ -1848,6 +1848,12 @@ fn emit_class_lookup_type_error(ctx: &mut FunctionContext<'_>, name: &str, type_
     );
 }
 
+/// The class-name table one lookup answers from: `get_debug_type()` prints an anonymous class as
+/// messages do (`Parent@anonymous`), every other lookup returns its whole name.
+fn class_name_table(name: &str) -> &'static str {
+    if name == "get_debug_type" { "_class_name_entries" } else { "_class_full_name_entries" }
+}
+
 fn emit_dynamic_object_class_name_aarch64(
     ctx: &mut FunctionContext<'_>,
     name: &str,
@@ -1857,7 +1863,7 @@ fn emit_dynamic_object_class_name_aarch64(
     let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
     ctx.emitter.instruction(&format!("cbz x0, {}", empty_label));               // null object pointers produce an empty class name
     ctx.emitter.instruction("ldr x9, [x0]");                                    // load the object's concrete runtime class id
-    if name == "get_class" {
+    if name != "get_parent_class" {
         let incomplete_label = ctx.next_label("get_class_incomplete");
         ctx.emitter.instruction("cmn x9, #2");                                  // reserved id -2 denotes an incomplete unserialized object
         ctx.emitter.instruction(&format!("b.eq {}", incomplete_label));         // expose PHP's required incomplete-class name
@@ -1866,7 +1872,7 @@ fn emit_dynamic_object_class_name_aarch64(
         ctx.emitter.instruction("ldr x10, [x10]");                              // load dense class-name lookup bound
         ctx.emitter.instruction("cmp x9, x10");                                 // validate the object class id before indexing metadata
         ctx.emitter.instruction(&format!("b.hs {}", empty_label));              // invalid ids produce an empty class name
-        abi::emit_symbol_address(ctx.emitter, "x11", "_class_name_entries");
+        abi::emit_symbol_address(ctx.emitter, "x11", class_name_table(name));
         ctx.emitter.instruction("lsl x12, x9, #4");                             // scale class id by the 16-byte metadata row
         ctx.emitter.instruction("add x11, x11, x12");                           // select the class-name metadata row
         ctx.emitter.instruction(&format!("ldr {}, [x11]", ptr_reg));            // load the real class-name pointer
@@ -1891,7 +1897,7 @@ fn emit_dynamic_object_class_name_aarch64(
     }
     ctx.emitter.instruction("cmp x9, x10");                                     // validate the class id before indexing class-name metadata
     ctx.emitter.instruction(&format!("b.hs {}", empty_label));                  // invalid class ids produce an empty class name
-    abi::emit_symbol_address(ctx.emitter, "x11", "_class_name_entries");
+    abi::emit_symbol_address(ctx.emitter, "x11", class_name_table(name));
     ctx.emitter.instruction("lsl x12, x9, #4");                                 // scale the class id by the 16-byte class-name row size
     ctx.emitter.instruction("add x11, x11, x12");                               // point at the selected class-name metadata row
     ctx.emitter.instruction(&format!("ldr {}, [x11]", ptr_reg));                // load the concrete class-name string pointer
@@ -1915,14 +1921,14 @@ fn emit_dynamic_object_class_name_x86_64(
     ctx.emitter.instruction("test rax, rax");                                   // test whether the object pointer is null
     ctx.emitter.instruction(&format!("je {}", empty_label));                    // null object pointers produce an empty class name
     ctx.emitter.instruction("mov r8, QWORD PTR [rax]");                         // load the object's concrete runtime class id
-    if name == "get_class" {
+    if name != "get_parent_class" {
         let incomplete_label = ctx.next_label("get_class_incomplete_x");
         ctx.emitter.instruction("cmp r8, -2");                                  // reserved id -2 denotes an incomplete unserialized object
         ctx.emitter.instruction(&format!("je {}", incomplete_label));           // expose PHP's required incomplete-class name
         ctx.emitter.instruction("mov r9, QWORD PTR [rip + _class_name_count]"); // load dense class-name lookup bound
         ctx.emitter.instruction("cmp r8, r9");                                  // validate the object class id before indexing metadata
         ctx.emitter.instruction(&format!("jae {}", empty_label));               // invalid ids produce an empty class name
-        ctx.emitter.instruction("lea r10, [rip + _class_name_entries]");        // materialize class-name metadata table base
+        ctx.emitter.instruction(&format!("lea r10, [rip + {}]", class_name_table(name))); // materialize class-name metadata table base
         ctx.emitter.instruction("shl r8, 4");                                   // scale class id by 16-byte row size
         ctx.emitter.instruction("mov rax, QWORD PTR [r10 + r8]");               // load the real class-name pointer
         ctx.emitter.instruction("mov rdx, QWORD PTR [r10 + r8 + 8]");           // load the real class-name length
@@ -1943,7 +1949,7 @@ fn emit_dynamic_object_class_name_x86_64(
     }
     ctx.emitter.instruction("cmp r8, r9");                                      // validate the class id before indexing class-name metadata
     ctx.emitter.instruction(&format!("jae {}", empty_label));                   // invalid class ids produce an empty class name
-    ctx.emitter.instruction("lea r10, [rip + _class_name_entries]");            // materialize the class-name metadata table base pointer
+    ctx.emitter.instruction(&format!("lea r10, [rip + {}]", class_name_table(name))); // materialize the class-name metadata table base pointer
     ctx.emitter.instruction("shl r8, 4");                                       // scale the class id by the 16-byte class-name row size
     ctx.emitter.instruction("mov rax, QWORD PTR [r10 + r8]");                   // load the concrete class-name string pointer
     ctx.emitter.instruction("mov rdx, QWORD PTR [r10 + r8 + 8]");               // load the concrete class-name string length

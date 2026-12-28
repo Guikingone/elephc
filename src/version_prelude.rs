@@ -267,7 +267,18 @@ fn get_debug_type_decl() -> Stmt {
             ),
             s_if(
                 e_call("is_object", vec![e_var("value")]),
-                vec![s_return(e_call("get_class", vec![e_var("value")]))],
+                // An anonymous class is named up to the NUL that ends its readable part.
+                vec![
+                    s_assign("name", e_call("get_class", vec![e_var("value")])),
+                    s_assign("cut", e_call("strpos", vec![e_var("name"), e_str("\0")])),
+                    s_if(
+                        e_binop(e_var("cut"), BinOp::StrictEq, e_bool(false)),
+                        vec![s_return(e_var("name"))],
+                        vec![],
+                        None,
+                    ),
+                    s_return(e_call("substr", vec![e_var("name"), e_int(0), e_var("cut")])),
+                ],
                 vec![],
                 None,
             ),

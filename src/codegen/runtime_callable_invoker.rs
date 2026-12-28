@@ -1058,8 +1058,12 @@ fn emit_loaded_mixed_array_callback_call(
             Arch::X86_64 => "rsp",
         };
         abi::emit_store_to_address(emitter, result, stack_reg, 0);
+        // The normalizer has already refused unknown names, which php reports before the count,
+        // and drops surplus positions: the source container still holds the supplied count.
+        emit_assoc_internal_arity_check(payload_reg, tag_reg, emitter, ctx, data);
         abi::emit_jump(emitter, &indexed_label);
         emitter.label(&missing_label);
+        emit_assoc_internal_arity_check(payload_reg, tag_reg, emitter, ctx, data);
         emit_call_user_func_array_missing_arg_error(emitter, data);
         emitter.label(&done_label);
         abi::emit_release_temporary_stack(emitter, 16); // discard preserved borrowed argument-container payload
@@ -1467,6 +1471,11 @@ fn emit_loaded_assoc_array_callback_call(
         ctx,
         data,
     );
+    let arity_reg = match emitter.target.arch {
+        Arch::AArch64 => "x22",
+        Arch::X86_64 => "r15",
+    };
+    emit_assoc_internal_arity_check(hash_reg, arity_reg, emitter, ctx, data);
     if ctx.mbstring_variable_ref_warnings {
         mbstring::warn_assoc_nonreference_roots(emitter, ctx, data, hash_reg);
     }
@@ -1707,6 +1716,24 @@ fn emit_internal_arity_check(
         &crate::names::function_symbol(crate::invalid_callback_prelude::ARITY_ERROR_HELPER_NAME),
     );
     emitter.label(&ok);
+}
+
+/// Checks an internal function's argument count against a hash container, as `f(...$rest)` passes.
+///
+/// `hash_reg` holds the container and `len_reg` receives its entry count; both are callee-saved.
+/// Emits nothing for a callee that is not an internal function with a known arity.
+fn emit_assoc_internal_arity_check(
+    hash_reg: &str,
+    len_reg: &str,
+    emitter: &mut Emitter,
+    ctx: &mut InvokerEmitContext,
+    data: &mut DataSection,
+) {
+    let Some((name, min, max, collector)) = ctx.internal_arity.clone() else {
+        return;
+    };
+    abi::emit_load_from_address(emitter, len_reg, hash_reg, 0);
+    emit_internal_arity_check(&name, min, max, collector, len_reg, emitter, ctx, data);
 }
 
 /// Lets the shared mbstring coordinator report invalid arity before typed argument adaptation.

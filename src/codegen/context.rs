@@ -348,6 +348,14 @@ impl<'a> FunctionContext<'a> {
         self.lexical_class_id() << 2
     }
 
+    /// Whether a plain call in this function was written in the program. A builtin's prelude body
+    /// (`__elephc_*`) invokes a callback, and php names no call site for that call.
+    pub(super) fn calls_are_written_in_the_program(&self) -> bool {
+        self.function.has_source_identity()
+            && !self.function.name.starts_with("__elephc_")
+            && !self.function.name.starts_with("_eir_")
+    }
+
     /// Packs source strictness and the by-reference warning request into the invocation-scope
     /// word. Weak calls keep legacy class ids and global -1; strict calls use -scope-3. Both
     /// values are shifted above the two private profile bits.
@@ -401,6 +409,8 @@ impl<'a> FunctionContext<'a> {
                 inst.op, Op::CallableDescriptorInvoke | Op::DynamicObjectNewMixed
             ))
             && !crate::codegen::shared_mixed_callable::is_shared_helper_name(&self.function.name)
+            // `array_map()` over several arrays calls its callback from a prelude body.
+            && !self.function.name.starts_with("__elephc_")
         {
             encoded | super::runtime_callable_invoker::CALLABLE_PROFILE_LANGUAGE_CALL
         } else {

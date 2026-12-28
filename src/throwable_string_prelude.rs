@@ -18,7 +18,7 @@
 //! - The parameter is typed `Throwable` on purpose: an interface-typed receiver reaches the
 //!   Throwable getter intrinsics, which a `mixed` receiver would not.
 
-use crate::parser::ast::{BinOp, CastType, Program, Stmt, TypeExpr};
+use crate::parser::ast::{BinOp, CastType, Expr, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     e_binop, e_call, e_cast, e_concat, e_concat_all, e_index, e_int, e_method_call, e_null,
     e_str, e_ternary, e_var, function, internal_declarations, s_assign, s_foreach, s_return,
@@ -150,7 +150,7 @@ fn trace_arg_fn() -> Stmt {
                 is("is_object"),
                 vec![s_return(e_concat_all(vec![
                     e_str("Object("),
-                    e_call("get_class", vec![e_var("arg")]),
+                    up_to_nul(e_call("get_class", vec![e_var("arg")])),
                     e_str(")"),
                 ]))],
                 None,
@@ -166,6 +166,11 @@ fn trace_arg_fn() -> Stmt {
             s_return(e_cast(CastType::String, e_var("arg"))),
         ])
         .build()
+}
+
+/// `explode("\0", <name>, 2)[0]`: a trace prints an anonymous class's name up to its NUL.
+fn up_to_nul(name: Expr) -> Expr {
+    e_index(e_call("explode", vec![e_str("\0"), name, e_int(2)]), e_int(0))
 }
 
 /// `function __elephc_throwable_trace_string(Throwable $e): string`.
@@ -197,10 +202,10 @@ fn trace_string_fn() -> Stmt {
                     ),
                     if_(
                         has("class"),
-                        vec![append(e_concat(frame("class"), frame("type")))],
+                        vec![append(e_concat(up_to_nul(frame("class")), frame("type")))],
                         None,
                     ),
-                    append(e_concat(frame("function"), e_str("("))),
+                    append(e_concat(up_to_nul(frame("function")), e_str("("))),
                     if_(
                         e_binop(
                             has("args"),

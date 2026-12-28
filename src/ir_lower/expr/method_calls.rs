@@ -536,7 +536,7 @@ pub(super) fn statically_undefined_method_class(
     if answered_below {
         return None;
     }
-    Some(info.php_name.clone().unwrap_or_else(|| name.to_string()))
+    Some(crate::types::displayed_class_name(info.visible_name(name)).to_string())
 }
 
 /// Lowers an object method call with the result its signature gives.

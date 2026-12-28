@@ -761,12 +761,7 @@ const CALL_USER_FUNC_ARRAY_CALLBACK_PREFIX: &str =
 /// immediate; every other invocation is a direct call of the callable.
 fn callback_kind_of(ctx: &FunctionContext<'_>, inst: &Instruction) -> i64 {
     let Some(Immediate::ProfiledData { data, .. }) = inst.immediate else {
-        // A plain call of the callable: written in the program, or invoked by a builtin's
-        // prelude (the helper's `__elephc_*` bodies), which has no call site to name.
-        let written = inst.op == Op::CallableDescriptorInvoke
-            && ctx.function.has_source_identity()
-            && !ctx.function.name.starts_with("__elephc_")
-            && !ctx.function.name.starts_with("_eir_");
+        let written = inst.op == Op::CallableDescriptorInvoke && ctx.calls_are_written_in_the_program();
         return if written { CALLBACK_KIND_DIRECT_WRITTEN } else { CALLBACK_KIND_DIRECT };
     };
     match ctx
@@ -3397,6 +3392,8 @@ fn runtime_builtin_descriptor_cases_at_arity(
             || runtime_builtin_needs_unlinked_bridge(ctx, name)
             || runtime_builtin_callable_needs_interpreter(ctx, name)
             || extern_keys.contains(&name_key)
+            // The prelude's callable wrapper answers this name with every call shape.
+            || function_keys.contains(&crate::builtin_callable_prelude::prelude_callable_wrapper_name(&name_key))
             || !crate::builtins::registry::callable_wrapper_prelude_helpers(name)
                 .iter()
                 .all(|callee| function_keys.contains(&php_symbol_key(callee)))
@@ -3593,7 +3590,14 @@ fn runtime_user_function_descriptor_cases(
             crate::types::callable_wrapper_sig(&function_signature_from_eir(function));
         let case_sig = callable_dispatch::specialized_runtime_case_sig(&wrapper_sig, source_arg_ty);
         let owns_string_return = crate::codegen::runtime_callable_invoker::function_returns_owned_string(function);
-        let invoker_label = emit_runtime_callable_invoker_with_string_owner(ctx, &case_sig, &[], owns_string_return, true);
+        // A builtin's wrapper refuses a wrong argument count in the builtin's own words.
+        let invoker_label = wrapper_of
+            .and_then(|builtin| {
+                super::runtime_wrappers::emit_internal_arity_invoker(ctx, builtin, &case_sig, owns_string_return, true)
+            })
+            .unwrap_or_else(|| {
+                emit_runtime_callable_invoker_with_string_owner(ctx, &case_sig, &[], owns_string_return, true)
+            });
         // A builtin's wrapper is called under its own symbol, whatever name it answers to.
         let callee = if wrapper_of.is_some() { function.name.as_str() } else { entry_name.as_str() };
         let descriptor_label = callable_descriptor::static_descriptor_with_optional_invoker_meta(

@@ -68,7 +68,7 @@ pub(super) fn lower_const_class_name(ctx: &mut FunctionContext<'_>, inst: &Instr
         .ok_or_else(|| CodegenIrError::missing_entry("class data", data_id.as_raw()))?
         .clone();
     if class_name == "static" {
-        lower_late_static_class_name(ctx, "_class_name_entries")?;
+        lower_late_static_class_name(ctx, "_class_full_name_entries")?;
         return store_if_result(ctx, inst);
     }
     if class_name == crate::ir::LATE_STATIC_IDENTITY_CLASS {

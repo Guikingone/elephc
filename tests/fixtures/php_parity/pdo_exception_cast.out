@@ -2,7 +2,7 @@ string(5) "HY000"
 ~*~message string SQLSTATE[HY000]: General error: 1 table a already exists
 ~Exception~string string 
 ~*~code string HY000
-~*~file string pdo_exception_cast.php
+~*~file string test.php
 ~*~line integer 3
 ~Exception~trace array 
 ~Exception~previous NULL 

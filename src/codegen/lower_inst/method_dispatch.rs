@@ -1128,7 +1128,7 @@ pub(super) fn lower_narrowed_nullable_interface_method_call(
 fn emit_missing_method_error(ctx: &mut FunctionContext<'_>, receiver_reg: &str, method: &str) {
     let result_reg = abi::int_result_reg(ctx.emitter);
     abi::emit_reg_move(ctx.emitter, result_reg, receiver_reg);
-    builtins::types::emit_dynamic_object_class_name(ctx, "get_class");
+    builtins::types::emit_dynamic_object_class_name(ctx, "get_debug_type");
     let (text_ptr, text_len) = abi::string_result_regs(ctx.emitter);
     let (right_ptr, right_len) = match ctx.emitter.target.arch {
         Arch::AArch64 => ("x3", "x4"),

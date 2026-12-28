@@ -1,5 +1,5 @@
 <?php
-function said(TypeError $e) { echo preg_replace(['/closure:[^)]*/', '/, called in .* on line/'], ['closure', ', called on line'], $e->getMessage()), "\n"; }
+function said(TypeError $e) { echo preg_replace(['/closure:.*?:\d+(?=})/', '/, called in .* on line/'], ['closure', ', called on line'], $e->getMessage()), "\n"; }
 $k = $argc;
 try { call_user_func(fn(string $z) => $z, [$k]); } catch (TypeError $e) { said($e); }
 function need(int $a) { return $a; }

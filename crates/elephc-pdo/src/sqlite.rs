@@ -187,7 +187,8 @@ unsafe fn read_errmsg(db: *mut ffi::sqlite3) -> String {
 /// so the mapping is total over every primary result code SQLite can report.
 pub fn sqlite_sqlstate(rc: c_int) -> &'static str {
     match rc {
-        ffi::SQLITE_OK => "00000",
+        // A step that produced a row or reached the end succeeded.
+        ffi::SQLITE_OK | ffi::SQLITE_ROW | ffi::SQLITE_DONE => "00000",
         ffi::SQLITE_NOTFOUND => "42S02",
         ffi::SQLITE_INTERRUPT => "01002",
         ffi::SQLITE_NOLFS => "HYC00",

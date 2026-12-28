@@ -66,6 +66,17 @@ impl Checker {
         {
             return Ok(PhpType::Mixed);
         }
+        // An object operand has no conversion: php raises `TypeError: Unsupported operand types:
+        // Foo + int` when the expression runs, so the refusal belongs to the run time.
+        if matches!(lt, PhpType::Object(_)) || matches!(rt, PhpType::Object(_)) {
+            match op {
+                BinOp::Mod | BinOp::ShiftLeft | BinOp::ShiftRight => return Ok(PhpType::Int),
+                BinOp::Add if is_array_like_type(&lt) || is_array_like_type(&rt) => {}
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow
+                | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => return Ok(PhpType::Mixed),
+                _ => {}
+            }
+        }
         match op {
             BinOp::Pow => {
                 let lt_ok = is_arithmetic_operand_type(self, &lt);

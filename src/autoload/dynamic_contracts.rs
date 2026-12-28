@@ -579,6 +579,13 @@ fn collect_constructed_classes_from_stmt(stmt: &Stmt, out: &mut HashSet<String>)
         }
         StmtKind::StaticPropertyAssign { value, .. }
         | StmtKind::StaticPropertyArrayPush { value, .. } => collect_constructed_classes_from_expr(value, out),
+        StmtKind::DynamicStaticPropertyWrite { property, index, value, .. } => {
+            collect_constructed_classes_from_expr(property, out);
+            if let Some(index) = index {
+                collect_constructed_classes_from_expr(index, out);
+            }
+            collect_constructed_classes_from_expr(value, out);
+        }
         StmtKind::PropertyArrayAssign {
             object,
             index,

@@ -19,6 +19,27 @@ struct SlotGuard {
     action: SlotAction,
     nullable: bool,
     object_only: bool,
+    /// The declaration holds only scalars (and null): no element can ever be written.
+    scalar: Option<ScalarSlot>,
+}
+
+/// The element-write answers of a slot declared with scalar types only.
+#[derive(Clone, Copy, PartialEq)]
+struct ScalarSlot {
+    /// `string` is one of them: a keyed write goes to the string-offset writer.
+    string: bool,
+}
+
+/// Classifies a declaration whose every non-null member is a scalar.
+fn scalar_slot(declared: &PhpType) -> Option<ScalarSlot> {
+    let members = match declared {
+        PhpType::Union(members) => members.as_slice(),
+        other => std::slice::from_ref(other),
+    };
+    let scalar = |ty: &PhpType| matches!(ty,
+        PhpType::Bool | PhpType::False | PhpType::Int | PhpType::Float | PhpType::Str);
+    (members.iter().any(scalar) && members.iter().all(|ty| scalar(ty) || *ty == PhpType::Void))
+        .then(|| ScalarSlot { string: members.contains(&PhpType::Str) })
 }
 
 /// Distinguishes a prohibited container from legal array autovivification on an uninitialized slot.
@@ -98,6 +119,7 @@ fn slot_guard(
     ctx: &LoweringContext<'_, '_>, class: &str, info: &crate::types::ClassInfo,
     property: &str, mode: FetchMode,
 ) -> Option<SlotGuard> {
+    let info = super::super::static_property_helpers::scoped_receiver_class(ctx, class, property).unwrap_or(info);
     if !info.declared_properties.contains(property)
         || info.property_hooks.get(property).is_some_and(|hooks| hooks.any())
         || !crate::ir_lower::expr::property_is_accessible_for_ir(ctx, class, info, property)
@@ -113,7 +135,7 @@ fn slot_guard(
         !crate::ir_lower::expr::ir_can_access_member(ctx, declaring, visibility));
     if admits_array(declared) && !info.readonly_properties.contains(property) && !inaccessible {
         return (mode == FetchMode::Write).then_some(SlotGuard {
-            action: SlotAction::InitializeArray, nullable: false, object_only: false,
+            action: SlotAction::InitializeArray, nullable: false, object_only: false, scalar: None,
         });
     }
     // A nullable object keeps its declared union as storage metadata; it is boxed all the same.
@@ -121,7 +143,8 @@ fn slot_guard(
     let object_only = info.readonly_properties.contains(property) || inaccessible;
     if mode == FetchMode::ReadWrite && !nullable && !object_only { return None; }
     let (exception, message) = null_write_error(ctx, class, info, property, declared);
-    Some(SlotGuard { action: SlotAction::Reject { exception, message }, nullable, object_only })
+    let scalar = scalar_slot(declared).filter(|_| mode == FetchMode::Write && !object_only);
+    Some(SlotGuard { action: SlotAction::Reject { exception, message }, nullable, object_only, scalar })
 }
 
 /// Selects exactly the accessible declared slots that the runtime writer can handle.
@@ -182,6 +205,8 @@ fn dispatch(
             if let Some(guard) = ctx.classes.get(class).and_then(|info|
                 slot_guard(ctx, class, info, property, mode)) {
                 apply_slot_guard(ctx, object, property, &guard, span, mode);
+                let refused = refuse_scalar_slot(ctx, object, property, &guard, include_dynamic, span);
+                return !guard_only && refused;
             }
         }
         return false;
@@ -444,10 +469,12 @@ fn dispatch(
             ctx.restore_initialized_slots(before);
             continue;
         }
+        let mut refused = false;
         if let Some(guard) = null_error {
             apply_slot_guard(ctx, receiver, property, &guard, span, mode);
+            refused = refuse_scalar_slot(ctx, receiver, property, &guard, include_dynamic, span) && !guard_only;
         }
-        apply(ctx, if writable { receiver } else { object }, writable);
+        if !refused { apply(ctx, if writable { receiver } else { object }, writable); }
         if !ctx.builder.insertion_block_is_terminated() {
             merged = merged.intersection(&ctx.initialized_slots_snapshot()).copied().collect();
             ctx.builder.terminate(Terminator::Br { target: done, args: vec![] });
@@ -566,6 +593,59 @@ fn apply_slot_guard(
     lower_throw_access_exception(ctx, exception, message, span);
     ctx.builder.position_at_end(write);
     ctx.restore_initialized_slots(initialized_slots);
+}
+
+/// Raises php's answer to an element write on an initialized, non-null scalar slot and returns
+/// true, or returns false when the slot may still take the write.
+///
+/// `false` would become an array the declaration refuses, `[]` has its own message for a string,
+/// and every other scalar is not an array. The `[]` form is `append`; a keyed write to a slot that
+/// may hold a string belongs to the string-offset writer.
+fn refuse_scalar_slot(
+    ctx: &mut LoweringContext<'_, '_>, receiver: LoweredValue, property: &str,
+    guard: &SlotGuard, append: bool, span: Span,
+) -> bool {
+    let (Some(slot), SlotAction::Reject { exception, message }) = (guard.scalar, &guard.action) else {
+        return false;
+    };
+    if slot.string && !append { return false; }
+    let data = ctx.intern_string(property);
+    let current = ctx.emit_owned_value(Op::PropGet, vec![receiver.value], Some(Immediate::Data(data)),
+        PhpType::Mixed, Op::PropGet.default_effects(), Some(span));
+    let mut test = |predicate| ctx.emit_value(Op::TypePredicate, vec![current.value],
+        Some(Immediate::TypePredicate(predicate)), PhpType::Bool,
+        Op::TypePredicate.default_effects(), Some(span));
+    let is_bool = test(crate::ir::PhpTypePredicate::Bool);
+    let is_string = test(crate::ir::PhpTypePredicate::String);
+    let is_array = test(crate::ir::PhpTypePredicate::Array);
+    let truth = ctx.emit_value(Op::Cast, vec![current.value], Some(Immediate::CastTarget(IrType::I64)),
+        PhpType::Bool, Op::Cast.default_effects(), Some(span));
+    crate::ir_lower::ownership::release_if_owned(ctx, current, Some(span));
+    let initialized_slots = ctx.initialized_slots_snapshot();
+    let [boolean, falsy, not_false, string, not_string, scalar, done] = [
+        "boolean", "false", "not_false", "string", "not_string", "scalar", "done",
+    ].map(|name| ctx.builder.create_named_block(&format!("property.array.scalar_{name}"), vec![]));
+    let branch = |ctx: &mut LoweringContext<'_, '_>, cond: LoweredValue, then_target, else_target| {
+        ctx.builder.terminate(Terminator::CondBr { cond: cond.value,
+            then_target, then_args: vec![], else_target, else_args: vec![] });
+    };
+    branch(ctx, is_bool, boolean, not_false);
+    ctx.builder.position_at_end(boolean);
+    branch(ctx, truth, not_false, falsy);
+    ctx.builder.position_at_end(falsy);
+    lower_throw_access_exception(ctx, exception, message, span);
+    ctx.builder.position_at_end(not_false);
+    branch(ctx, is_string, string, not_string);
+    ctx.builder.position_at_end(string);
+    lower_throw_access_exception(ctx, "Error", "[] operator not supported for strings", span);
+    ctx.builder.position_at_end(not_string);
+    // The declaration admits no array: this last test only keeps the continuation connected.
+    branch(ctx, is_array, done, scalar);
+    ctx.builder.position_at_end(scalar);
+    lower_throw_access_exception(ctx, "Error", "Cannot use a scalar value as an array", span);
+    ctx.builder.position_at_end(done);
+    ctx.restore_initialized_slots(initialized_slots);
+    true
 }
 
 /// Throws PHP's `Attempt to modify property "p" on null` when `receiver` is the null sentinel.

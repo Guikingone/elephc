@@ -1194,7 +1194,7 @@ pub(crate) struct LoweringContext<'m, 'f> {
     /// compound assignment or `++` desugars to) is the same expression, and php raises the
     /// write error for a non-object receiver before reading, so that read never warns.
     pub(crate) compound_self_read: Option<Expr>,
-    /// The `Class::${$name}` at the root of the `isset()`, `empty()` or `??` operand being
+    /// The `Class::$name` or `Class::${$name}` at the root of the `isset()`, `empty()` or `??` operand being
     /// lowered: php reads it silently, so a name that selects no property answers null.
     pub(crate) silent_static_root: Option<Expr>,
     /// Set while a DIRECT call (`f(...$a)`, `$o->m(...$a)`) builds its descriptor argument
@@ -1795,7 +1795,14 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         } else if self.in_main {
             self.source_path.clone().unwrap_or_else(|| "unknown".to_string())
         } else {
-            format!("{}()", self.php_owner_name())
+            match self.owner_name.split_once("::") {
+                // The label is a value (`ReflectionFunction::getName()`), so an anonymous class
+                // reads in full there.
+                Some((class, method)) if crate::parser::is_anonymous_class_name(class) => {
+                    format!("{}::{method}()", crate::types::visible_class_name(&self.classes, class))
+                }
+                _ => format!("{}()", self.php_owner_name()),
+            }
         };
         self.closure_display_names
             .insert(closure_name.to_string(), format!("{{closure:{context}:{line}}}"));

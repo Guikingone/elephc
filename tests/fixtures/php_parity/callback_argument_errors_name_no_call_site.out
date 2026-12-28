@@ -1,0 +1,16 @@
+closure(): Argument #2 ($r) must be of type string, null given
+closure(): Argument #1 ($q) must be of type int, string given
+closure(): Argument #1 ($q) must be of type string, array given
+closure(): Argument #1 ($q) must be of type int, null given
+closure(): Argument #1 ($q) must be of type int, string given
+closure(): Argument #2 ($q) must be of type int, string given
+closure(): Argument #2 ($b) must be of type array, int given
+closure(): Argument #1 ($v) must be of type int, string given
+closure(): Argument #1 ($q) must be of type int, string given, called on line 12
+closure(): Argument #1 ($q) must be of type int, string given, called on line 13
+closure(): Argument #1 ($q) must be of type int, array given
+closure(): Argument #1 ($q) must be of type int, string given
+named(): Argument #2 ($r) must be of type string, null given
+M::s(): Argument #2 ($r) must be of type string, null given
+M::i(): Argument #2 ($r) must be of type string, null given
+M::i(): Argument #2 ($r) must be of type string, null given

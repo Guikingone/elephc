@@ -96,14 +96,14 @@ pub(super) fn lower_operand_in_quiet_property_fetch<F>(
 where
     F: FnOnce(&mut LoweringContext<'_, '_>) -> LoweredValue,
 {
-    let outer = std::mem::replace(&mut ctx.silent_static_root, runtime_named_static_root(operand).cloned());
+    let outer = std::mem::replace(&mut ctx.silent_static_root, static_property_root(operand).cloned());
     let value = lower_operand_quietly(ctx, operand, lower_operand);
     ctx.silent_static_root = outer;
     value
 }
 
-/// Returns the `Class::${$name}` a property and dimension walk starts from, if it does.
-fn runtime_named_static_root(operand: &Expr) -> Option<&Expr> {
+/// Returns the `Class::$name` or `Class::${$name}` a property and dimension walk starts from, if it does.
+fn static_property_root(operand: &Expr) -> Option<&Expr> {
     let mut root = operand;
     loop {
         root = match &root.kind {
@@ -112,7 +112,7 @@ fn runtime_named_static_root(operand: &Expr) -> Option<&Expr> {
             | ExprKind::DynamicPropertyAccess { object, .. }
             | ExprKind::NullsafePropertyAccess { object, .. }
             | ExprKind::NullsafeDynamicPropertyAccess { object, .. } => object,
-            ExprKind::DynamicStaticPropertyAccess { .. } => return Some(root),
+            ExprKind::StaticPropertyAccess { .. } | ExprKind::DynamicStaticPropertyAccess { .. } => return Some(root),
             _ => return None,
         };
     }
@@ -492,6 +492,11 @@ pub(super) fn lower_lazy_empty_without_native(
             lower_dimension_for_empty(ctx, array, index, &args[0])
         });
         return Some(lower_empty_of_probed_value(ctx, value, name, expr));
+    }
+    // `empty(K::$$name)` is silent for a name the class does not declare.
+    if matches!(&args[0].kind, ExprKind::DynamicStaticPropertyAccess { .. }) {
+        let probed = lower_operand_in_quiet_property_fetch(ctx, &args[0], |ctx| lower_expr(ctx, &args[0]));
+        return Some(lower_empty_of_probed_value(ctx, probed, name, expr));
     }
     // A typed static property that is still uninitialized is EMPTY in PHP, and reading it the
     // ordinary way to find that out is fatal — the same reason `isset()` and `??` need the

@@ -273,7 +273,7 @@ fn emit_implode_object_type_error(ctx: &mut FunctionContext<'_>, name: &str, pre
     let object = unboxed_payload_reg(ctx);
     let result = abi::int_result_reg(ctx.emitter);
     abi::emit_reg_move(ctx.emitter, result, object);
-    super::super::types::emit_dynamic_object_class_name(ctx, "get_class");
+    super::super::types::emit_dynamic_object_class_name(ctx, "get_debug_type");
     let (ptr, len) = abi::string_result_regs(ctx.emitter);
     abi::emit_push_reg_pair(ctx.emitter, ptr, len);
     emit_implode_error_concat_prefix(ctx, &format!("{name}(): {prefix}"));

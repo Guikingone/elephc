@@ -4099,6 +4099,24 @@ fn pdostatement_execute() -> MethodBuilder {
                         vec![],
                         None,
                     ),
+                    s_if(
+                        e_binop(e_call("elephc_pdo_driver_name", vec![e_this_prop("conn")]), BinOp::StrictEq, e_str("sqlite")),
+                        vec![
+                            s_if(
+                                e_binop(e_binop(e_binop(e_var("params"), BinOp::StrictEq, e_null()), BinOp::And, e_binop(e_var("_btype"), BinOp::Eq, e_int(3))), BinOp::And, e_not(e_call("is_null", vec![e_var("_value")]))),
+                                vec![
+                                    s_return(e_bool(false)),
+                                ],
+                                vec![],
+                                None,
+                            ),
+                            s_expr(e_call("elephc_pdo_bind_null", vec![e_this_prop("stmt"), e_int(0)])),
+                            s_expr(e_method_call(e_this(), "fail", vec![e_call("elephc_pdo_stmt_errmsg", vec![e_this_prop("stmt")])])),
+                            s_return(e_bool(false)),
+                        ],
+                        vec![],
+                        None,
+                    ),
                     s_assign("_bindDetail", e_ternary(e_binop(e_var("_bindError"), BinOp::StrictEq, e_str("__elephc_pdo_no_detail")), e_str(""), e_var("_bindError"))),
                     s_expr(e_method_call(e_this(), "failCode", vec![e_str("HY093"), e_var("_bindDetail")])),
                     s_return(e_bool(false)),

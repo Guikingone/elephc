@@ -842,6 +842,9 @@ function __elephc_pdo_impl_error_message(string $state, string $detail): string 
 }
 
 class PDOException extends RuntimeException {
+    // php redeclares the inherited untyped slot, which holds the SQLSTATE string for a database
+    // error and an int otherwise.
+    protected $code = 0;
     // PHP surfaces the [SQLSTATE, driver-specific code, message] triple here;
     // userland database consumers read $e->errorInfo[0] for the SQLSTATE. Typed
     // `?array` (not left untyped): an untyped property fed both an array literal (SQL
@@ -852,9 +855,6 @@ class PDOException extends RuntimeException {
     // coherent representation and keeps the null "no structured info" case (a
     // connection-open failure with no server-reported SQLSTATE).
     public ?array $errorInfo = null;
-    // php redeclares the inherited untyped slot, which holds the SQLSTATE string for a database
-    // error and an int otherwise.
-    protected $code = 0;
 
     private static function __elephc_from_error_info(string $message, ?array $errorInfo = null, ?Throwable $previous = null, int $connectionCode = 0): PDOException {
         $_error = new PDOException($message, $connectionCode, $previous);
@@ -4645,6 +4645,16 @@ class PDOStatement implements IteratorAggregate {
             $this->executed = false;
             if ($_bindError === "__elephc_pdo_driver_error") {
                 $this->failCode(elephc_pdo_stmt_sqlstate($this->stmt), elephc_pdo_stmt_errmsg($this->stmt));
+                return false;
+            }
+            if (elephc_pdo_driver_name($this->conn) === "sqlite") {
+                // pdo_sqlite leaves the check to SQLite: its own range error, native code 25,
+                // which binding slot 0 records on the statement. Its LOB case reports nothing.
+                if ($params === null && $_btype == 3 && !is_null($_value)) {
+                    return false;
+                }
+                elephc_pdo_bind_null($this->stmt, 0);
+                $this->fail(elephc_pdo_stmt_errmsg($this->stmt));
                 return false;
             }
             $_bindDetail = $_bindError === "__elephc_pdo_no_detail" ? "" : $_bindError;

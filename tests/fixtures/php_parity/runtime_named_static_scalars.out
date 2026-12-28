@@ -1,0 +1,23 @@
+int(4)
+float(2)
+array(1) {
+  [0]=>
+  string(2) "vv"
+}
+NULL
+{"0":1,"k":9,"1":4}
+Cannot use a scalar value as an array
+Cannot use a scalar value as an array
+bool(false)
+bool(true)
+string(7) "default"
+bool(true)
+array(2) {
+  [0]=>
+  array(1) {
+    [0]=>
+    string(2) "vv"
+  }
+  [1]=>
+  int(5)
+}

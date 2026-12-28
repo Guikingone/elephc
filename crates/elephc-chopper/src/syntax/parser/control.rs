@@ -953,6 +953,7 @@ fn parse_for_clause(
                 | StmtKind::StaticPropertyAssign { .. }
                 | StmtKind::StaticPropertyArrayAssign { .. }
                 | StmtKind::StaticPropertyArrayPush { .. }
+                | StmtKind::DynamicStaticPropertyWrite { .. }
                 | StmtKind::ListUnpack { .. }
                 | StmtKind::Synthetic(_)
         );

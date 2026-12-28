@@ -224,6 +224,9 @@ fn stmt_expressions_preserve_counter(stmt: &Stmt, counter: &str) -> bool {
         | StmtKind::PropertyArrayAssign { index, value, .. } => {
             preserved(index) && preserved(value)
         }
+        StmtKind::DynamicStaticPropertyWrite { property, index, value, .. } => {
+            preserved(property) && index.as_ref().is_none_or(&preserved) && preserved(value)
+        }
         StmtKind::If {
             condition,
             elseif_clauses,

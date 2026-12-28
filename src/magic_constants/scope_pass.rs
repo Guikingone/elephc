@@ -68,9 +68,9 @@ struct Scope {
     /// Class `use` imports in effect, keyed by lowercased alias, as the name resolver keys them.
     class_imports: HashMap<String, Name>,
     class_imports_stack: Vec<HashMap<String, Name>>,
-    /// php-src's display name for each anonymous class being walked (`class@anonymous`,
-    /// `Parent@anonymous`), keyed by its synthetic name.
-    anonymous_class_labels: HashMap<String, String>,
+    /// php-src's name for each anonymous class being walked (`Parent@anonymous`, NUL, file and
+    /// position), keyed by its synthetic name.
+    anonymous_class_names: HashMap<String, String>,
 }
 
 /// Holds the current scope state and the canonical file path being processed.
@@ -83,8 +83,13 @@ struct ScopePass {
 
 impl ScopePass {
     /// Returns the fully-qualified class name based on current namespace and class scope.
+    ///
+    /// An anonymous class answers php-src's own name for it, path and position included.
     fn fqn_class(&self) -> Option<String> {
         let class = self.scope.class.as_ref()?;
+        if let Some(name) = self.scope.anonymous_class_names.get(class) {
+            return Some(name.clone());
+        }
         Some(qualify(self.scope.namespace.as_deref(), class))
     }
 
@@ -152,15 +157,9 @@ impl ScopePass {
     /// therefore `class@anonymous`, and a closure inside it `{closure:class@anonymous`.
     fn deprecation_owner_name(&self) -> String {
         let name = self.method_name();
-        let Some(label) = self.scope.class.as_ref().and_then(|class| {
-            let label = self.scope.anonymous_class_labels.get(class)?;
-            Some((qualify(self.scope.namespace.as_deref(), class), label))
-        }) else {
-            return name;
-        };
-        let (synthetic, label) = label;
-        match name.find(&synthetic) {
-            Some(at) => format!("{}{}", &name[..at], label),
+        let full = self.scope.class.as_ref().and_then(|class| self.scope.anonymous_class_names.get(class));
+        match full {
+            Some(full) => name.replacen(full, crate::types::displayed_class_name(full), 1),
             None => name,
         }
     }
@@ -350,9 +349,8 @@ impl Pass for ScopePass {
         self.scope.class = Some(name.to_string());
     }
 
-    /// Records php-src's display name for an anonymous class: its parent's name, else its first
-    /// interface's, else `class`, followed by `@anonymous`.
-    fn observe_class_heritage(&mut self, extends: Option<&Name>, implements: &[Name]) {
+    /// Records php-src's name for an anonymous class (`crate::types::anonymous_class_name`).
+    fn observe_class_heritage(&mut self, extends: Option<&Name>, implements: &[Name], line: u32) {
         let Some(class) = self.scope.class.clone() else {
             return;
         };
@@ -361,8 +359,11 @@ impl Pass for ScopePass {
         }
         let prefix = extends
             .or(implements.first())
-            .map_or_else(|| "class".to_string(), |name| self.resolve_class_name(name));
-        self.scope.anonymous_class_labels.insert(class, format!("{}@anonymous", prefix));
+            .map(|name| self.resolve_class_name(name));
+        let file = self.file.as_deref().unwrap_or("unknown");
+        if let Some(name) = crate::types::anonymous_class_name(&class, prefix.as_deref(), file, line) {
+            self.scope.anonymous_class_names.insert(class, name);
+        }
     }
 
     /// Restores the previous class from the stack after leaving a class scope.

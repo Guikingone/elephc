@@ -28,7 +28,7 @@ use crate::parser::ast::visit::{walk_nodes_mut, NodeMut};
 use crate::parser::ast::{BinOp, ClassMethod, Expr, ExprKind, Program, Stmt, StmtKind, TypeExpr};
 use crate::synthetic_class::{
     class, e_array, e_binop, e_bool, e_call, e_concat_all, e_index, e_int, e_new_fq, e_null,
-    e_null_coalesce, e_static_prop, e_str, e_ternary, e_this, e_var, function,
+    e_null_coalesce, e_static_prop, e_str, e_this, e_var, function,
     php_semantics_declarations, s_assign, s_expr, s_for, s_if, s_return, s_return_void,
     s_static_prop_array_assign, s_static_prop_assign, s_throw, s_try, t_array, t_mixed,
 };
@@ -315,16 +315,11 @@ fn refused() -> Stmt {
     let mut body = vec![
         return_if(e_static_prop(STATE, QUIET), e_null()),
         s_assign("label", e_call("get_class", vec![e_var("object")])),
-        // php prints an anonymous class by its parent, up to the NUL that ends the readable part.
+        // php prints an anonymous class up to the NUL that ends the readable part of its name.
+        s_assign("cut", e_call("strpos", vec![e_var("label"), e_str("\0")])),
         s_if(
-            e_binop(e_call("strpos", vec![e_var("label"), e_str("class@anonymous")]), BinOp::StrictNotEq, e_bool(false)),
-            vec![
-                s_assign("parent", e_call("get_parent_class", vec![e_var("object")])),
-                s_assign("label", e_concat_all(vec![
-                    e_ternary(e_binop(e_var("parent"), BinOp::StrictEq, e_bool(false)), e_str("class"), e_var("parent")),
-                    e_str("@anonymous"),
-                ])),
-            ],
+            e_binop(e_var("cut"), BinOp::StrictNotEq, e_bool(false)),
+            vec![s_assign("label", e_call("substr", vec![e_var("label"), e_int(0), e_var("cut")]))],
             vec![],
             None,
         ),

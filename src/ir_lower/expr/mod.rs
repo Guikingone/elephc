@@ -245,6 +245,7 @@ use array_builtin_args::*;
 use weak_string_unions::*;
 use builtin_special_args::*;
 pub(crate) use call_arg_coercion::apply_scalar_param_cast;
+pub(in crate::ir_lower) use call_arg_coercion::class_descends_from;
 pub(crate) use assignments::lower_descendant_property_assign;
 pub(crate) use assignments::lower_dynamic_property_assign;
 pub(crate) use assignments::lower_discarded_inc_dec;

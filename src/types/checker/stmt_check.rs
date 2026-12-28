@@ -60,7 +60,8 @@ impl Checker {
             | StmtKind::ArrayPush { .. } | StmtKind::PropertyAssign { .. }
             | StmtKind::PropertyArrayPush { .. } | StmtKind::PropertyArrayAssign { .. }
             | StmtKind::StaticPropertyAssign { .. } | StmtKind::StaticPropertyArrayPush { .. }
-            | StmtKind::StaticPropertyArrayAssign { .. })).then(|| self.snapshot_flow_exit(env));
+            | StmtKind::StaticPropertyArrayAssign { .. }
+            | StmtKind::DynamicStaticPropertyWrite { .. })).then(|| self.snapshot_flow_exit(env));
         let outer_strict_types = self.strict_types;
         self.strict_types = stmt.strict_types;
         let is_loop = matches!(

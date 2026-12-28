@@ -2501,6 +2501,16 @@ pub(super) fn emit_property_on_null_warning(ctx: &mut FunctionContext<'_>, prope
     emit_static_property_warning(ctx, &message);
 }
 
+/// The name php's messages print for a compiled class: an anonymous class reads
+/// `Parent@anonymous`, not the ordinal it is compiled under.
+pub(super) fn message_class_name(ctx: &FunctionContext<'_>, class_name: &str) -> String {
+    let class_name = class_name.trim_start_matches('\\');
+    crate::types::displayed_class_name(crate::types::visible_class_name(
+        &ctx.module.class_infos, class_name,
+    ))
+    .to_string()
+}
+
 /// Emits `Warning: Undefined property: Class::$name` when both names are compile-time constants.
 ///
 /// The runtime-class sibling below exists for a receiver whose class is only known at run time.
@@ -2512,7 +2522,7 @@ pub(super) fn emit_undefined_property_warning(
 ) {
     let message = format!(
         "Warning: Undefined property: {}::${}\n",
-        class_name.trim_start_matches('\\'),
+        message_class_name(ctx, class_name),
         property
     );
     emit_static_property_warning(ctx, &message);

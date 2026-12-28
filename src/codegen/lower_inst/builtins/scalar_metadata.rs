@@ -284,7 +284,7 @@ pub(crate) fn lower_get_debug_type(
             return store_if_result(ctx, inst);
         }
         ctx.load_value_to_result(value)?;
-        super::types::emit_dynamic_object_class_name(ctx, "get_class");
+        super::types::emit_dynamic_object_class_name(ctx, "get_debug_type");
         return store_if_result(ctx, inst);
     }
     if matches!(ty, PhpType::Iterable) {
@@ -367,7 +367,7 @@ fn emit_iterable_type_name(
     }
     match naming {
         IterableNaming::Gettype => emit_type_name_result(ctx, b"object"),
-        IterableNaming::DebugType => super::types::emit_dynamic_object_class_name(ctx, "get_class"),
+        IterableNaming::DebugType => super::types::emit_dynamic_object_class_name(ctx, "get_debug_type"),
     }
     abi::emit_jump(ctx.emitter, &done);
     ctx.emitter.label(&array_case);

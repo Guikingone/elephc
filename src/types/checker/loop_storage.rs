@@ -1352,6 +1352,13 @@ pub(super) fn collect_value_assignment_stmt<'a>(
             collect_value_assignments_from_expr(index, out);
             collect_value_assignments_from_expr(source, out);
         }
+        StmtKind::DynamicStaticPropertyWrite { property, index, value, .. } => {
+            collect_value_assignments_from_expr(property, out);
+            if let Some(index) = index {
+                collect_value_assignments_from_expr(index, out);
+            }
+            collect_value_assignments_from_expr(value, out);
+        }
         StmtKind::Foreach {
             array,
             key_var,
@@ -1687,6 +1694,13 @@ fn collect_array_write_stmt<'a>(
         StmtKind::StaticPropertyElementRefAssign { index, source, .. } => {
             collect_growth_calls_from_expr(index, out);
             collect_growth_calls_from_expr(source, out);
+        }
+        StmtKind::DynamicStaticPropertyWrite { property, index, value, .. } => {
+            collect_growth_calls_from_expr(property, out);
+            if let Some(index) = index {
+                collect_growth_calls_from_expr(index, out);
+            }
+            collect_growth_calls_from_expr(value, out);
         }
         StmtKind::If {
             condition,

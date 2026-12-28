@@ -169,6 +169,17 @@ fn lower_numeric_binary_values(
     ctx: &mut LoweringContext<'_, '_>, mut lhs: LoweredValue, op: &BinOp, mut rhs: LoweredValue,
     left: &Expr, right: &Expr, expr: &Expr,
 ) -> LoweredValue {
+    // A program object has no conversion: its box takes the checked runtime dispatch, which raises
+    // php's `Unsupported operand types`, in place of an integer cast of its address.
+    if matches!(op, BinOp::Mod | BinOp::Pow | BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::BitAnd
+        | BinOp::BitOr | BinOp::BitXor)
+    {
+        for operand in [&mut lhs, &mut rhs] {
+            if matches!(ctx.builder.value_php_type(operand.value), PhpType::Object(_)) {
+                *operand = ctx.box_value_as_mixed(*operand, PhpType::Mixed, Some(expr.span));
+            }
+        }
+    }
     // php's compiler puts the constant operand of `*`, `&`, `|` and `^` second (not of `+`, whose
     // array union is order-sensitive), which decides the operand order an "Unsupported operand
     // types" error names: `1 * "abc"` reports `string * int`. Both operands are already evaluated.

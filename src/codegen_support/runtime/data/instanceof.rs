@@ -22,7 +22,14 @@ pub(super) fn emit_instanceof_target_lookup_data(
     sorted_interfaces: &[(&String, &InterfaceInfo)],
     sorted_classes: &[(&String, &ClassInfo)],
 ) {
-    let entry_count = (sorted_classes.len() + sorted_interfaces.len()) * 2;
+    // An anonymous class also answers for the name php code reads (`get_class()`), next to the
+    // ordinal it is compiled under. No absolute form: php never prints one.
+    let visible: Vec<(&str, u64)> = sorted_classes
+        .iter()
+        .filter(|(class_name, _)| crate::parser::is_anonymous_class_name(class_name))
+        .filter_map(|(_, info)| Some((info.php_name.as_deref()?, info.class_id)))
+        .collect();
+    let entry_count = (sorted_classes.len() + sorted_interfaces.len()) * 2 + visible.len();
     // The names in entry order, exactly as the entries below spell them.
     let mut names: Vec<String> = Vec::with_capacity(entry_count);
     for (class_name, _) in sorted_classes {
@@ -33,6 +40,7 @@ pub(super) fn emit_instanceof_target_lookup_data(
         names.push((*interface_name).clone());
         names.push(format!("\\{}", interface_name));
     }
+    names.extend(visible.iter().map(|(name, _)| name.to_string()));
     emit_instanceof_target_hash(out, &names);
     out.push_str(".globl _instanceof_target_count\n_instanceof_target_count:\n");
     out.push_str(&format!("    .quad {}\n", entry_count));
@@ -65,6 +73,18 @@ pub(super) fn emit_instanceof_target_lookup_data(
         out.push_str(&format!("    .quad {}\n", interface_name.len() + 1));
         out.push_str(&format!("    .quad {}\n", interface_info.interface_id));
         out.push_str("    .quad 1\n");
+    }
+    for (name, class_id) in &visible {
+        out.push_str(&format!("    .quad _instanceof_name_visible_{class_id}\n"));
+        out.push_str(&format!("    .quad {}\n", name.len()));
+        out.push_str(&format!("    .quad {class_id}\n"));
+        out.push_str("    .quad 0\n");
+    }
+    for (name, class_id) in &visible {
+        out.push_str(&format!(
+            ".globl _instanceof_name_visible_{class_id}\n_instanceof_name_visible_{class_id}:\n"
+        ));
+        out.push_str(&format!("    .ascii \"{}\"\n", escaped_ascii(name)));
     }
     for (class_name, class_info) in sorted_classes {
         out.push_str(&format!(

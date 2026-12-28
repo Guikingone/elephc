@@ -2704,6 +2704,13 @@ pub(super) fn lower_static_property_get(ctx: &mut LoweringContext<'_, '_>, recei
     if let Some(error) = crate::ir_lower::property_default_errors::for_receiver(ctx, receiver, expr.span) {
         return error;
     }
+    // Under `isset()`, `empty()` and `??` a name no bindable class declares is null, as the root
+    // of a longer walk (`K::$nope['k'] ?? $d`) too.
+    if ctx.silent_static_root.take_if(|root| root == expr).is_some()
+        && late_bound_static_property_is_absent(ctx, receiver, property)
+    {
+        return super::scalar_literals::lower_boxed_null(ctx, expr);
+    }
     let data = crate::ir_lower::stmt::static_property_ref_data(ctx, receiver, property);
     let result_type = static_property_result_type(ctx, receiver, property, expr);
     // Unknown classes with an eval context take the retained eval getter ABI.

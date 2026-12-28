@@ -16,6 +16,13 @@ fn assert_php_parity(source: &str, expected: &str) {
     assert_eq!(compile_and_run(source), expected);
 }
 
+/// Compares one fixture's stdout with php's and requires every heap block to be released.
+fn assert_php_parity_without_leaks(source: &str, expected: &str) {
+    let output = compile_and_run_with_heap_debug(source);
+    assert_eq!(output.stdout, expected, "{}", output.stderr);
+    assert!(output.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", output.stderr);
+}
+
 /// An argument `TypeError` is located at the parameter and lists the callee frame, for direct and dynamic calls.
 #[test]
 fn test_php_parity_argument_type_error_location() {
@@ -1100,4 +1107,193 @@ fn test_php_parity_throws_after_exit_are_uncaught() {
         );
         assert_eq!(output.status.code(), Some(255));
     }
+}
+
+/// Element reads, writes, appends and probes through `K::$$name`. The heap must end clean.
+#[test]
+fn test_php_parity_runtime_named_static_elements() {
+    assert_php_parity_without_leaks(
+        include_str!("../../fixtures/php_parity/runtime_named_static_elements.php"),
+        include_str!("../../fixtures/php_parity/runtime_named_static_elements.out"),
+    );
+}
+
+/// Copies of a static written through `K::$$name` keep their own value. The heap must end clean.
+#[test]
+fn test_php_parity_runtime_named_static_copies() {
+    assert_php_parity_without_leaks(
+        include_str!("../../fixtures/php_parity/runtime_named_static_copies.php"),
+        include_str!("../../fixtures/php_parity/runtime_named_static_copies.out"),
+    );
+}
+
+/// `K::$$name` through `self`, `static`, traits and redeclaring descendants. The heap must end clean.
+#[test]
+fn test_php_parity_runtime_named_static_receivers() {
+    assert_php_parity_without_leaks(
+        include_str!("../../fixtures/php_parity/runtime_named_static_receivers.php"),
+        include_str!("../../fixtures/php_parity/runtime_named_static_receivers.out"),
+    );
+}
+
+/// `++`, `--`, compound and list targets written as `K::$$name`. The heap must end clean.
+#[test]
+fn test_php_parity_runtime_named_static_updates() {
+    assert_php_parity_without_leaks(
+        include_str!("../../fixtures/php_parity/runtime_named_static_updates.php"),
+        include_str!("../../fixtures/php_parity/runtime_named_static_updates.out"),
+    );
+}
+
+/// The class of `K::$$name` follows namespace and import rules. The heap must end clean.
+#[test]
+fn test_php_parity_runtime_named_static_in_a_namespace() {
+    assert_php_parity_without_leaks(
+        include_str!("../../fixtures/php_parity/runtime_named_static_in_a_namespace.php"),
+        include_str!("../../fixtures/php_parity/runtime_named_static_in_a_namespace.out"),
+    );
+}
+
+/// `K::$$name` over scalar, typed, null and missing statics, and static reads in literals. The heap must end clean.
+#[test]
+fn test_php_parity_runtime_named_static_scalars() {
+    assert_php_parity_without_leaks(
+        include_str!("../../fixtures/php_parity/runtime_named_static_scalars.php"),
+        include_str!("../../fixtures/php_parity/runtime_named_static_scalars.out"),
+    );
+}
+
+/// Nested `unset()` of a static array in a program that also uses SimpleXML. The heap must end clean.
+#[test]
+fn test_php_parity_static_nested_unset_with_xml() {
+    assert_php_parity_without_leaks(
+        include_str!("../../fixtures/php_parity/static_nested_unset_with_xml.php"),
+        include_str!("../../fixtures/php_parity/static_nested_unset_with_xml.out"),
+    );
+}
+
+/// Nested `unset()` of a static array with float and null keys. The heap must end clean.
+#[test]
+fn test_php_parity_static_nested_unset_converted_keys() {
+    assert_php_parity_without_leaks(
+        include_str!("../../fixtures/php_parity/static_nested_unset_converted_keys.php"),
+        include_str!("../../fixtures/php_parity/static_nested_unset_converted_keys.out"),
+    );
+}
+
+/// Nested `unset()` of a static array keyed by an object property. The heap must end clean.
+#[test]
+fn test_php_parity_static_nested_unset_property_keys() {
+    assert_php_parity_without_leaks(
+        include_str!("../../fixtures/php_parity/static_nested_unset_property_keys.php"),
+        include_str!("../../fixtures/php_parity/static_nested_unset_property_keys.out"),
+    );
+}
+
+/// A builtin whose name a string composes at run time (`"{$k}_exists"`) is found.
+#[test]
+fn test_php_parity_builtin_name_composed_at_run_time() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/builtin_name_composed_at_run_time.php"),
+        include_str!("../../fixtures/php_parity/builtin_name_composed_at_run_time.out"),
+    );
+}
+
+/// The argument `TypeError` of a callback a builtin runs has no `called in` clause.
+#[test]
+fn test_php_parity_callback_argument_errors_name_no_call_site() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/callback_argument_errors_name_no_call_site.php"),
+        include_str!("../../fixtures/php_parity/callback_argument_errors_name_no_call_site.out"),
+    );
+}
+
+/// `$o->p[] = v` on a declared scalar raises php's error, or creates the array for `false` and `null`.
+#[test]
+fn test_php_parity_element_write_on_a_scalar_property() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/element_write_on_a_scalar_property.php"),
+        include_str!("../../fixtures/php_parity/element_write_on_a_scalar_property.out"),
+    );
+}
+
+/// The same writes through a receiver only known to be an object.
+#[test]
+fn test_php_parity_element_write_on_a_scalar_property_of_an_object() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/element_write_on_a_scalar_property_of_an_object.php"),
+        include_str!("../../fixtures/php_parity/element_write_on_a_scalar_property_of_an_object.out"),
+    );
+}
+
+/// A property declared `iterable` dumps, casts, clones, compares and serializes like the value it holds.
+#[test]
+fn test_php_parity_iterable_property() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/iterable_property.php"),
+        include_str!("../../fixtures/php_parity/iterable_property.out"),
+    );
+}
+
+/// Binding a position or name the SQLite statement lacks reports SQLite's own range error.
+#[test]
+fn test_php_parity_pdo_sqlite_binding_out_of_range() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/pdo_sqlite_binding_out_of_range.php"),
+        include_str!("../../fixtures/php_parity/pdo_sqlite_binding_out_of_range.out"),
+    );
+}
+
+/// `isset()`, `empty()` and `??` stay silent for a static property no class declares.
+#[test]
+fn test_php_parity_undeclared_static_probes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/undeclared_static_probes.php"),
+        include_str!("../../fixtures/php_parity/undeclared_static_probes.out"),
+    );
+}
+
+/// An anonymous class is named after its parent or first interface, whole in values and cut in messages.
+#[test]
+fn test_php_parity_anonymous_class_names() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/anonymous_class_names.php"),
+        include_str!("../../fixtures/php_parity/anonymous_class_names.out"),
+    );
+}
+
+/// A method writes the private property of its own class, whatever a subclass redeclares under that name.
+#[test]
+fn test_php_parity_private_property_of_the_calling_scope() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/private_property_of_the_calling_scope.php"),
+        include_str!("../../fixtures/php_parity/private_property_of_the_calling_scope.out"),
+    );
+}
+
+/// An object operand of an arithmetic or bitwise operator raises php's `TypeError` when it runs.
+#[test]
+fn test_php_parity_object_arithmetic_operands() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/object_arithmetic_operands.php"),
+        include_str!("../../fixtures/php_parity/object_arithmetic_operands.out"),
+    );
+}
+
+/// Builtins called through a name held in a variable answer like their direct call.
+#[test]
+fn test_php_parity_builtins_called_by_name() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/builtins_called_by_name.php"),
+        include_str!("../../fixtures/php_parity/builtins_called_by_name.out"),
+    );
+}
+
+/// An internal function called by name with collected arguments refuses a wrong count in its own words.
+#[test]
+fn test_php_parity_internal_function_argument_counts() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/internal_function_argument_counts.php"),
+        include_str!("../../fixtures/php_parity/internal_function_argument_counts.out"),
+    );
 }

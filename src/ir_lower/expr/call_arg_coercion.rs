@@ -1290,7 +1290,8 @@ fn coerce_weak_int_argument(
         format!("{}{} given", prefix, given)
     } else {
         let file = definite_argument_errors::call_site_file(ctx, arg.span);
-        format!("{}{} given, called in {} on line {}", prefix, given, file, arg.span.line)
+        let shown = definite_argument_errors::with_php_callee(ctx, &prefix);
+        format!("{shown}{given} given, called in {file} on line {}", arg.span.line)
     };
     // A user function's binding error is raised inside the callee: probe the string first, and
     // on refusal call the callee-framed thunk. The accepting branch runs the ordinary conversion.
@@ -4147,7 +4148,7 @@ fn emit_object_param_check(
     let source = ctx.call_file(arg.span);
     let prefix = format!(
         "{}(): Argument #{} (${}) must be of type {}, ",
-        callable,
+        super::scalar_param_guards::guard_callee_label(ctx, callable),
         index + 1,
         param_name,
         if bare_object { "object" } else { class_name }
@@ -4394,7 +4395,7 @@ fn guard_union_argument(
     let prefix = Expr::new(
         ExprKind::StringLiteral(format!(
             "{}(): Argument #{} (${}) must be of type {}, ",
-            callable,
+            super::scalar_param_guards::guard_callee_label(ctx, callable),
             index + 1,
             param_name,
             expected_name,
@@ -6636,7 +6637,7 @@ fn nominal_boundary_classes_are_related(
 }
 
 /// Walks the parent chain of `class_name` looking for `ancestor`.
-fn class_descends_from(ctx: &LoweringContext<'_, '_>, class_name: &str, ancestor: &str) -> bool {
+pub(crate) fn class_descends_from(ctx: &LoweringContext<'_, '_>, class_name: &str, ancestor: &str) -> bool {
     let mut current = Some(class_name.to_string());
     while let Some(name) = current {
         if name.eq_ignore_ascii_case(ancestor) {

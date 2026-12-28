@@ -453,7 +453,9 @@ pub struct ClassInfo {
     /// Set by `crate::generics::php_names` for an instantiation of a PHPDoc class template:
     /// php-src ignores doc comments and declares one class `Box`, so `Box<int>` and `Box<mixed>`
     /// both report `Box` through `get_class()`, `::class`, dumps and runtime messages, while
-    /// storage and dispatch stay per instantiation. `None` keeps the compiled name.
+    /// storage and dispatch stay per instantiation. An anonymous class records php-src's
+    /// `Parent@anonymous\0file:line$n` here, of which messages print only the part before the NUL
+    /// ([`displayed_class_name`]). `None` keeps the compiled name.
     pub php_name: Option<String>,
     /// Whether a runtime lookup of `php_name` (`new $name()`, `unserialize()`,
     /// `class_exists()`) resolves to this class. At most one instantiation per PHP name owns it:
@@ -706,6 +708,30 @@ pub fn visible_class_name<'a>(classes: &'a HashMap<String, ClassInfo>, class_nam
         .get(class_name)
         .and_then(|info| info.php_name.as_deref())
         .unwrap_or(class_name)
+}
+
+/// Returns php-src's name for the anonymous class compiled as `compiled_name`:
+/// `Parent@anonymous` (`prefix` is the parent, else the first implemented interface, else
+/// `class`), a NUL byte, the declaring file and line, and a counter.
+///
+/// Libraries recognize an anonymous class by `"@anonymous\0"` in `get_class()`, so the NUL and the
+/// path are part of the name, of which messages print only the start ([`displayed_class_name`]).
+/// The counter is the compiler's own: php's is not reproducible either. `None` for a named class.
+pub fn anonymous_class_name(compiled_name: &str, prefix: Option<&str>, file: &str, line: u32) -> Option<String> {
+    if !crate::parser::is_anonymous_class_name(compiled_name) {
+        return None;
+    }
+    let (_, number) = compiled_name.rsplit_once('#')?;
+    let prefix = prefix.unwrap_or("class").trim_start_matches('\\');
+    Some(format!("{prefix}@anonymous\0{file}:{line}${number}"))
+}
+
+/// Returns the part of a PHP class name that messages print.
+///
+/// php-src formats them with `%s`, which stops at the NUL separating an anonymous class's
+/// `Parent@anonymous` from its file and position. Any other name is returned whole.
+pub fn displayed_class_name(php_name: &str) -> &str {
+    php_name.split_once('\0').map_or(php_name, |(displayed, _)| displayed)
 }
 
 /// Returns the class whose `__construct` PHP runs when `class_name` is instantiated.

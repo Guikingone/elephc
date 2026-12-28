@@ -3521,6 +3521,11 @@ impl RuntimeFnId {
 
     /// Accepts a proven callback arity when a builtin's wrapper supports a narrower optional-argument subset.
     pub fn callable_accepts_arity(self, source: Option<&crate::types::PhpType>, arity: Option<usize>) -> bool {
+        // Its native sorter rewrites two receivers of the calling function, of one storage kind.
+        // `sscanf` writes its output variables there too: its prelude wrapper copies them out.
+        if matches!(self, Self::ArrayMultisort | Self::Sscanf) {
+            return false;
+        }
         // `count($x, $mode)` takes an optional second argument, so a callback proven to pass two
         // is refused; an UNKNOWN arity (`array_map("count", ...)`) gets the ordinary answer
         // instead of a refusal, which fataled every string-named `count` callback at run time.
@@ -3819,6 +3824,8 @@ impl RuntimeFnId {
                 // `__rt_realpath` answers an owned heap copy (or the failure sentinel), never
                 // its argument.
                 | RuntimeFnId::Realpath
+                // `__rt_sscanf` builds a list of new boxes over persisted strings.
+                | RuntimeFnId::Sscanf
         ) {
             return BuiltinResultOwnership::Fresh;
         }

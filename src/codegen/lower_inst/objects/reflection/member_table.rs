@@ -118,6 +118,11 @@ impl MemberTables {
     }
 }
 
+/// The name php code reads for a compiled class: an anonymous class is compiled under an ordinal.
+pub(super) fn php_class_name(ctx: &FunctionContext<'_>, compiled: &str) -> String {
+    crate::types::visible_class_name(&ctx.module.class_infos, compiled).to_string()
+}
+
 /// Registers the constant and enum-case rows of one reflected class-like.
 pub(super) fn collect_constant_members(
     ctx: &mut FunctionContext<'_>,
@@ -125,7 +130,8 @@ pub(super) fn collect_constant_members(
     reflected: &str,
     metadata: &ReflectionOwnerMetadata,
 ) -> Result<()> {
-    let reflected_lowercase = php_symbol_key(reflected);
+    // A member is found by the name its reflector carries.
+    let reflected_lowercase = php_symbol_key(&php_class_name(ctx, reflected));
     for listed in &metadata.constant_reflection_members {
         let declaring = listed.declaring_class_name.clone().unwrap_or_else(|| reflected.to_string());
         let name = listed.name.clone();
@@ -263,7 +269,10 @@ fn constant_row(
 ) -> Result<Vec<DataWord>> {
     let mut words = vec![DataWord::U64(0); ROW_WORDS];
     words[member::NAME] = pool(ctx.data, std::slice::from_ref(&listed.name));
-    words[member::CLASS] = pool(ctx.data, std::slice::from_ref(&declaring.to_string()));
+    words[member::CLASS] = {
+        let class = php_class_name(ctx, declaring);
+        pool(ctx.data, std::slice::from_ref(&class))
+    };
     if let Some(doc) = ctx.module.doc_comments.member(declaring, DocMemberKind::Constant, &listed.name) {
         words[member::DOC] = pool(ctx.data, std::slice::from_ref(&doc));
     }
@@ -325,7 +334,10 @@ fn property_row(
 ) -> Result<Vec<DataWord>> {
     let mut words = vec![DataWord::U64(0); ROW_WORDS];
     words[member::NAME] = pool(ctx.data, std::slice::from_ref(&listed.name));
-    words[member::CLASS] = pool(ctx.data, std::slice::from_ref(&declaring.to_string()));
+    words[member::CLASS] = {
+        let class = php_class_name(ctx, declaring);
+        pool(ctx.data, std::slice::from_ref(&class))
+    };
     if let Some(doc) = ctx.module.doc_comments.member(declaring, DocMemberKind::Property, &listed.name) {
         words[member::DOC] = pool(ctx.data, std::slice::from_ref(&doc));
     }
@@ -404,7 +416,10 @@ fn method_row(
 ) -> Result<Vec<DataWord>> {
     let mut words = vec![DataWord::U64(0); ROW_WORDS];
     words[member::NAME] = pool(ctx.data, std::slice::from_ref(&listed.name));
-    words[member::CLASS] = pool(ctx.data, std::slice::from_ref(&declaring.to_string()));
+    words[member::CLASS] = {
+        let class = php_class_name(ctx, declaring);
+        pool(ctx.data, std::slice::from_ref(&class))
+    };
     if let Some(doc) = ctx.module.doc_comments.member(declaring, DocMemberKind::Method, &listed.name) {
         words[member::METHOD_DOC] = pool(ctx.data, std::slice::from_ref(&doc));
     }
@@ -468,6 +483,7 @@ fn parameter_row(
     let mut words = vec![DataWord::U64(0); ROW_WORDS];
     words[member::NAME] = pool(ctx.data, std::slice::from_ref(&parameter.name));
     let class = parameter.declaring_class_name.clone().unwrap_or_else(|| declaring.to_string());
+    let class = php_class_name(ctx, &class);
     words[member::CLASS] = pool(ctx.data, std::slice::from_ref(&class));
     words[member::FUNCTION] = pool(ctx.data, std::slice::from_ref(&function.to_string()));
     let mut flags = 0i64;

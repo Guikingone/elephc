@@ -1,0 +1,46 @@
+get_class: I@anonymous<0>FILE:4$N
+::class: I@anonymous<0>FILE:4$N
+debug_type: I@anonymous
+var_dump: object(I@anonymous)#1 (1) {
+  ["a"]=>
+  int(1)
+}
+
+print_r: I@anonymous Object
+(
+    [a] => 1
+)
+
+var_export: \I@anonymous<0>FILE:4$N::__set_state(array(
+   'a' => 1,
+))
+refl: I@anonymous<0>FILE:4$N
+refl short: I@anonymous<0>FILE:4$N
+refl anon: true
+refl method: I@anonymous<0>FILE:4$N
+bt: I@anonymous<0>FILE:4$N
+serialize: Serialization of 'I@anonymous' is not allowed
+undefm: Call to undefined method I@anonymous::nope()
+arg: I@anonymous(): Argument #1 ($x) must be of type int, string given, called in FILE on line 21
+tostring: Object of class I@anonymous could not be converted to string
+strlen: strlen(): Argument #1 ($string) must be of type string, I@anonymous given
+add: Unsupported operand types: I@anonymous + int
+warn: Undefined property: I@anonymous::$zz
+warn: Creation of dynamic property I@anonymous::$zz is deprecated
+warn: Object of class I@anonymous could not be converted to int
+int: none
+parent: P@anonymous<0>FILE:29$N
+parents: ["P"]
+implements: {"I":"I"}
+new same: I@anonymous<0>FILE:4$N
+exists: true
+is_a: true
+trace: #0 FILE(35): I@anonymous->t()
+#1 {main}
+trace class: I@anonymous<0>FILE:4$N
+exc string: Exception@anonymous<0>FILE:36$N: boo in FILE:36
+Stack trace:
+#0 {main}
+closure: {closure:class@anonymous<0>FILE:38$N::f():38}
+__CLASS__: class@anonymous<0>FILE:39$N|class@anonymous<0>FILE:39$N::f|class@anonymous<0>FILE:39$N|class@anonymous<0>FILE:39$N
+callable: I@anonymous<0>FILE:4$N::m

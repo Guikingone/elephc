@@ -1,0 +1,21 @@
+5
+7
+787
+[i][i][i]7
+69
+7
+9
+9109
+[t][t][t]9
+89
+ba
+{"0":1,"k":"vvv"}
+[b][x]{"x":"6q","n":"nn"}
+58
+{"x":"6q","n":"nn","c":5,"0":8,"l0":"ll","1":2}
+{"v":10,"a":{"z":[1]}}
+2
+Access to undeclared static property K::$none
+Access to undeclared static property K::$none
+Cannot assign string to property K::$t of type int
+Cannot use a scalar value as an array

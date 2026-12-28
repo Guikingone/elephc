@@ -1565,7 +1565,10 @@ fn is_set_comparator_callback(label: &str) -> bool {
 
 /// Identifies callback sites backed by the keyed, boxed predicate invoker.
 fn is_keyed_array_predicate_callback(label: &str) -> bool {
-    matches!(label, "array_find() callback" | "array_any() callback" | "array_all() callback")
+    matches!(
+        label,
+        "array_find() callback" | "array_find_key() callback" | "array_any() callback" | "array_all() callback"
+    )
 }
 
 /// Converts a static `call_user_func_array()` argument container into ordinary call arguments.

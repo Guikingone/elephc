@@ -210,8 +210,7 @@ pub(super) fn object_type_property_type(
     if crate::types::builtin_classes::native_property_method(class_name, property,
         elephc_builtin_contract::ObjectProperty::Set, ctx.classes).is_some()
     { return None; }
-    ctx.classes
-        .get(class_name.trim_start_matches('\\'))?
+    scoped_receiver_class(ctx, class_name.trim_start_matches('\\'), property)?
         .visible_property(property)
         .map(|(_, (_, property_ty))| property_lowering_type(property_ty))
 }
@@ -228,10 +227,34 @@ pub(in crate::ir_lower) fn declared_object_property_type(
     let PhpType::Object(class_name) = ctx.builder.value_php_type(object) else {
         return None;
     };
-    ctx.classes
-        .get(class_name.trim_start_matches('\\'))?
+    scoped_receiver_class(ctx, class_name.trim_start_matches('\\'), property)?
         .visible_property(property)
         .map(|(_, (_, property_ty))| property_ty.clone())
+}
+
+/// The class whose property table answers `property` on a `class_name` receiver in this body.
+///
+/// A body of an ancestor that declares the property private reaches ITS slot whatever a subclass
+/// redeclares under the same name (php binds the private member of the calling scope first), so
+/// the type of that slot is the ancestor's.
+pub(in crate::ir_lower) fn scoped_receiver_class<'c>(
+    ctx: &'c LoweringContext<'_, '_>, class_name: &str, property: &str,
+) -> Option<&'c crate::types::ClassInfo> {
+    let receiver = ctx.classes.get(class_name)?;
+    let Some(scope) = ctx.current_class.as_deref().map(|scope| scope.trim_start_matches('\\')) else {
+        return Some(receiver);
+    };
+    if crate::names::php_symbol_key(scope) == crate::names::php_symbol_key(class_name) {
+        return Some(receiver);
+    }
+    let owner = ctx.classes.get(scope).filter(|info| {
+        info.property_visibilities.get(property) == Some(&crate::parser::ast::Visibility::Private)
+            && info.property_declaring_classes.get(property).is_some_and(|declaring| {
+                crate::names::php_symbol_key(declaring) == crate::names::php_symbol_key(scope)
+            })
+            && crate::ir_lower::expr::class_descends_from(ctx, class_name, scope)
+    });
+    Some(owner.unwrap_or(receiver))
 }
 
 /// Resolves an array-like property type for a receiver declared as bare PHP `object`.

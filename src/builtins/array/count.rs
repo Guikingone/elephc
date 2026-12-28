@@ -67,8 +67,8 @@ fn effects(input: &BuiltinSemanticInput<'_>) -> crate::ir::Effects {
 /// missing runtime `TypeError`, and relaxing it before the guard existed would have spread
 /// the silent zero instead of removing it (measured — `count($falseValue)` answered 0 where
 /// PHP is fatal). The guard now raises, so a union whose non-countable arm is taken behaves
-/// exactly like PHP. Object members use the same runtime guard as a standalone object;
-/// scalar-only unions with no array member remain compile-time errors.
+/// exactly like PHP. Object members use the same runtime guard as a standalone object, and
+/// so do scalars.
 pub(super) fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     let ty = cx.checker.infer_type(&cx.args[0], cx.env)?;
     match &ty {
@@ -93,6 +93,10 @@ pub(super) fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
         // `TypeError`, and the class is known statically here so the message needs no run-time
         // lookup.
         PhpType::Object(_) => Ok(PhpType::Int),
+        // A scalar is refused when the call runs, for the same reason: `is_array($s) ? count($s)
+        // : 0` over a value of a known scalar type never reaches the call.
+        PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::False | PhpType::Void
+        | PhpType::Resource(_) | PhpType::TaggedScalar | PhpType::Union(_) => Ok(PhpType::Int),
         _ => Err(CompileError::new(
             cx.span,
             "count() argument must be array or Countable object",

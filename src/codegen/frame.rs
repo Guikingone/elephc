@@ -1203,7 +1203,10 @@ pub(super) fn emit_main_epilogue(ctx: &mut FunctionContext<'_>) {
             .comment("heap-debug: print allocator summary and leak report to stderr");
         abi::emit_call_label(ctx.emitter, "__rt_heap_debug_report");
     }
-    abi::emit_exit(ctx.emitter, 0);
+    // Zero, unless an `exit()` a caught destructor exception interrupted set another status.
+    let status = abi::int_result_reg(ctx.emitter);
+    abi::emit_load_symbol_to_reg(ctx.emitter, status, "_exit_status", 0);
+    abi::emit_exit_with_result_reg(ctx.emitter);
     ctx.epilogue_emitted = true;
 }
 

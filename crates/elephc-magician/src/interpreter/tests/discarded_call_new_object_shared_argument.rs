@@ -60,9 +60,11 @@ return $r->seen[0];"#,
     let result = execute_program(&program, &mut scope, &mut values).expect("execute eval ir");
 
     assert_eq!(values.get(result), FakeValue::String("a".to_string()));
-    // `array_set` takes its own reference like the runtime wrapper, so the stored element is
-    // held 4 times; one fewer means the array holds a reference nobody minted for it.
-    assert_eq!(values.refcount(result), 4);
+    // The fake never tears a container down, so every holder "a" ever had still counts: the
+    // element of the array the first call stored, the element of the copy the second call wrote
+    // to, the discarded object's native slot and its overlay entry, and the result. One fewer
+    // means a container holds a reference nobody minted for it.
+    assert_eq!(values.refcount(result), 5);
     assert!(values.over_releases().is_empty());
 }
 

@@ -287,6 +287,7 @@ pub(super) fn emit_platform_runtime(emitter: &mut Emitter, features: RuntimeFeat
     fibers::emit_fiber_start(emitter);
     fibers::emit_fiber_resume(emitter);
     fibers::emit_fiber_suspend(emitter);
+    fibers::emit_fiber_checked_entries(emitter);
     fibers::emit_fiber_throw(emitter);
     fibers::emit_fiber_get_current(emitter);
     fibers::emit_fiber_get_return(emitter);

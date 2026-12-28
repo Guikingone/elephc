@@ -59,6 +59,12 @@ pub(super) fn lower_classlike_activate(
         ctx.module, *kind, name,
     );
     if autoloaded {
+        // A class the program only probes for (`class_exists(X::class, false)`) is carried so the
+        // probe can answer; nothing loads it here, so its splice declares neither it nor its
+        // ancestors. The loading probe, an include of its file, or a subclass does.
+        if ctx.module.deferred_class_loads.contains(&crate::names::php_symbol_key(name)) {
+            return Ok(());
+        }
         for cell in &closure {
             ctx.data.add_comm(cell.clone(), 8);
             crate::codegen::classlike_activation::emit_raise_cell(ctx.emitter, cell);

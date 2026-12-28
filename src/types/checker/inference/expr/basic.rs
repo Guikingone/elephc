@@ -131,6 +131,8 @@ impl Checker {
                     PhpType::Mixed | PhpType::Bool | PhpType::False | PhpType::Void => {
                         Ok(PhpType::Mixed)
                     }
+                    // An object raises `Unsupported operand types: Foo * int` when it runs.
+                    PhpType::Object(_) => Ok(PhpType::Mixed),
                     // php negates a string as `$s * -1`: a numeric or leading-numeric string
                     // (with the warning) gives the number, any other raises `string * int`.
                     PhpType::Str => Ok(PhpType::Mixed),

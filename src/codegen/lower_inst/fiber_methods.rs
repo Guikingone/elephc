@@ -40,6 +40,7 @@ pub(super) fn lower_fiber_start(
             ctx.emitter.instruction(&format!("jne {}", started_label));         // an already started fiber takes the rejecting path
         }
     }
+    emit_branch_if_switch_blocked(ctx, &started_label);
     let param_types = vec![PhpType::Mixed; args.len()];
     let assignments =
         abi::build_outgoing_arg_assignments_for_target(ctx.emitter.target, &param_types, 1);
@@ -57,14 +58,30 @@ pub(super) fn lower_fiber_start(
     let overflow_bytes = abi::materialize_outgoing_args(ctx.emitter, &assignments);
     ctx.load_value_to_reg(object, receiver_arg)?;
     emit_store_fiber_start_args(ctx, &assignments, args.len())?;
-    abi::emit_call_label(ctx.emitter, "__rt_fiber_start");
+    abi::emit_call_label(ctx.emitter, "__rt_fiber_start_checked");
     abi::emit_release_temporary_stack(ctx.emitter, overflow_bytes);
     abi::emit_jump(ctx.emitter, &done_label);
     ctx.emitter.label(&started_label);
     ctx.load_value_to_reg(object, receiver_arg)?;
-    abi::emit_call_label(ctx.emitter, "__rt_fiber_start");                      // raises the already-started FiberError without touching start_args
+    abi::emit_call_label(ctx.emitter, "__rt_fiber_start_checked");              // raises the FiberError without touching start_args
     ctx.emitter.label(&done_label);
     store_if_result(ctx, inst)
+}
+
+/// Branches to `label` while a signal handler runs: `start()` is then refused by the runtime
+/// entry, so its arguments must not be stored in the Fiber first.
+fn emit_branch_if_switch_blocked(ctx: &mut FunctionContext<'_>, label: &str) {
+    match ctx.emitter.target.arch {
+        Arch::AArch64 => {
+            abi::emit_load_symbol_to_reg(ctx.emitter, "x9", "__rt_pcntl_dispatching", 0);
+            ctx.emitter.instruction(&format!("cbnz x9, {label}"));              // a running signal handler blocks the switch
+        }
+        Arch::X86_64 => {
+            abi::emit_load_symbol_to_reg(ctx.emitter, "r10", "__rt_pcntl_dispatching", 0);
+            ctx.emitter.instruction("test r10, r10");                           // is a signal handler running?
+            ctx.emitter.instruction(&format!("jnz {label}"));                   // it blocks the switch
+        }
+    }
 }
 
 /// Lowers `Fiber::resume($value = null)` through the shared runtime helper.
@@ -80,7 +97,7 @@ pub(super) fn lower_fiber_resume(
     let receiver_arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
     ctx.load_value_to_reg(object, receiver_arg)?;
     abi::emit_pop_reg(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1)); // pass the boxed resume value as runtime helper argument 2
-    abi::emit_call_label(ctx.emitter, "__rt_fiber_resume");
+    abi::emit_call_label(ctx.emitter, "__rt_fiber_resume_checked");
     store_if_result(ctx, inst)
 }
 
@@ -107,7 +124,7 @@ pub(super) fn lower_fiber_throw(
     abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter)); // preserve the Throwable while loading the Fiber receiver
     ctx.load_value_to_reg(object, abi::int_arg_reg_name(ctx.emitter.target, 0))?;
     abi::emit_pop_reg(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 1)); // pass the Throwable object as runtime helper argument 2
-    abi::emit_call_label(ctx.emitter, "__rt_fiber_throw");
+    abi::emit_call_label(ctx.emitter, "__rt_fiber_throw_checked");
     store_if_result(ctx, inst)
 }
 
@@ -419,6 +436,7 @@ pub(super) fn lower_mixed_maybe_fiber_method(
                     ctx.emitter.instruction(&format!("jne {}", rejected_label)); // an already started fiber takes the rejecting path
                 }
             }
+            emit_branch_if_switch_blocked(ctx, &rejected_label);
             let args = fiber_start_visible_args(ctx, inst)?;
             let param_types = vec![PhpType::Mixed; args.len()];
             let assignments =
@@ -442,11 +460,11 @@ pub(super) fn lower_mixed_maybe_fiber_method(
             }
             abi::emit_pop_reg(ctx.emitter, receiver_arg); // the parked Fiber is the receiver
             emit_store_fiber_start_args(ctx, &assignments, args.len())?;
-            abi::emit_call_label(ctx.emitter, "__rt_fiber_start");
+            abi::emit_call_label(ctx.emitter, "__rt_fiber_start_checked");
             abi::emit_jump(ctx.emitter, &started_done_label);
             ctx.emitter.label(&rejected_label);
             abi::emit_pop_reg(ctx.emitter, receiver_arg); // the parked Fiber is the receiver
-            abi::emit_call_label(ctx.emitter, "__rt_fiber_start"); // raises the already-started FiberError
+            abi::emit_call_label(ctx.emitter, "__rt_fiber_start_checked"); // raises the already-started FiberError
             ctx.emitter.label(&started_done_label);
         }
         MixedFiberMethod::Resume => {
@@ -458,7 +476,7 @@ pub(super) fn lower_mixed_maybe_fiber_method(
             emit_optional_mixed_arg(ctx, value)?;
             abi::emit_reg_move(ctx.emitter, second_arg, abi::int_result_reg(ctx.emitter));
             abi::emit_pop_reg(ctx.emitter, receiver_arg); // the parked Fiber is the receiver
-            abi::emit_call_label(ctx.emitter, "__rt_fiber_resume");
+            abi::emit_call_label(ctx.emitter, "__rt_fiber_resume_checked");
         }
         MixedFiberMethod::Throw => {
             let args =
@@ -471,7 +489,7 @@ pub(super) fn lower_mixed_maybe_fiber_method(
             ctx.load_value_to_result(*thrown)?;
             abi::emit_reg_move(ctx.emitter, second_arg, abi::int_result_reg(ctx.emitter));
             abi::emit_pop_reg(ctx.emitter, receiver_arg); // the parked Fiber is the receiver
-            abi::emit_call_label(ctx.emitter, "__rt_fiber_throw");
+            abi::emit_call_label(ctx.emitter, "__rt_fiber_throw_checked");
         }
         MixedFiberMethod::GetReturn => {
             abi::emit_pop_reg(ctx.emitter, receiver_arg); // the parked Fiber is the receiver

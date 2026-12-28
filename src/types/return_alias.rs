@@ -782,6 +782,13 @@ fn analyze_stmt(
             apply_expr_effects(index, state);
             apply_expr_effects(source, state);
         }
+        StmtKind::DynamicStaticPropertyWrite { property, index, value, .. } => {
+            apply_expr_effects(property, state);
+            if let Some(index) = index {
+                apply_expr_effects(index, state);
+            }
+            apply_expr_effects(value, state);
+        }
         StmtKind::ListUnpack { vars, value } => {
             apply_expr_effects(value, state);
             for name in vars {

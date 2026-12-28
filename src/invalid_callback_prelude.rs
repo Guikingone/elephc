@@ -37,7 +37,12 @@ pub(crate) const ARITY_ERROR_HELPER_NAME: &str = "__elephc_internal_arity_error"
 /// `strlen() expects exactly 1 argument, 0 given` (`at least` / `at most` when the function
 /// accepts a range; `$max` is -1 for a variadic). The descriptor invokers of builtins call it.
 fn arity_error_helper() -> Stmt {
-    let exact = e_binop(e_var("max"), BinOp::StrictEq, e_var("min"));
+    // `strtr()` parses its two- and three-argument forms apart, so it never says "at least".
+    let exact = e_binop(
+        e_binop(e_var("max"), BinOp::StrictEq, e_var("min")),
+        BinOp::Or,
+        e_binop(e_var("name"), BinOp::StrictEq, e_str("strtr")),
+    );
     function(ARITY_ERROR_HELPER_NAME)
         .param("name", TypeExpr::Str)
         .param("min", TypeExpr::Int)

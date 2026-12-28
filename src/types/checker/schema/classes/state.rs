@@ -147,13 +147,20 @@ impl ClassBuildState {
     }
 
     /// The class's own declarations in source order, then what it inherits and does not redeclare.
-    fn reflection_properties(&self, class: &FlattenedClass) -> Vec<String> {
-        let mut seen = HashSet::default();
-        class
-            .properties
+    /// An internal class lists what it inherits first: php registers its own properties after
+    /// the parent's table is copied.
+    fn reflection_properties(&self, class: &FlattenedClass, is_internal: bool) -> Vec<String> {
+        let own: Vec<&String> = class.properties.iter().map(|property| &property.name).collect();
+        let inherited: Vec<&String> = self
+            .inherited_reflection_properties
             .iter()
-            .map(|property| &property.name)
-            .chain(self.inherited_reflection_properties.iter())
+            .filter(|name| !own.contains(name))
+            .collect();
+        let (first, last) = if is_internal { (inherited, own) } else { (own, inherited) };
+        let mut seen = HashSet::default();
+        first
+            .into_iter()
+            .chain(last)
             .filter(|name| !name.starts_with("__elephc_cursor_") && seen.insert(name.as_str()))
             .cloned()
             .collect()
@@ -194,16 +201,17 @@ impl ClassBuildState {
                 )
             })
             .collect();
-        let reflection_properties = self.reflection_properties(class);
+        let reflection_properties = self.reflection_properties(class, is_internal);
         let reflection_methods = self.reflection_methods(class);
+        let anonymous_php_name = anonymous_class_php_name(class);
         Ok(ClassInfo {
             class_id,
             declaration_span: class.span,
             doc_comment: None,
             written_name: None,
             is_internal,
-            php_name: None,
-            owns_php_name: false,
+            owns_php_name: anonymous_php_name.is_some(),
+            php_name: anonymous_php_name,
             parent: class.extends.clone(),
             is_abstract: class.is_abstract,
             is_final: class.is_final,
@@ -570,4 +578,15 @@ impl ClassBuildState {
         self.static_vtable_methods = parent.static_vtable_methods.clone();
         self.static_vtable_slots = parent.static_vtable_slots.clone();
     }
+}
+
+/// The PHP-visible name of an anonymous class (`crate::types::anonymous_class_name`), or `None`
+/// for a named class and for one no source file declares.
+fn anonymous_class_php_name(class: &FlattenedClass) -> Option<String> {
+    if !crate::parser::is_anonymous_class_name(&class.name) {
+        return None;
+    }
+    let path = crate::source::canonical_span_source_path(class.span)?;
+    let prefix = class.extends.as_deref().or(class.implements.first().map(String::as_str));
+    crate::types::anonymous_class_name(&class.name, prefix, &path, class.span.line)
 }

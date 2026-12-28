@@ -42,8 +42,8 @@ fn matches_type() -> PhpType {
 /// Builds a `FunctionSig` for a closure with contextual argument type hints injected.
 ///
 /// For each closure parameter:
-/// - If a type annotation is present, validates compatibility with the contextual type
-///   and specializes generic array hints accordingly.
+/// - If a type annotation is present, it is the parameter's type: the callback invoker checks
+///   the match array against it when the callback runs.
 /// - If no annotation is present, uses the contextual type when available, otherwise
 ///   falls back to `Int` for the environment and `Mixed` for the signature.
 ///
@@ -122,17 +122,9 @@ fn contextual_closure_sig(
                     callback.span,
                     &format!("Closure parameter ${}", name),
                 )?;
-                if let Some(actual_ty) = contextual_ty {
-                    checker.require_compatible_arg_type(
-                        &declared_ty,
-                        actual_ty,
-                        callback.span,
-                        &format!("Closure parameter ${}", name),
-                    )?;
-                    (declared_ty.clone(), declared_ty, true)
-                } else {
-                    (declared_ty.clone(), declared_ty, true)
-                }
+                // A declared type `$matches` does not satisfy is php's TypeError at the first
+                // match; a pattern that never matches runs clean.
+                (declared_ty.clone(), declared_ty, true)
             }
             None => contextual_ty
                 .cloned()

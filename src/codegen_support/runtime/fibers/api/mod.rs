@@ -9,8 +9,11 @@
 //! - API helpers must preserve Fiber state transitions and delegate target-specific assembly to focused emitters.
 
 mod arm64;
+mod checked;
 mod common;
 mod x86_64;
+
+pub use checked::emit_fiber_checked_entries;
 
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;

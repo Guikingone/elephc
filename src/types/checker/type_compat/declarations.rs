@@ -15,6 +15,31 @@ use crate::types::{callable_wrapper_sig, ClassInfo, FunctionSig, PhpType, TypeEn
 use super::super::inference::syntactic::infer_expr_type_syntactic;
 use super::super::{Checker, FnDecl};
 
+/// Spells `iterable` in a property type as php does, `Traversable|array`, so the slot is a boxed
+/// cell like every other union: a raw container would need its own case in each table that
+/// describes object slots (dumps, casts, collection, serialization).
+fn iterable_as_union(ty: PhpType) -> PhpType {
+    let spelled = || {
+        let array = crate::types::PhpType::Array(Box::new(PhpType::Mixed));
+        let hash = PhpType::AssocArray { key: Box::new(PhpType::Mixed), value: Box::new(PhpType::Mixed) };
+        [array, hash, PhpType::Object("Traversable".to_string())]
+    };
+    match ty {
+        PhpType::Iterable => PhpType::Union(spelled().to_vec()),
+        PhpType::Union(members) if members.contains(&PhpType::Iterable) => {
+            let mut spread: Vec<PhpType> = Vec::with_capacity(members.len() + 2);
+            for member in members {
+                let parts = if member == PhpType::Iterable { spelled().to_vec() } else { vec![member] };
+                for part in parts {
+                    if !spread.contains(&part) { spread.push(part); }
+                }
+            }
+            PhpType::Union(spread)
+        }
+        other => other,
+    }
+}
+
 impl Checker {
     /// Applies the callable-wrapper transformation to `sig`, producing a new `FunctionSig`
     /// with an additional `$wrapper` closure parameter prepended. This allows first-class
@@ -129,6 +154,7 @@ impl Checker {
                     | StmtKind::StaticPropertyAssign { value, .. }
                     | StmtKind::StaticPropertyArrayPush { value, .. }
                     | StmtKind::StaticPropertyArrayAssign { value, .. }
+                    | StmtKind::DynamicStaticPropertyWrite { value, .. }
                     | StmtKind::PropertyArrayPush { value, .. }
                     | StmtKind::PropertyArrayAssign { value, .. } => Some(value),
                     _ => None,
@@ -322,7 +348,7 @@ impl Checker {
         let ty = if matches!(type_expr, TypeExpr::Named(name) if name.as_str().eq_ignore_ascii_case("array")) {
             PhpType::php_array()
         } else {
-            self.resolve_type_expr(type_expr, span)?
+            iterable_as_union(self.resolve_type_expr(type_expr, span)?)
         };
         let null_only = matches!(type_expr, TypeExpr::Named(name) if name.as_str().eq_ignore_ascii_case("null"));
         if matches!(ty, PhpType::Void) && !null_only {

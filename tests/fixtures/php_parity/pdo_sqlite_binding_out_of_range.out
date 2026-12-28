@@ -1,0 +1,54 @@
+PDOException|HY000|SQLSTATE[HY000]: General error: 25 column index out of range|["HY000",25,"column index out of range"]
+PDOException|HY000|SQLSTATE[HY000]: General error: 25 column index out of range|["HY000",25,"column index out of range"]
+bool(false)
+PDOException|HY000|SQLSTATE[HY000]: General error: 25 column index out of range|["HY000",25,"column index out of range"]
+PDOException|HY000|SQLSTATE[HY000]: General error: 25 column index out of range|["HY000",25,"column index out of range"]
+PDOException|HY000|SQLSTATE[HY000]: General error: 25 column index out of range|["HY000",25,"column index out of range"]
+array(1) {
+  [0]=>
+  array(1) {
+    [0]=>
+    NULL
+  }
+}
+ValueError|0|PDOStatement::bindValue(): Argument #1 ($param) must be greater than or equal to 1|null
+PDOException|HY000|SQLSTATE[HY000]: General error: 25 column index out of range|["HY000",25,"column index out of range"]
+array(3) {
+  [0]=>
+  bool(false)
+  [1]=>
+  string(5) "HY000"
+  [2]=>
+  array(3) {
+    [0]=>
+    string(5) "HY000"
+    [1]=>
+    int(25)
+    [2]=>
+    string(25) "column index out of range"
+  }
+}
+array(4) {
+  [0]=>
+  bool(false)
+  [1]=>
+  array(3) {
+    [0]=>
+    string(5) "HY000"
+    [1]=>
+    int(25)
+    [2]=>
+    string(25) "column index out of range"
+  }
+  [2]=>
+  bool(true)
+  [3]=>
+  array(3) {
+    [0]=>
+    string(5) "00000"
+    [1]=>
+    NULL
+    [2]=>
+    NULL
+  }
+}

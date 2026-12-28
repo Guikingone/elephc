@@ -1608,6 +1608,8 @@ fn emit_dynamic_exit(ctx: &mut FunctionContext<'_>) {
         emit_web_exit_unwind(ctx);
     }
     abi::emit_cdylib_exit_escape(ctx.emitter);
+    let status = abi::int_result_reg(ctx.emitter);
+    abi::emit_store_reg_to_symbol(ctx.emitter, status, "_exit_status", 0);
     match (ctx.emitter.target.platform, ctx.emitter.target.arch) {
         (Platform::MacOS, Arch::AArch64) | (Platform::Linux, Arch::AArch64) => {
             ctx.emitter.instruction("mov x19, x0");                             // stash the exit code in a callee-saved register (this path never returns)

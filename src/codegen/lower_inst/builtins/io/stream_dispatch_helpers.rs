@@ -109,10 +109,28 @@ pub(super) fn lower_stream_socket_accept_timeout(
         emit_fd_result(ctx, -1);
         return Ok(());
     }
-    require_int(
-        ctx.load_value_to_result(timeout)?.codegen_repr(),
-        "stream_socket_accept timeout",
-    )?;
+    let timeout_ty = ctx.load_value_to_result(timeout)?.codegen_repr();
+    if timeout_ty == PhpType::Float {
+        abi::emit_load_int_immediate(
+            ctx.emitter,
+            if ctx.emitter.target.arch == Arch::AArch64 { "x9" } else { "r10" },
+            1_000_000,
+        );
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction("scvtf d1, x9");                        // microseconds per second as a double
+                ctx.emitter.instruction("fmul d0, d0, d1");                     // convert fractional seconds to microseconds
+                ctx.emitter.instruction("fcvtzs x0, d0");                       // pass whole microseconds
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction("cvtsi2sd xmm1, r10");                  // microseconds per second as a double
+                ctx.emitter.instruction("mulsd xmm0, xmm1");                    // convert fractional seconds to microseconds
+                ctx.emitter.instruction("cvttsd2si rax, xmm0");                 // pass whole microseconds
+            }
+        }
+        return Ok(());
+    }
+    require_int(timeout_ty, "stream_socket_accept timeout")?;
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction("mov x9, #0x4240");                         // load low bits of 1_000_000 microseconds per second

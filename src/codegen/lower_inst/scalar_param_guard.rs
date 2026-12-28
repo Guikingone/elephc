@@ -888,7 +888,7 @@ pub(in crate::codegen::lower_inst) fn emit_rejected_type_name(
         Arch::AArch64 => ctx.emitter.instruction("mov x0, x1"),                 // expose the unboxed object pointer to the class lookup
         Arch::X86_64 => ctx.emitter.instruction("mov rax, rdi"),                // expose the unboxed object pointer to the class lookup
     }
-    super::builtins::types::emit_dynamic_object_class_name(ctx, "get_class");
+    super::builtins::types::emit_dynamic_object_class_name(ctx, "get_debug_type");
     abi::emit_jump(ctx.emitter, &joined);
 
     // -- message: a boolean is named by its value, true or false --

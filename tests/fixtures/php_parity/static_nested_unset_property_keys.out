@@ -1,0 +1,79 @@
+2
+2
+2
+2
+1
+1
+array(1) {
+  ["A"]=>
+  array(1) {
+    ["z"]=>
+    string(1) "c"
+  }
+}
+array(1) {
+  ["A"]=>
+  array(3) {
+    ["x"]=>
+    string(2) "aA"
+    ["y"]=>
+    string(2) "bA"
+    ["z"]=>
+    string(1) "c"
+  }
+}
+array(1) {
+  ["A"]=>
+  array(1) {
+    ["z"]=>
+    string(1) "c"
+  }
+}
+3
+3
+2
+2
+array(2) {
+  ["A"]=>
+  array(1) {
+    ["z"]=>
+    string(1) "c"
+  }
+  ["B"]=>
+  array(2) {
+    ["x"]=>
+    string(2) "aB"
+    ["y"]=>
+    string(2) "bB"
+  }
+}
+array(2) {
+  ["A"]=>
+  array(1) {
+    ["z"]=>
+    string(1) "c"
+  }
+  ["B"]=>
+  array(3) {
+    ["x"]=>
+    string(2) "aB"
+    ["y"]=>
+    string(2) "bB"
+    ["z"]=>
+    string(1) "c"
+  }
+}
+array(2) {
+  ["A"]=>
+  array(1) {
+    ["z"]=>
+    string(1) "c"
+  }
+  ["B"]=>
+  array(2) {
+    ["x"]=>
+    string(2) "aB"
+    ["y"]=>
+    string(2) "bB"
+  }
+}

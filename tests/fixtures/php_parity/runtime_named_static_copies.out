@@ -1,0 +1,12 @@
+{"x":1}
+b{"x":1,"y":"aaa","0":"bbb","o":{"0":1,"1":4},"z":{"w":["cc",{"x":1}]}}
+b{"y":"aaa","0":"bbb","o":{"0":1,"1":4},"z":{"w":{"1":{"x":1}}}}
+{"x":1}
+t{"x":1,"y":"aaa","0":"bbb","o":{"0":1,"1":4},"z":{"w":["cc",{"x":1}]}}
+t{"y":"aaa","0":"bbb","o":{"0":1,"1":4},"z":{"w":{"1":{"x":1}}}}
+null
+n{"y":"aaa","0":"bbb","o":{"0":1,"1":4},"z":{"w":["cc",null]}}
+n{"y":"aaa","0":"bbb","o":{"0":1,"1":4},"z":{"w":{"1":null}}}
+ErrorCannot use a scalar value as an array
+ErrorCannot use a scalar value as an array
+3

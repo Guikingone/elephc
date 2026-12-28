@@ -400,9 +400,7 @@ pub(super) fn resolve_reflection_class<'a>(
 
 /// Returns true when a class name uses the parser's anonymous-class synthetic prefix.
 pub(super) fn is_reflection_anonymous_class_name(class_name: &str) -> bool {
-    class_name
-        .trim_start_matches('\\')
-        .starts_with("class@anonymous#")
+    class_name.contains("class@anonymous#")
 }
 
 /// Looks up interface metadata by PHP-style case-insensitive name.

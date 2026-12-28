@@ -2405,6 +2405,10 @@ fn global_definition_symbol(line: &str) -> Option<&str> {
 /// class ids point at `_class_name_missing` with length zero so runtime lookups
 /// can fail to an empty string without branching into undefined labels.
 ///
+/// `_class_name_entries` serves messages, which print an anonymous class only up to the NUL of its
+/// name; `_class_full_name_entries` has the whole name, for a program that reads it as a value.
+/// Both share the `_class_name_<id>` bytes.
+///
 /// `_class_identity_name_entries` has the same shape over the COMPILED names, which `new static`
 /// resolves back to a class (`crate::ir::LATE_STATIC_IDENTITY_CLASS`). A row whose compiled name
 /// is also its visible name shares the `_class_name_<id>` bytes.
@@ -2425,18 +2429,20 @@ fn emit_class_name_lookup_data(
         "    .quad {}\n",
         max_class_id.map_or(0, |class_id| class_id + 1)
     ));
-    out.push_str(".globl _class_name_entries\n_class_name_entries:\n");
-    if let Some(max_class_id) = max_class_id {
-        for class_id in 0..=max_class_id {
+    for (table, displayed) in [("_class_name_entries", true), ("_class_full_name_entries", false)] {
+        out.push_str(&format!(".globl {table}\n{table}:\n"));
+        for class_id in max_class_id.map_or(0..0, |max| 0..max + 1) {
             if let Some(class_name) = class_name_by_id.get(&class_id) {
+                let named = if displayed {
+                    crate::types::displayed_class_name(class_name)
+                } else {
+                    class_name.as_str()
+                };
                 out.push_str(&format!("    .quad _class_name_{}\n", class_id));
                 // The PHP byte length, not the Rust one. A class name may hold a non-ASCII byte
                 // (`symfony/cache` declares `class \xA9`), carried here in the private-use marker
                 // form, and `str::len()` would report the marker's three UTF-8 bytes for one.
-                out.push_str(&format!(
-                    "    .quad {}\n",
-                    crate::string_bytes::literal_byte_len(class_name)
-                ));
+                out.push_str(&format!("    .quad {}\n", crate::string_bytes::literal_byte_len(named)));
             } else {
                 out.push_str("    .quad _class_name_missing\n");
                 out.push_str("    .quad 0\n");
@@ -4792,6 +4798,10 @@ fn interface_method_table_symbol(
 /// resolver's canonical spellings (declared case), so `extends reflectionclass` arrives as
 /// `ReflectionClass`. A class registered without name resolution must use PHP's spelling.
 fn class_serialization_denied(class_name: &str, classes: &crate::fast_hash::FastMap<String, ClassInfo>) -> bool {
+    // php refuses every anonymous class.
+    if class_name.contains("@anonymous\0") || crate::parser::is_anonymous_class_name(class_name) {
+        return true;
+    }
     let mut current = class_name.trim_start_matches('\\');
     for _ in 0..=classes.len() {
         let Some(info) = classes.get(current) else {

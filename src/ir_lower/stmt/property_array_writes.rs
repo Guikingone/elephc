@@ -491,7 +491,7 @@ fn static_receiver_storage(ctx: &LoweringContext<'_, '_>, receiver: &Expr) -> Op
         ExprKind::Variable(name) => ctx.local_load_php_type(name),
         ExprKind::PropertyAccess { object, property } => {
             let class = concrete_class(ctx, &static_receiver_storage(ctx, object)?)?;
-            let info = ctx.classes.get(&class)?;
+            let info = super::static_property_helpers::scoped_receiver_class(ctx, &class, property)?;
             if info.property_hooks.get(property.as_str()).is_some_and(|hooks| hooks.any()) {
                 return None;
             }
@@ -1660,7 +1660,9 @@ fn typed_boxed_property_container(
     let PhpType::Object(class_name) = ctx.builder.value_php_type(object).codegen_repr() else {
         return None;
     };
-    let info = ctx.classes.get(class_name.trim_start_matches('\\'))?;
+    let info = super::static_property_helpers::scoped_receiver_class(
+        ctx, class_name.trim_start_matches('\\'), property,
+    )?;
     // `?ArrayObject` and `?int` are boxed too but name no array member: php refuses to
     // auto-initialize them, and the declared-slot guard throws that error.
     fn admits_array(ty: &PhpType) -> bool {

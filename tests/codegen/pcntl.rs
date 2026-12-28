@@ -777,6 +777,58 @@ fn test_pcntl_signal_handler_dispatch_and_lookup() {
     assert_eq!(out, "set|callable|handled:14:14|dispatched|reset");
 }
 
+/// A signal handler may start, resume, delegate, throw into and finish generators, on the main
+/// stack and inside a Fiber; only `Fiber` methods are refused there, and the refused Fiber and its
+/// arguments stay usable. Symfony Process advances its input generator from such a handler.
+#[test]
+fn test_pcntl_signal_handler_runs_generators_and_refuses_fibers() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+function endless() { try { while (true) { $x = yield 1; echo "g:", $x ?? 'null', "\n"; } } finally { echo "fin\n"; } }
+function pair() { yield 1; yield 2; }
+function outer() { yield from pair(); yield 9; }
+function refused(callable $f) { try { $f(); } catch (FiberError $e) { echo $e->getMessage(), "\n"; } }
+$gen = endless(); $gen->current();
+$idle = new Fiber(function (string $s) { echo "idle:", $s, "\n"; $got = Fiber::suspend('up'); echo "got:", $got, "\n"; });
+$parked = new Fiber(function () { try { $v = Fiber::suspend('p'); echo "parked:", $v, "\n"; } finally { echo "done\n"; } });
+$parked->start();
+pcntl_signal(SIGALRM, function () use ($gen, $idle, $parked) {
+    $gen->next(); $gen->send('s');
+    foreach (outer() as $v) echo $v, "\n";
+    try { $gen->throw(new Exception('t')); } catch (Exception $e) { echo $e->getMessage(), "\n"; }
+    refused(fn () => $idle->start(str_repeat('a', 2)));
+    refused(fn () => $parked->resume(str_repeat('b', 2)));
+    refused(fn () => $parked->throw(new Exception('no')));
+});
+$fired = false;
+pcntl_signal(SIGCHLD, function () use (&$fired) {
+    foreach (pair() as $v) echo "h", $v, "\n";
+    refused(fn () => Fiber::suspend(str_repeat('c', 2)));
+    $fired = true;
+});
+pcntl_alarm(1); sleep(3); pcntl_signal_dispatch();
+echo $idle->start(str_repeat('d', 2)), "\n"; $idle->resume('x'); $parked->resume('y');
+$f = new Fiber(function () use (&$fired) {
+    foreach (pair() as $v) {
+        echo "f", $v, "\n";
+        if ($v === 1) { $pid = pcntl_fork(); if ($pid === 0) { exit(0); } pcntl_waitpid($pid, $status); pcntl_signal_dispatch(); }
+        Fiber::suspend($v);
+    }
+});
+$f->start(); $f->resume(); echo $fired ? "fired" : "missed", "\n";
+"#,
+    );
+    let refusal = "Cannot switch fibers in current execution context\n";
+    assert_eq!(
+        out.stdout,
+        format!(
+            "g:null\ng:s\n1\n2\n9\nfin\nt\n{refusal}{refusal}{refusal}idle:dd\nup\ngot:x\nparked:y\ndone\nf1\nh1\nh2\n{refusal}f2\nfired\n"
+        ),
+        "{}",
+        out.stderr
+    );
+}
+
 /// Preserves the PHP-visible string, Closure, and array shapes returned by handler lookup.
 #[test]
 fn test_pcntl_signal_get_handler_preserves_callable_value_shape() {

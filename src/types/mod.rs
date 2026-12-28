@@ -129,7 +129,7 @@ pub use checker::CheckOptions;
 #[allow(unused_imports)]
 pub use result::{check_with_options_and_bounds, check_with_target, check_with_target_and_bounds};
 pub use result::{check_with_target_and_options, ArrayPushPropertyPlan, CheckResult, ThrowAccessInfo, ThrowAccessKind};
-pub use schema::{constructor_owner, private_property_init_thunk_classes, visible_class_name};
+pub use schema::{anonymous_class_name, constructor_owner, displayed_class_name, private_property_init_thunk_classes, visible_class_name};
 pub use schema::{
     class_declares_private_property, class_inherits_from, object_payload_size,
     property_name_shadows_ancestor_private_slot, resolve_property_name,

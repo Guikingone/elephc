@@ -40,8 +40,43 @@ const WRAPPER_PREFIX: &str = "__elephc_callable_";
 /// own, so its answer would be the wrapper's: `get_called_class` even fails the checker there,
 /// since the wrapper sits outside any class -- a bare `'get_called_class'` string in a program
 /// (psysh's `CalledClassPass` lists it) stopped the whole build.
-const CALLER_SCOPE_BUILTINS: [&str; 5] =
-    ["get_called_class", "func_get_args", "func_get_arg", "func_num_args", "get_defined_vars"];
+const CALLER_SCOPE_BUILTINS: [&str; 7] = [
+    "get_called_class",
+    "func_get_args",
+    "func_get_arg",
+    "func_num_args",
+    "get_defined_vars",
+    "compact",
+    "extract",
+];
+
+/// The caller-scope builtins php itself refuses by name: `Cannot call compact() dynamically`.
+/// Their wrapper raises that `Error`, once its own parameters have checked the argument count.
+fn forbids_dynamic_call(key: &str) -> bool {
+    is_caller_scope_builtin(key) && key != "get_called_class"
+}
+
+/// The type a wrapper declares for a parameter whose builtin has no gradual form: the direct call
+/// inside would be refused over an untyped operand.
+fn declared_param_type(builtin: &str, param: &str) -> Option<crate::parser::ast::TypeExpr> {
+    Some(match (builtin, param) {
+        ("iterator_apply", "iterator") => crate::synthetic_class::t_class("\\Traversable"),
+        ("iterator_apply", "callback") => crate::parser::ast::TypeExpr::Named(Name::unqualified("callable")),
+        ("pcntl_setqos_class", "qos_class") => crate::synthetic_class::t_class("\\Pcntl\\QosClass"),
+        _ => return None,
+    })
+}
+
+/// By-reference parameters whose lowering needs a local of the calling function: the wrapper calls
+/// the builtin on a local of its own and copies the answer to the caller's variable.
+fn writes_through_a_local(builtin: &str, param: &str) -> bool {
+    matches!(
+        (builtin, param),
+        ("mb_ereg" | "mb_eregi", "matches")
+            | ("mb_parse_str", "result")
+            | ("stream_socket_recvfrom", "address")
+    )
+}
 
 /// Whether `key` (a lower-cased builtin name) reads its caller's frame or scope, which no wrapper can answer.
 pub fn is_caller_scope_builtin(key: &str) -> bool {
@@ -91,7 +126,17 @@ pub fn inject_if_used(
     // key goes nowhere).
     let mut occurrences: crate::fast_hash::FastMap<&str, usize> = crate::fast_hash::FastMap::default();
     let mut inert: crate::fast_hash::FastMap<&str, usize> = crate::fast_hash::FastMap::default();
+    // The fixed ends of every composed string (`"{$kind}_exists"`), and the operands that belong to
+    // a longer composition, which alone knows both ends.
+    let mut composed: Vec<(*const Expr, &str, &str)> = Vec::new();
+    let mut partial: crate::fast_hash::FastSet<*const Expr> = crate::fast_hash::FastSet::default();
     walk_nodes(&program, &mut |node| {
+        if let Node::Expr(expr) = node {
+            if let ExprKind::BinaryOp { left, op: crate::parser::ast::BinOp::Concat, right } = &expr.kind {
+                partial.extend([&**left as *const Expr, &**right as *const Expr]);
+                composed.push((expr, fixed_end(left, true), fixed_end(right, false)));
+            }
+        }
         let inert_position = match node {
             Node::Expr(Expr { kind: ExprKind::StringLiteral(value), .. }) => {
                 if value.len() <= 64 {
@@ -127,6 +172,11 @@ pub fn inject_if_used(
         }
     });
     names.retain(|name| inert.get(name) != occurrences.get(name));
+    for (expr, start, end) in composed {
+        if !partial.contains(&expr) {
+            names.extend(builtins_between(start.trim_start_matches('\\'), end));
+        }
+    }
     // Only a builtin the profile shows on this target: `--strict-php` hides the extension builtins, a
     // builtin the target does not provide (`pcntl_getcpu()` on macOS) has no body a wrapper could
     // call, and a function the program declares under one of their names (php refuses to redeclare a
@@ -165,6 +215,31 @@ pub fn inject_if_used(
     Ok(combined)
 }
 
+/// The literal a composed string starts (`first`) or ends with, or an empty string.
+fn fixed_end(expr: &Expr, first: bool) -> &str {
+    match &expr.kind {
+        ExprKind::StringLiteral(value) => value,
+        ExprKind::BinaryOp { left, op: crate::parser::ast::BinOp::Concat, right } => {
+            fixed_end(if first { left } else { right }, first)
+        }
+        _ => "",
+    }
+}
+
+/// The builtins a string composed between two fixed ends can name (`"{$kind}_exists"`).
+///
+/// Function names are words joined by underscores, so only an end that stops at one counts: a text
+/// that merely starts with a letter would otherwise name every builtin that does.
+fn builtins_between<'a>(start: &'a str, end: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    let whole_words = (start.len() > 1 && start.ends_with('_')) || (end.len() > 1 && end.starts_with('_'));
+    elephc_builtin_contract::contracts().iter().map(|contract| contract.name).filter(move |name| {
+        whole_words
+            && name.len() > start.len() + end.len()
+            && name.starts_with(start)
+            && name.ends_with(end)
+    })
+}
+
 /// The string a position holds when it is a literal.
 fn literal(position: Option<&Expr>) -> Option<&str> {
     match position {
@@ -176,8 +251,12 @@ fn literal(position: Option<&Expr>) -> Option<&str> {
 /// Builds `function __elephc_callable_x($a, $b = 1, ...$rest) { return x($a, $b, ...$rest); }`.
 fn wrapper_of(name: &str, declared: &std::collections::HashSet<String>) -> Option<Stmt> {
     let contract = elephc_builtin_contract::lookup(name)?;
-    if crate::codegen_support::callable_dispatch::builtin_may_have_runtime_wrapper(name)
-        || CALLER_SCOPE_BUILTINS.contains(&name)
+    if (crate::codegen_support::callable_dispatch::builtin_may_have_runtime_wrapper(name)
+            && !RUNTIME_WRAPPER_IS_PARTIAL.contains(&name))
+        || name == "get_called_class"
+        // Its lowering wants arrays of a known element storage, which no wrapper parameter has: a
+        // wrapper would stop the build of every program that only holds the name.
+        || name == "pcntl_exec"
         || contract.name != name
         // A language construct or a dedicated syntax (`buffer_new`, `ptr_get`) is no function a
         // name can call.
@@ -188,9 +267,12 @@ fn wrapper_of(name: &str, declared: &std::collections::HashSet<String>) -> Optio
         // status array's `'buffer_free'` key does.
         || matches!(contract.area, elephc_builtin_contract::Area::Pointers)
         || contract.internal
-        || contract.variadic_by_ref
+        || (contract.variadic_by_ref && name != "sscanf")
     {
         return None;
+    }
+    if name == "array_keys" {
+        return Some(array_keys_wrapper());
     }
     let span = Span::dummy();
     let variable = |param: &str| Expr::new(ExprKind::Variable(param.to_string()), span);
@@ -211,8 +293,25 @@ fn wrapper_of(name: &str, declared: &std::collections::HashSet<String>) -> Optio
             Some(default) => Some(default_expr(default)?),
             None => None,
         };
-        params.push((param.name.to_string(), None, default, param.by_ref));
-        args.push(variable(param.name));
+        params.push((param.name.to_string(), declared_param_type(name, param.name), default, param.by_ref));
+        args.push(if (name, param.name) == ("iterator_apply", "args") {
+            // Its lowering walks an array whose storage it knows.
+            crate::synthetic_class::e_cast(crate::parser::ast::CastType::Array, variable(param.name))
+        } else if name == "stream_socket_accept" && param.name == "timeout" {
+            // Its lowering takes a number; a `null` one is the configured default.
+            use crate::synthetic_class::{e_call, e_null_coalesce, e_str};
+            e_call(
+                "floatval",
+                vec![e_null_coalesce(
+                    variable(param.name),
+                    e_call("ini_get", vec![e_str("default_socket_timeout")]),
+                )],
+            )
+        } else if writes_through_a_local(name, param.name) {
+            variable("__elephc_written")
+        } else {
+            variable(param.name)
+        });
     }
     let variadic = contract.variadic.map(str::to_string);
     // The body of a variadic wrapper that dispatches on the number of rest arguments.
@@ -221,7 +320,9 @@ fn wrapper_of(name: &str, declared: &std::collections::HashSet<String>) -> Optio
         // A spread into a builtin is not lowered. `min` and `max` have an array form that means
         // the same; any other variadic builtin is called with each possible number of rest
         // arguments, spelled out, so the builtin keeps its own variadic lowering.
-        if !matches!(name, "min" | "max") {
+        if name == "sscanf" {
+            dispatch = Some(scan_body(&args, rest));
+        } else if !matches!(name, "min" | "max") {
             dispatch = Some(count_dispatch_body(name, &args, rest, span));
         }
     }
@@ -252,7 +353,30 @@ fn wrapper_of(name: &str, declared: &std::collections::HashSet<String>) -> Optio
         ));
     }
     let dispatching = dispatch.is_some();
+    let written = contract.params.iter().find(|param| writes_through_a_local(name, param.name));
     let body = match dispatch {
+        _ if forbids_dynamic_call(name) => vec![crate::synthetic_class::s_throw(
+            crate::synthetic_class::e_new_fq(
+                "Error",
+                vec![crate::synthetic_class::e_str(&format!("Cannot call {name}() dynamically"))],
+            ),
+        )],
+        None if written.is_some() => {
+            use crate::synthetic_class::{e_null, e_var, s_assign, s_return};
+            let call = Expr::new(
+                ExprKind::FunctionCall { name: global_name(callee), args },
+                Span::synthetic(),
+            );
+            vec![
+                s_assign(
+                    "__elephc_written",
+                    if name == "stream_socket_recvfrom" { crate::synthetic_class::e_str("") } else { e_null() },
+                ),
+                s_assign("__elephc_answer", call),
+                s_assign(written.map(|param| param.name)?, e_var("__elephc_written")),
+                s_return(e_var("__elephc_answer")),
+            ]
+        }
         Some(body) => body,
         None => {
         // A DISTINCT span, so the checker's answer for this call (filed per span) is the one lowering
@@ -309,7 +433,7 @@ fn wrapper_of(name: &str, declared: &std::collections::HashSet<String>) -> Optio
             params,
             param_attributes: Vec::new(),
             variadic,
-            variadic_by_ref: false,
+            variadic_by_ref: contract.variadic_by_ref,
             // An untyped variadic reads as a list of unknown elements to the builtins' checks;
             // `mixed` keeps each one a gradual operand.
             variadic_type: if dispatching { Some(crate::synthetic_class::t_mixed()) } else { None },
@@ -320,6 +444,10 @@ fn wrapper_of(name: &str, declared: &std::collections::HashSet<String>) -> Optio
         span,
     ))
 }
+
+/// Builtins whose run-time wrapper takes fewer call shapes than php: `array_keys` without its search
+/// arguments, `preg_replace` over strings only. The prelude wrapper takes them all.
+const RUNTIME_WRAPPER_IS_PARTIAL: &[&str] = &["array_keys", "preg_replace"];
 
 /// Variadic array builtins whose native form takes exactly two operands and whose n-ary form php
 /// defines as that two-operand step applied left to right.
@@ -387,6 +515,78 @@ fn comparator_set_body(name: &str, fixed: &[Expr], rest: &str, comparators: usiz
     ));
     body.push(s_return(e_var("__elephc_acc")));
     body
+}
+
+/// The wrapper of `array_keys`, whose second parameter has no default to declare: passing it, `null`
+/// included, is what makes the call a search.
+fn array_keys_wrapper() -> Stmt {
+    use crate::parser::ast::BinOp;
+    use crate::synthetic_class::{
+        e_binop, e_bool, e_call, e_index, e_int, e_null_coalesce, e_var, function, s_if, s_return,
+    };
+    let searched = |index: i64| e_index(e_var("search"), e_int(index));
+    function(&prelude_callable_wrapper_name("array_keys"))
+        .param_untyped("array")
+        .variadic("search", Some(crate::synthetic_class::t_mixed()))
+        .body(vec![
+            s_if(
+                e_binop(e_call("count", vec![e_var("search")]), BinOp::StrictEq, e_int(0)),
+                vec![s_return(e_call("array_keys", vec![e_var("array")]))],
+                vec![],
+                None,
+            ),
+            s_return(e_call(
+                "array_keys",
+                vec![e_var("array"), searched(0), e_null_coalesce(searched(1), e_bool(false))],
+            )),
+        ])
+        .build()
+}
+
+/// The body of the `sscanf` wrapper: the scanned list, or, with output variables, each value
+/// written through its reference and the number of values assigned.
+fn scan_body(fixed: &[Expr], rest: &str) -> Vec<Stmt> {
+    use crate::parser::ast::BinOp;
+    use crate::synthetic_class::{
+        e_binop, e_call, e_int, e_new_fq, e_null, e_str, e_var, s_array_assign, s_assign, s_foreach, s_if,
+        s_return, s_throw,
+    };
+    let count = |name: &str| e_call("count", vec![e_var(name)]);
+    let refuse = |op: BinOp, message: &str| {
+        s_if(
+            e_binop(count(rest), op, count("__elephc_found")),
+            vec![s_throw(e_new_fq("ValueError", vec![e_str(message)]))],
+            vec![],
+            None,
+        )
+    };
+    vec![
+        s_assign("__elephc_found", e_call("sscanf", fixed.to_vec())),
+        s_if(
+            e_binop(count(rest), BinOp::StrictEq, e_int(0)),
+            vec![s_return(e_var("__elephc_found"))],
+            vec![],
+            None,
+        ),
+        refuse(BinOp::Lt, "Different numbers of variable names and field specifiers"),
+        refuse(BinOp::Gt, "Variable is not assigned by any conversion specifiers"),
+        s_assign("__elephc_assigned", e_int(0)),
+        s_foreach(
+            e_var("__elephc_found"),
+            Some("__elephc_slot"),
+            "__elephc_value",
+            vec![s_if(
+                e_binop(e_var("__elephc_value"), BinOp::StrictNotEq, e_null()),
+                vec![
+                    s_array_assign(rest, e_var("__elephc_slot"), e_var("__elephc_value")),
+                    s_assign("__elephc_assigned", e_binop(e_var("__elephc_assigned"), BinOp::Add, e_int(1))),
+                ],
+                vec![],
+                None,
+            )],
+        ),
+        s_return(e_var("__elephc_assigned")),
+    ]
 }
 
 /// The body of the wrapper of a variadic builtin: the builtin called with the fixed operands and

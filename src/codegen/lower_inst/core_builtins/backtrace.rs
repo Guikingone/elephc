@@ -1550,8 +1550,16 @@ fn emit_frame_printer_call(ctx: &mut FunctionContext<'_>, callback_reg: &str) {
     abi::emit_call_reg(ctx.emitter, callback_reg);
 }
 
-/// Returns class, function, and call-type strings for the current frame.
+/// Returns class, function, and call-type strings for the current frame, the class under the name
+/// php code reads (an anonymous class's whole name, NUL included).
 fn frame_function_parts(ctx: &FunctionContext<'_>) -> (Option<String>, String, &'static str) {
+    let (class, function, call_type) = compiled_frame_function_parts(ctx);
+    let class = class.map(|class| crate::types::visible_class_name(&ctx.module.class_infos, &class).to_string());
+    (class, function, call_type)
+}
+
+/// [`frame_function_parts`] with the class under its compiled name.
+fn compiled_frame_function_parts(ctx: &FunctionContext<'_>) -> (Option<String>, String, &'static str) {
     // The body of `ReflectionClass::initializeLazyObject()` lives in a prelude function, which is
     // the only one of the two that is ever an activation.
     if ctx.function.name == crate::lazy_object_prelude::FORCE {
@@ -1667,7 +1675,10 @@ fn public_function_name(ctx: &FunctionContext<'_>) -> String {
 /// Returns the compact callable spelling used by `debug_print_backtrace()`.
 fn display_function_name(ctx: &FunctionContext<'_>) -> String {
     let (class, function, call_type) = frame_function_parts(ctx);
-    class.map_or(function.clone(), |class| format!("{class}{call_type}{function}"))
+    let function = crate::types::displayed_class_name(&function).to_string();
+    class.map_or(function.clone(), |class| {
+        format!("{}{call_type}{function}", crate::types::displayed_class_name(&class))
+    })
 }
 
 /// Allocates an indexed array whose elements are boxed Mixed cells.

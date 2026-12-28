@@ -185,30 +185,6 @@ fn message_function() -> Stmt {
             ),
             s_if(is("is_resource"), vec![message(e_str("of type resource"))], vec![], None),
             s_assign("out", e_call("get_debug_type", vec![v()])),
-            // An anonymous class is named after its parent, without elephc's ordinal.
-            s_if(
-                e_binop(
-                    e_call("strpos", vec![e_var("out"), e_str("class@anonymous")]),
-                    BinOp::StrictEq,
-                    e_int(0),
-                ),
-                vec![
-                    s_assign("i", e_call("get_parent_class", vec![v()])),
-                    s_assign(
-                        "out",
-                        e_concat(
-                            e_ternary(
-                                e_binop(e_var("i"), BinOp::StrictEq, e_bool(false)),
-                                e_str("class"),
-                                e_var("i"),
-                            ),
-                            e_str("@anonymous"),
-                        ),
-                    ),
-                ],
-                vec![],
-                None,
-            ),
             message(e_concat(e_str("of type "), e_var("out"))),
         ])
         .build()

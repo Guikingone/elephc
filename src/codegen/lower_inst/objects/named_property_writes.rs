@@ -615,17 +615,18 @@ fn emit_named_property_creation_diagnostic(
     value: Option<ValueId>,
     line: u32,
 ) -> Result<()> {
+    let shown = super::mixed_property_reads::message_class_name(ctx, class_name);
     if ctx.module.class_infos.get(class_name).is_some_and(|info| info.readonly_hydration_storage()) {
         if let Some(value) = value {
             super::runtime_property_writes::release_unstored_adopted_value(ctx, value)?;
         }
         super::super::exceptions::emit_error(
-            ctx, &format!("Cannot create dynamic property {class_name}::${property}"),
+            ctx, &format!("Cannot create dynamic property {shown}::${property}"),
         );
     } else {
         emit_property_warning_fragment(
             ctx,
-            format!("Deprecated: Creation of dynamic property {class_name}::${property} is deprecated").as_bytes(),
+            format!("Deprecated: Creation of dynamic property {shown}::${property} is deprecated").as_bytes(),
             false,
         );
         emit_property_warning_location(ctx, line);
@@ -1117,7 +1118,11 @@ fn emit_dynamic_property_creation_deprecation_text(
     match class_name {
         Some(class_name) => emit_property_warning_fragment(
             ctx,
-            format!("Deprecated: Creation of dynamic property {}::$", class_name).as_bytes(),
+            format!(
+                "Deprecated: Creation of dynamic property {}::$",
+                super::mixed_property_reads::message_class_name(ctx, class_name)
+            )
+            .as_bytes(),
             false,
         ),
         None => {

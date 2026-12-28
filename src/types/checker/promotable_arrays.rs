@@ -859,6 +859,13 @@ impl Scan {
             | StmtKind::StaticPropertyAssign { value: expr, .. }
             | StmtKind::StaticPropertyArrayPush { value: expr, .. }
             | StmtKind::PropertyArrayPush { value: expr, .. } => self.expr(expr),
+            StmtKind::DynamicStaticPropertyWrite { property, index, value, .. } => {
+                self.expr(property);
+                if let Some(index) = index {
+                    self.expr(index);
+                }
+                self.expr(value);
+            }
             StmtKind::StaticPropertyArrayAssign { index, value, .. }
             | StmtKind::PropertyArrayAssign { index, value, .. } => {
                 self.expr(index);

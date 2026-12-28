@@ -2942,6 +2942,33 @@ fn validate_reference_property_bindings(checker: &Checker) -> Result<(), Compile
     Ok(())
 }
 
+/// Adds, to each recorded `(class, property)` access, the ancestors whose own private slot a
+/// redeclaration of `property` shadows.
+///
+/// A body of such an ancestor binds its private slot whatever the receiver's class redeclares, and
+/// the record only names the receiver's class.
+fn with_shadowed_private_owners(
+    classes: &HashMap<String, ClassInfo>,
+    accesses: HashSet<(String, String)>,
+) -> HashSet<(String, String)> {
+    let mut all = accesses.clone();
+    for (class, property) in accesses {
+        let mut seen = HashSet::default();
+        let mut current = classes.get(&class).and_then(|info| info.parent.clone());
+        while let Some(name) = current.filter(|name| seen.insert(name.clone())) {
+            let Some(info) = classes.get(&name) else { break };
+            if info.property_visibilities.get(&property) == Some(&crate::parser::ast::Visibility::Private)
+                && info.property_declaring_classes.get(&property) == Some(&name)
+                && !info.readonly_properties.contains(&property)
+            {
+                all.insert((name.clone(), property.clone()));
+            }
+            current = info.parent.clone();
+        }
+    }
+    all
+}
+
 /// Applies recorded reference-property promotions to the class table after body checking.
 ///
 /// A regular property that had a reference taken (`$x = &$obj->prop`, or returned by
@@ -2991,7 +3018,9 @@ fn apply_reference_property_promotions(checker: &mut Checker) {
             checker.reference_property_promotions.insert((class.to_string(), property.to_string()));
         }
     }
-    let widenings = std::mem::take(&mut checker.reference_property_storage_widenings);
+    let widenings = with_shadowed_private_owners(
+        &checker.classes, std::mem::take(&mut checker.reference_property_storage_widenings),
+    );
     for (access_class, prop) in widenings {
         let mut declaring = checker
             .classes
@@ -3075,7 +3104,9 @@ fn apply_reference_property_promotions(checker: &mut Checker) {
             info.properties[slot].1 = PhpType::Mixed;
         }
     }
-    let promotions = std::mem::take(&mut checker.reference_property_promotions);
+    let promotions = with_shadowed_private_owners(
+        &checker.classes, std::mem::take(&mut checker.reference_property_promotions),
+    );
     for (access_class, prop) in promotions {
         let declaring = checker
             .classes

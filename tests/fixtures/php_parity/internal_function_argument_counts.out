@@ -1,0 +1,15 @@
+"ArgumentCountError: strlen() expects exactly 1 argument, 0 given"
+"ArgumentCountError: ucwords() expects at least 1 argument, 0 given"
+"ArgumentCountError: min() expects at least 1 argument, 0 given"
+"ArgumentCountError: strtr() expects exactly 2 arguments, 0 given"
+"ArgumentCountError: array_keys() expects at least 1 argument, 0 given"
+"ArgumentCountError: preg_replace() expects at least 3 arguments, 0 given"
+"ArgumentCountError: strlen() expects exactly 1 argument, 2 given"
+"ArgumentCountError: strtr() expects exactly 2 arguments, 1 given"
+"ArgumentCountError: preg_replace() expects at least 3 arguments, 1 given"
+"ArgumentCountError: sort() expects at least 1 argument, 0 given"
+3
+"Error: Unknown named parameter $nope"
+"Error: Unknown named parameter $nope"
+9
+"ArgumentCountError: strlen() expects exactly 1 argument, 0 given"

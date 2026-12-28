@@ -43,6 +43,13 @@ pub(super) fn collect(
             collect_arrow_expr_captures(index, bound, seen, captures);
             collect_arrow_expr_captures(value, bound, seen, captures);
         }
+        StmtKind::DynamicStaticPropertyWrite { property, index, value, .. } => {
+            collect_arrow_expr_captures(property, bound, seen, captures);
+            if let Some(index) = index {
+                collect_arrow_expr_captures(index, bound, seen, captures);
+            }
+            collect_arrow_expr_captures(value, bound, seen, captures);
+        }
         StmtKind::NestedArrayAssign { target, value } => {
             collect_arrow_expr_captures(target, bound, seen, captures);
             collect_arrow_expr_captures(value, bound, seen, captures);

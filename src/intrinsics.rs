@@ -140,7 +140,7 @@ const INTRINSICS: &[IntrinsicSpec] = &[
         class_key: "fiber",
         class_name: "Fiber",
         method_key: "start",
-        runtime_helper: Some("__rt_fiber_start"),
+        runtime_helper: Some("__rt_fiber_start_checked"),
     },
     IntrinsicSpec {
         kind: IntrinsicCallKind::FiberResume,
@@ -148,7 +148,7 @@ const INTRINSICS: &[IntrinsicSpec] = &[
         class_key: "fiber",
         class_name: "Fiber",
         method_key: "resume",
-        runtime_helper: Some("__rt_fiber_resume"),
+        runtime_helper: Some("__rt_fiber_resume_checked"),
     },
     IntrinsicSpec {
         kind: IntrinsicCallKind::FiberThrow,
@@ -156,7 +156,7 @@ const INTRINSICS: &[IntrinsicSpec] = &[
         class_key: "fiber",
         class_name: "Fiber",
         method_key: "throw",
-        runtime_helper: Some("__rt_fiber_throw"),
+        runtime_helper: Some("__rt_fiber_throw_checked"),
     },
     IntrinsicSpec {
         kind: IntrinsicCallKind::FiberGetReturn,
@@ -204,7 +204,7 @@ const INTRINSICS: &[IntrinsicSpec] = &[
         class_key: "fiber",
         class_name: "Fiber",
         method_key: "suspend",
-        runtime_helper: Some("__rt_fiber_suspend"),
+        runtime_helper: Some("__rt_fiber_suspend_checked"),
     },
     IntrinsicSpec {
         kind: IntrinsicCallKind::FiberGetCurrent,

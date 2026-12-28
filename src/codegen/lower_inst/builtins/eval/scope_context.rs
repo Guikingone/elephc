@@ -313,7 +313,7 @@ pub(in crate::codegen) fn has_runtime_closure_scope(ctx: &FunctionContext<'_>) -
 /// That is `fallback` -- the frame's lexical class, as each caller spells it -- unless the body is
 /// a closure carrying the hidden scope capture (`crate::names::CLOSURE_SCOPE_LOCAL`) and
 /// `Closure::bind` stamped it:
-/// - a positive stamp is a compiled class id plus one, named by `_class_name_entries`;
+/// - a positive stamp is a compiled class id plus one, named by `_class_full_name_entries`;
 /// - a negative stamp is an interned `[name_ptr, name_len]` record with bit 63 set, made by
 ///   `__elephc_eval_scope_name_token` for a scope class only the interpreter declared.
 ///
@@ -347,7 +347,7 @@ pub(in crate::codegen) fn emit_effective_scope_name(
             abi::emit_load_symbol_to_reg(ctx.emitter, "x10", "_class_name_count", 0);
             ctx.emitter.instruction("cmp x12, x10");                             // an id past the table names nothing
             ctx.emitter.instruction(&format!("b.hs {lexical}"));                // keep the lexical scope
-            abi::emit_symbol_address(ctx.emitter, "x11", "_class_name_entries");
+            abi::emit_symbol_address(ctx.emitter, "x11", "_class_full_name_entries");
             ctx.emitter.instruction("add x11, x11, x12, lsl #4");                // select the 16-byte class-name row
             ctx.emitter.instruction(&format!("ldr {ptr_reg}, [x11]"));          // bound class name pointer
             ctx.emitter.instruction(&format!("ldr {len_reg}, [x11, #8]"));      // bound class name length
@@ -367,7 +367,7 @@ pub(in crate::codegen) fn emit_effective_scope_name(
             abi::emit_load_symbol_to_reg(ctx.emitter, "r11", "_class_name_count", 0);
             ctx.emitter.instruction("cmp r10, r11");                            // an id past the table names nothing
             ctx.emitter.instruction(&format!("jae {lexical}"));                 // keep the lexical scope
-            abi::emit_symbol_address(ctx.emitter, "r11", "_class_name_entries");
+            abi::emit_symbol_address(ctx.emitter, "r11", "_class_full_name_entries");
             ctx.emitter.instruction("shl r10, 4");                              // 16-byte class-name rows
             ctx.emitter.instruction("add r11, r10");                            // select the bound class's row
             ctx.emitter.instruction(&format!("mov {ptr_reg}, QWORD PTR [r11]")); // bound class name pointer
@@ -591,7 +591,7 @@ pub(super) fn emit_eval_called_class_name_result_aarch64(ctx: &mut FunctionConte
     abi::emit_load_symbol_to_reg(ctx.emitter, "x10", "_class_name_count", 0);
     ctx.emitter.instruction("cmp x12, x10");                                    // reject called-class ids outside the class-name table
     ctx.emitter.instruction(&format!("b.hs {}", missing));                      // fall back to the lexical eval class when metadata is missing
-    abi::emit_symbol_address(ctx.emitter, "x11", "_class_name_entries");
+    abi::emit_symbol_address(ctx.emitter, "x11", "_class_full_name_entries");
     ctx.emitter.instruction("lsl x12, x12, #4");                                // convert class id to a 16-byte class-name table offset
     ctx.emitter.instruction("add x11, x11, x12");                               // select the called-class metadata row
     ctx.emitter.instruction("ldr x1, [x11]");                                   // load the called-class name pointer
@@ -612,7 +612,7 @@ pub(super) fn emit_eval_called_class_name_result_x86_64(ctx: &mut FunctionContex
     abi::emit_load_symbol_to_reg(ctx.emitter, "r9", "_class_name_count", 0);
     ctx.emitter.instruction("cmp r8, r9");                                      // reject called-class ids outside the class-name table
     ctx.emitter.instruction(&format!("jae {}", missing));                       // fall back to the lexical eval class when metadata is missing
-    abi::emit_symbol_address(ctx.emitter, "r10", "_class_name_entries");
+    abi::emit_symbol_address(ctx.emitter, "r10", "_class_full_name_entries");
     ctx.emitter.instruction("shl r8, 4");                                       // convert class id to a 16-byte class-name table offset
     ctx.emitter.instruction("add r10, r8");                                     // select the called-class metadata row
     ctx.emitter.instruction("mov rax, QWORD PTR [r10]");                        // load the called-class name pointer

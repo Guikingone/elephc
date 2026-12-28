@@ -2293,14 +2293,19 @@ impl Checker {
                             // A closure, arrow function or first-class callable binds without
                             // coercion, but a literal name still has to be resolved and recorded
                             // for the runtime dispatch, as a named function's `callable` does.
-                            self.require_declared_callable_arg(
+                            // Any other value is php's TypeError when the call runs.
+                            if let Err(refused) = self.require_declared_callable_arg(
                                 expected_ty,
                                 &actual_ty,
                                 arg,
                                 caller_env,
                                 &format!("{} parameter ${}", callee_desc, param_name),
                                 None,
-                            )?;
+                            ) {
+                                if !self.bind_at_run_time(expected_ty, &actual_ty, arg, supplied_reference) {
+                                    return Err(refused);
+                                }
+                            }
                         } else if param_binding == CalleeParamBinding::InjectedClass
                             && !supplied_reference
                             && sig.declared_params.get(param_idx).copied().unwrap_or(false)

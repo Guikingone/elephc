@@ -208,6 +208,12 @@ pub(super) fn rewrite_expr(expr: Expr, defines: &HashSet<String>) -> Expr {
         ExprKind::StaticPropertyAccess { receiver, property } => {
             ExprKind::StaticPropertyAccess { receiver, property }
         }
+        ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+            ExprKind::DynamicStaticPropertyAccess {
+                receiver,
+                property: Box::new(rewrite_expr(*property, defines)),
+            }
+        }
         ExprKind::MethodCall { object, method, args } => ExprKind::MethodCall {
             object: Box::new(rewrite_expr(*object, defines)),
             method,

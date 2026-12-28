@@ -1177,7 +1177,7 @@ impl ExceptionFlowAnalysis {
             | StmtKind::StaticPropertyAssign { .. } | StmtKind::ArrayPush { .. }
             | StmtKind::StaticPropertyArrayPush { .. } | StmtKind::ArrayAssign { .. }
             | StmtKind::PropertyArrayAssign { .. } | StmtKind::StaticPropertyArrayAssign { .. }
-            | StmtKind::NestedArrayAssign { .. } | StmtKind::PropertyAssign { .. }
+            | StmtKind::DynamicStaticPropertyWrite { .. } | StmtKind::NestedArrayAssign { .. } | StmtKind::PropertyAssign { .. }
             | StmtKind::PropertyArrayPush { .. } | StmtKind::Foreach { .. }) {
             return ThrownTypes::default();
         }
@@ -1258,6 +1258,11 @@ impl ExceptionFlowAnalysis {
             StmtKind::ArrayAssign { index, value, .. }
             | StmtKind::PropertyArrayAssign { index, value, .. }
             | StmtKind::StaticPropertyArrayAssign { index, value, .. } => operand(index)
+                .combined(operand(value))
+                .combined(ThrownTypes::unknown()),
+            // The name's conversion, the lookup and the declared type may each throw.
+            StmtKind::DynamicStaticPropertyWrite { property, index, value, .. } => operand(property)
+                .combined(index.as_ref().map(&operand).unwrap_or_default())
                 .combined(operand(value))
                 .combined(ThrownTypes::unknown()),
             StmtKind::NestedArrayAssign { target, value } => operand(target)

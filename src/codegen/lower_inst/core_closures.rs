@@ -148,7 +148,13 @@ pub(in crate::codegen::lower_inst) fn closure_php_source(
     let mut name = if owner == crate::ir::MAIN_FUNCTION_NAME || owner.is_empty() {
         outer_file
     } else {
-        format!("{}()", owner)
+        match owner.split_once("::") {
+            Some((class, method)) => format!(
+                "{}::{method}()",
+                crate::types::visible_class_name(&ctx.module.class_infos, class)
+            ),
+            None => format!("{owner}()"),
+        }
     };
     for origin in chain.iter().rev() {
         name = format!("{{closure:{}:{}}}", name, origin.span.line);
