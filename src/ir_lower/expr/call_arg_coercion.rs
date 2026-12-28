@@ -6373,7 +6373,7 @@ fn declared_property_type(
     property: &str,
 ) -> Option<(String, PhpType)> {
     let class_name = class_name.trim_start_matches('\\');
-    let info = ctx.classes.get(class_name)?;
+    let info = crate::ir_lower::stmt::scoped_receiver_class(ctx, class_name, property)?;
     let index = info.visible_property_index(property)?;
     if !info.property_slot_is_declared(index, property) {
         return None;
@@ -6403,7 +6403,7 @@ fn receiver_class_name(ctx: &LoweringContext<'_, '_>, object: &Expr) -> Option<S
             .unwrap_or(PhpType::Mixed),
         ExprKind::PropertyAccess { object: parent, property } => {
             let parent_class = receiver_class_name(ctx, parent)?;
-            let info = ctx.classes.get(parent_class.trim_start_matches('\\'))?;
+            let info = crate::ir_lower::stmt::scoped_receiver_class(ctx, parent_class.trim_start_matches('\\'), property)?;
             info.visible_property(property)?.1.1.clone()
         }
         _ => infer_expr_type_syntactic(object),

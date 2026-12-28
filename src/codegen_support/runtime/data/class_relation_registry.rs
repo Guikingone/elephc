@@ -85,6 +85,21 @@ fn class_relation_rows(module: &Module) -> Vec<RelationRow> {
             uses: class_uses_direct(module, name),
         })
         .collect();
+    // A class that owns its PHP-visible name (an anonymous class, a PHPDoc template's
+    // instantiation) answers under that name too, unless a class is compiled under it.
+    for (name, info) in module.class_infos.iter().filter(|(_, info)| info.owns_php_name) {
+        let Some(sort_key) = info.php_name.as_deref().map(php_symbol_key) else {
+            continue;
+        };
+        if !rows.iter().any(|row| row.sort_key == sort_key) {
+            rows.push(RelationRow {
+                sort_key,
+                implements: class_implements(module, name),
+                parents: class_parents(module, name),
+                uses: class_uses_direct(module, name),
+            });
+        }
+    }
     // Closures are callable descriptors, so `Closure` has no class table entry, but a name probe
     // must find it: it extends, implements and uses nothing.
     if !rows.iter().any(|row| row.sort_key == "closure") {
@@ -155,7 +170,7 @@ fn class_parents(module: &Module, class_name: &str) -> Vec<String> {
             break;
         };
         let parent_name = lookup_class_name(module, parent).unwrap_or_else(|| parent.clone());
-        names.push(parent_name.clone());
+        names.push(crate::types::visible_class_name(&module.class_infos, &parent_name).to_string());
         current = parent_name;
     }
     names

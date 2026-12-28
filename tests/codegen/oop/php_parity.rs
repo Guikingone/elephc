@@ -1297,3 +1297,48 @@ fn test_php_parity_internal_function_argument_counts() {
         include_str!("../../fixtures/php_parity/internal_function_argument_counts.out"),
     );
 }
+
+/// A private property keeps its own type when a subclass-typed receiver redeclares the name.
+#[test]
+fn test_php_parity_private_property_redeclared_by_a_subclass() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/private_property_redeclared_by_a_subclass.php"),
+        include_str!("../../fixtures/php_parity/private_property_redeclared_by_a_subclass.out"),
+    );
+}
+
+/// Callables naming an anonymous class by its full name resolve through the shared lookup tables.
+#[test]
+fn test_php_parity_anonymous_class_callables() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/anonymous_class_callables.php"),
+        include_str!("../../fixtures/php_parity/anonymous_class_callables.out"),
+    );
+}
+
+/// The full name of an anonymous class is accepted wherever PHP takes a class name.
+#[test]
+fn test_php_parity_anonymous_class_used_by_name() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/anonymous_class_used_by_name.php"),
+        include_str!("../../fixtures/php_parity/anonymous_class_used_by_name.out"),
+    );
+}
+
+/// `[$object, 'method']` is callable when the method is a public static one of the object's class.
+#[test]
+fn test_php_parity_static_method_through_an_object_callable() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/static_method_through_an_object_callable.php"),
+        include_str!("../../fixtures/php_parity/static_method_through_an_object_callable.out"),
+    );
+}
+
+/// An arrow function captures the variable naming the class of a static property it reads or writes.
+#[test]
+fn test_php_parity_arrow_function_static_receiver() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/arrow_function_static_receiver.php"),
+        include_str!("../../fixtures/php_parity/arrow_function_static_receiver.out"),
+    );
+}

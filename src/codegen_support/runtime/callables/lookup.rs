@@ -9,6 +9,8 @@
 //! - Inputs are borrowed and normalization removes at most one leading backslash.
 //! - Resolvers allocate nothing and return descriptor plus flags in the custom two-word ABI.
 //! - Table keys are already ASCII-lowercase; selectors fold only runtime uppercase bytes.
+//! - Rows are compared by length and bytes, so a NUL is an ordinary byte: the name of an anonymous
+//!   class (`class@anonymous\0FILE:LINE$0`) carries one.
 
 use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
@@ -148,11 +150,6 @@ fn emit_aarch64_composite_lookup(emitter: &mut Emitter) {
     emitter.instruction("add x13, x5, #8");                                     // skip the table header to the first row
     emit_aarch64_normalize_composite(emitter, "__rt_callable_lookup_composite_linear_ready");
     emitter.label("__rt_callable_lookup_composite_linear_ready");
-    emit_aarch64_validate_composite(
-        emitter,
-        "__rt_callable_lookup_composite_linear",
-        "__rt_callable_lookup_composite_linear_miss",
-    );
     emitter.label("__rt_callable_lookup_composite_linear_loop");
     emitter.instruction("cbz x14, __rt_callable_lookup_composite_linear_miss"); // stop after scanning every composite row
     emitter.instruction("cmp x8, #2");                                          // does this shape use a string class selector?
@@ -222,11 +219,6 @@ fn emit_aarch64_composite_lookup(emitter: &mut Emitter) {
     emitter.instruction("add x13, x5, #8");                                     // skip the table header to the first bucket
     emit_aarch64_normalize_composite(emitter, "__rt_callable_lookup_composite_hash_ready");
     emitter.label("__rt_callable_lookup_composite_hash_ready");
-    emit_aarch64_validate_composite(
-        emitter,
-        "__rt_callable_lookup_composite_hash",
-        "__rt_callable_lookup_composite_miss",
-    );
     abi::emit_load_int_immediate(emitter, "x0", FNV1A_OFFSET as i64);
     abi::emit_load_int_immediate(emitter, "x1", FNV1A_PRIME as i64);
     emitter.instruction("cmp x8, #2");                                          // does the hash begin with class-name bytes?
@@ -359,36 +351,6 @@ fn emit_aarch64_normalize_composite(emitter: &mut Emitter, ready_label: &str) {
     emitter.instruction(&format!("b.ne {}", ready_label));                      // keep an unprefixed method selector unchanged
     emitter.instruction("add x11, x11, #1");                                    // remove exactly one leading method separator
     emitter.instruction("sub x12, x12, #1");                                    // shorten the normalized method selector
-}
-
-/// Rejects NUL bytes in AArch64 composite selector strings before lookup.
-fn emit_aarch64_validate_composite(emitter: &mut Emitter, scope: &str, miss_label: &str) {
-    let first_loop = format!("{}_validate_first", scope);
-    let first_done = format!("{}_validate_first_done", scope);
-    let second_loop = format!("{}_validate_second", scope);
-    let second_done = format!("{}_validate_second_done", scope);
-    emitter.instruction("cmp x8, #2");                                          // does the first component contain class-name bytes?
-    emitter.instruction(&format!("b.ne {}", first_done));                       // skip byte validation for numeric class ids
-    emitter.instruction("mov x0, #0");                                          // start validating the class-name bytes
-    emitter.label(&first_loop);
-    emitter.instruction("cmp x0, x10");                                         // have all class-name bytes been checked?
-    emitter.instruction(&format!("b.hs {}", first_done));                       // continue after validating the class name
-    emitter.instruction("ldrb w1, [x9, x0]");                                   // load one class-name byte for NUL validation
-    emitter.instruction(&format!("cbz w1, {}", miss_label));                    // embedded NUL makes the selector a miss
-    emitter.instruction("add x0, x0, #1");                                      // advance to the next class-name byte
-    emitter.instruction(&format!("b {}", first_loop));                          // validate the remaining class-name bytes
-    emitter.label(&first_done);
-    emitter.instruction("cmp x8, #3");                                          // does this shape omit a method component?
-    emitter.instruction(&format!("b.eq {}", second_done));                      // invokable keys need no second validation
-    emitter.instruction("mov x0, #0");                                          // start validating the method-name bytes
-    emitter.label(&second_loop);
-    emitter.instruction("cmp x0, x12");                                         // have all method-name bytes been checked?
-    emitter.instruction(&format!("b.hs {}", second_done));                      // continue after validating the method name
-    emitter.instruction("ldrb w1, [x11, x0]");                                  // load one method-name byte for NUL validation
-    emitter.instruction(&format!("cbz w1, {}", miss_label));                    // embedded NUL makes the selector a miss
-    emitter.instruction("add x0, x0, #1");                                      // advance to the next method-name byte
-    emitter.instruction(&format!("b {}", second_loop));                         // validate the remaining method-name bytes
-    emitter.label(&second_done);
 }
 
 /// Normalizes the AArch64 selector pointer and length by removing at most one leading backslash.
@@ -530,11 +492,6 @@ fn emit_x86_64_composite_lookup(emitter: &mut Emitter) {
     emit_x86_64_save_composite_inputs(emitter);
     emit_x86_64_normalize_composite(emitter, "__rt_callable_lookup_composite_linear_ready");
     emitter.label("__rt_callable_lookup_composite_linear_ready");
-    emit_x86_64_validate_composite(
-        emitter,
-        "__rt_callable_lookup_composite_linear",
-        "__rt_callable_lookup_composite_linear_miss",
-    );
     emitter.label("__rt_callable_lookup_composite_linear_loop");
     emitter.instruction("test r15, r15");                                       // have all composite rows been scanned?
     emitter.instruction("je __rt_callable_lookup_composite_linear_miss");       // return a miss after exhausting the linear table
@@ -601,11 +558,6 @@ fn emit_x86_64_composite_lookup(emitter: &mut Emitter) {
     emit_x86_64_save_composite_inputs(emitter);
     emit_x86_64_normalize_composite(emitter, "__rt_callable_lookup_composite_hash_ready");
     emitter.label("__rt_callable_lookup_composite_hash_ready");
-    emit_x86_64_validate_composite(
-        emitter,
-        "__rt_callable_lookup_composite_hash",
-        "__rt_callable_lookup_composite_miss",
-    );
     emitter.instruction(&format!("mov rax, 0x{:016x}", FNV1A_OFFSET));          // initialize the fixed FNV-1a hash state
     emitter.instruction(&format!("mov rsi, 0x{:016x}", FNV1A_PRIME));           // load the fixed FNV-1a prime
     emitter.instruction("cmp rbx, 2");                                          // does the hash begin with class-name bytes?
@@ -754,36 +706,6 @@ fn emit_x86_64_normalize_composite(emitter: &mut Emitter, ready_label: &str) {
     emitter.instruction(&format!("jne {}", ready_label));                       // keep an unprefixed method selector unchanged
     emitter.instruction("add r12, 1");                                          // remove exactly one leading method separator
     emitter.instruction("sub r13, 1");                                          // shorten the normalized method selector
-}
-
-/// Rejects NUL bytes in x86-64 composite selector strings before lookup.
-fn emit_x86_64_validate_composite(emitter: &mut Emitter, scope: &str, miss_label: &str) {
-    let first_loop = format!("{}_validate_first", scope);
-    let first_done = format!("{}_validate_first_done", scope);
-    let second_loop = format!("{}_validate_second", scope);
-    let second_done = format!("{}_validate_second_done", scope);
-    emitter.instruction("cmp rbx, 2");                                          // does the first component contain class-name bytes?
-    emitter.instruction(&format!("jne {}", first_done));                        // skip byte validation for numeric class ids
-    emitter.instruction("xor eax, eax");                                        // start validating the class-name bytes
-    emitter.label(&first_loop);
-    emitter.instruction("cmp rax, r11");                                        // have all class-name bytes been checked?
-    emitter.instruction(&format!("jae {}", first_done));                        // continue after validating the class name
-    emitter.instruction("cmp BYTE PTR [r10 + rax], 0");                         // inspect one class-name byte for NUL
-    emitter.instruction(&format!("je {}", miss_label));                         // embedded NUL makes the selector a miss
-    emitter.instruction("add rax, 1");                                          // advance to the next class-name byte
-    emitter.instruction(&format!("jmp {}", first_loop));                        // validate the remaining class-name bytes
-    emitter.label(&first_done);
-    emitter.instruction("cmp rbx, 3");                                          // does this shape omit a method component?
-    emitter.instruction(&format!("je {}", second_done));                        // invokable keys need no second validation
-    emitter.instruction("xor eax, eax");                                        // start validating the method-name bytes
-    emitter.label(&second_loop);
-    emitter.instruction("cmp rax, r13");                                        // have all method-name bytes been checked?
-    emitter.instruction(&format!("jae {}", second_done));                       // continue after validating the method name
-    emitter.instruction("cmp BYTE PTR [r12 + rax], 0");                         // inspect one method-name byte for NUL
-    emitter.instruction(&format!("je {}", miss_label));                         // embedded NUL makes the selector a miss
-    emitter.instruction("add rax, 1");                                          // advance to the next method-name byte
-    emitter.instruction(&format!("jmp {}", second_loop));                       // validate the remaining method-name bytes
-    emitter.label(&second_done);
 }
 
 /// Normalizes the x86-64 selector pointer and length by removing at most one leading backslash.

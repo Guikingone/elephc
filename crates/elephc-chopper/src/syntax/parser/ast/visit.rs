@@ -57,8 +57,36 @@ fn walk_methods<'a>(methods: &'a [ClassMethod], visit: &mut dyn FnMut(Node<'a>))
     }
 }
 
+/// The class expression of `$class::$property = …` and its element forms, which a statement holds
+/// inside its receiver rather than as an operand.
+pub(crate) fn dynamic_receiver(kind: &StmtKind) -> Option<&Expr> {
+    match kind {
+        StmtKind::StaticPropertyAssign { receiver: StaticReceiver::Dynamic(class), .. }
+        | StmtKind::StaticPropertyArrayPush { receiver: StaticReceiver::Dynamic(class), .. }
+        | StmtKind::StaticPropertyArrayAssign { receiver: StaticReceiver::Dynamic(class), .. }
+        | StmtKind::StaticPropertyElementRefAssign { receiver: StaticReceiver::Dynamic(class), .. }
+        | StmtKind::DynamicStaticPropertyWrite { receiver: StaticReceiver::Dynamic(class), .. } => Some(class),
+        _ => None,
+    }
+}
+
+/// Mutable twin of [`dynamic_receiver`].
+fn dynamic_receiver_mut(kind: &mut StmtKind) -> Option<&mut Expr> {
+    match kind {
+        StmtKind::StaticPropertyAssign { receiver: StaticReceiver::Dynamic(class), .. }
+        | StmtKind::StaticPropertyArrayPush { receiver: StaticReceiver::Dynamic(class), .. }
+        | StmtKind::StaticPropertyArrayAssign { receiver: StaticReceiver::Dynamic(class), .. }
+        | StmtKind::StaticPropertyElementRefAssign { receiver: StaticReceiver::Dynamic(class), .. }
+        | StmtKind::DynamicStaticPropertyWrite { receiver: StaticReceiver::Dynamic(class), .. } => Some(class),
+        _ => None,
+    }
+}
+
 fn walk_stmt<'a>(stmt: &'a Stmt, visit: &mut dyn FnMut(Node<'a>)) {
     visit(Node::Stmt(stmt));
+    if let Some(class) = dynamic_receiver(&stmt.kind) {
+        walk_expr(class, visit);
+    }
     match &stmt.kind {
         StmtKind::Echo(expr)
         | StmtKind::Throw(expr)
@@ -243,6 +271,10 @@ fn walk_expr<'a>(expr: &'a Expr, visit: &mut dyn FnMut(Node<'a>)) {
         // `$class::$property` carries its class expression inside the receiver.
         ExprKind::StaticPropertyAccess { receiver: StaticReceiver::Dynamic(class), .. } => {
             walk_expr(class, visit)
+        }
+        ExprKind::DynamicStaticPropertyAccess { receiver: StaticReceiver::Dynamic(class), property } => {
+            walk_expr(class, visit);
+            walk_expr(property, visit);
         }
         ExprKind::StringLiteral(_)
         | ExprKind::IntLiteral(_)
@@ -446,6 +478,9 @@ fn walk_methods_mut(methods: &mut [ClassMethod], visit: &mut dyn FnMut(NodeMut<'
 
 fn walk_stmt_mut(stmt: &mut Stmt, visit: &mut dyn FnMut(NodeMut<'_>)) {
     visit(NodeMut::Stmt(stmt));
+    if let Some(class) = dynamic_receiver_mut(&mut stmt.kind) {
+        walk_expr_mut(class, visit);
+    }
     match &mut stmt.kind {
         StmtKind::Echo(expr)
         | StmtKind::Throw(expr)
@@ -631,6 +666,10 @@ pub fn walk_expr_mut(expr: &mut Expr, visit: &mut dyn FnMut(NodeMut<'_>)) {
         // `$class::$property` carries its class expression inside the receiver.
         ExprKind::StaticPropertyAccess { receiver: StaticReceiver::Dynamic(class), .. } => {
             walk_expr_mut(class, visit)
+        }
+        ExprKind::DynamicStaticPropertyAccess { receiver: StaticReceiver::Dynamic(class), property } => {
+            walk_expr_mut(class, visit);
+            walk_expr_mut(property, visit);
         }
         ExprKind::StringLiteral(_)
         | ExprKind::IntLiteral(_)

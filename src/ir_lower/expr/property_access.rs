@@ -1569,6 +1569,13 @@ fn property_result_type(
         }
         return fallback_expr_type(expr);
     };
+    // A private of the calling scope answers for its own slot, whatever `normalized` redeclares.
+    let (normalized, class_info) = match crate::ir_lower::stmt::scoped_receiver_class(ctx, normalized, property) {
+        Some(owner) if !std::ptr::eq(owner, class_info) => {
+            (ctx.current_class.as_deref().map_or(normalized, |scope| scope.trim_start_matches('\\')), owner)
+        }
+        _ => (normalized, class_info),
+    };
     if let Some(property_ty) = runtime_property_type_override(ctx, normalized, property) {
         let property_ty = normalize_value_php_type(property_ty);
         return if nullable {

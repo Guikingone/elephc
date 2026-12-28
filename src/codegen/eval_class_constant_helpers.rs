@@ -311,7 +311,8 @@ fn collect_eval_class_constant_slots(module: &Module) -> Vec<EvalClassConstantSl
     slots
 }
 
-/// Adds constants visible when reflecting or reading one generated/AOT class.
+/// Adds constants visible when reflecting or reading one generated/AOT class, under its compiled
+/// name and under the PHP name it owns (`constant("$class::X")` of an anonymous class).
 fn collect_reflected_class_constant_slots(
     module: &Module,
     class_name: &str,
@@ -325,7 +326,12 @@ fn collect_reflected_class_constant_slots(
         };
         if let Some(mut slot) = slot {
             slot.reflected_class = class_name.to_string();
-            slots.push(slot);
+            slots.push(slot.clone());
+            let owned = module.class_infos.get(class_name).filter(|info| info.owns_php_name);
+            if let Some(php_name) = owned.and_then(|info| info.php_name.clone()) {
+                slot.reflected_class = php_name;
+                slots.push(slot);
+            }
         }
     }
 }

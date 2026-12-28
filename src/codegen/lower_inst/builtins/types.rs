@@ -678,22 +678,31 @@ fn store_class_name_result(ctx: &mut FunctionContext<'_>, inst: &Instruction, na
     store_if_result(ctx, inst)
 }
 
+/// Every compiled class with its parent's PHP name (empty for a root class), sorted by name. A
+/// class that owns its PHP name (an anonymous class) also has a row under it.
+fn class_parent_rows(ctx: &FunctionContext<'_>) -> Vec<(String, String)> {
+    let infos = &ctx.module.class_infos;
+    let mut rows = Vec::new();
+    for (name, info) in infos {
+        let parent = info.parent.as_ref().map_or_else(String::new, |parent| {
+            crate::types::visible_class_name(infos, parent).to_string()
+        });
+        if let Some(php_name) = info.php_name.as_ref().filter(|_| info.owns_php_name) {
+            rows.push((php_name.clone(), parent.clone()));
+        }
+        rows.push((name.clone(), parent));
+    }
+    rows.sort();
+    rows
+}
+
 /// Resolves a runtime class-name string against the no-interpreter AOT class metadata.
 fn emit_runtime_parent_class_name(
     ctx: &mut FunctionContext<'_>,
     value: ValueId,
 ) -> Result<()> {
-    let mut candidates = ctx
-        .module
-        .class_infos
-        .iter()
-        .filter_map(|(class_name, info)| {
-            info.parent
-                .as_ref()
-                .map(|parent| (class_name.clone(), parent.clone()))
-        })
-        .collect::<Vec<_>>();
-    candidates.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut candidates = class_parent_rows(ctx);
+    candidates.retain(|(_, parent)| !parent.is_empty());
     if candidates.is_empty() {
         emit_string_result(ctx, b"");
         return Ok(());
@@ -1743,14 +1752,7 @@ fn emit_mixed_class_lookup_type_error(
 /// case-insensitively against deterministic AOT class metadata; unknown names
 /// raise the same catchable `TypeError` as reference PHP.
 fn emit_dynamic_parent_class_name(ctx: &mut FunctionContext<'_>, done_label: &str) {
-    let mut metadata = ctx
-        .module
-        .class_infos
-        .iter()
-        .map(|(name, info)| (name.clone(), info.parent.clone().unwrap_or_default()))
-        .collect::<Vec<_>>();
-    metadata.sort_by(|left, right| left.0.cmp(&right.0));
-    let (names, parents): (Vec<_>, Vec<_>) = metadata.into_iter().unzip();
+    let (names, parents): (Vec<_>, Vec<_>) = class_parent_rows(ctx).into_iter().unzip();
     let found_label = ctx.next_label("get_parent_class_mixed_match");
     let (ptr_reg, len_reg) = match ctx.emitter.target.arch {
         Arch::AArch64 => ("x1", "x2"),

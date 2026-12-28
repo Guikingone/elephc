@@ -850,8 +850,11 @@ pub(in crate::optimize) fn fold_expr(expr: Expr) -> Expr {
             len: Box::new(fold_expr(*len)),
         },
         // Namespace resolution has already fixed a named receiver's spelling. Lexical
-        // and late-static class names still depend on their declaration or runtime scope.
-        ExprKind::ClassConstant { receiver: crate::parser::ast::StaticReceiver::Named(name) } => {
+        // and late-static class names still depend on their declaration or runtime scope, and the
+        // PHP name of an anonymous class is known only once the class is declared.
+        ExprKind::ClassConstant { receiver: crate::parser::ast::StaticReceiver::Named(name) }
+            if !crate::parser::is_anonymous_class_name(name.as_str()) =>
+        {
             ExprKind::StringLiteral(crate::names::class_name_literal(name.as_str()))
         }
         ExprKind::ClassConstant { receiver } => ExprKind::ClassConstant { receiver },

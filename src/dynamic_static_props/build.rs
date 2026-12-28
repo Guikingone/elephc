@@ -17,7 +17,7 @@
 //! - `__elephc_dsp_err` is the one cold helper building every Error; no site and no arm repeats
 //!   a message.
 
-use crate::parser::ast::{BinOp, CastType, ClassMethod, Expr, Stmt, StmtKind, TypeExpr, Visibility};
+use crate::parser::ast::{BinOp, CastType, ClassMethod, Expr, ExprKind, StaticReceiver, Stmt, StmtKind, TypeExpr, Visibility};
 use crate::synthetic_class::{
     e_binop, e_call, e_cast, e_concat_all, e_int, e_method_call, e_new, e_not, e_null, e_self_call, s_try,
     e_static_prop, e_str, e_ternary, e_var, function, method, t_mixed, s_assign, s_if, s_return, s_static_prop_assign,
@@ -61,6 +61,18 @@ fn throw_err(property: &str, kind: i64) -> Stmt {
     s_throw(e_call("__elephc_dsp_err", vec![e_var("c"), e_str(property), e_int(kind)]))
 }
 
+/// The lowercased PHP name of `class` as the receiver spells it.
+///
+/// An anonymous class is compiled under a name of its own, so its PHP name (which carries the
+/// declaring file and line) is read from `X::class`.
+fn class_key(class: &str) -> Expr {
+    if !class.contains('@') {
+        return e_str(&class.trim_start_matches('\\').to_ascii_lowercase());
+    }
+    let receiver = StaticReceiver::Named(crate::names::Name::from(class));
+    e_call("strtolower", vec![Expr::new(ExprKind::ClassConstant { receiver }, crate::span::Span::dummy())])
+}
+
 /// Builds the body shared by the method and function forms of one dispatch function.
 fn body(scope: &Scope<'_>, op: Op, property: &str) -> Vec<Stmt> {
     let key = e_call(
@@ -79,7 +91,7 @@ fn body(scope: &Scope<'_>, op: Op, property: &str) -> Vec<Stmt> {
     );
     let mut stmts = vec![s_assign("k", key)];
     for Resolution { class, owner, visibility, .. } in scope.table.resolutions(property) {
-        let test = e_binop(e_var("k"), BinOp::StrictEq, e_str(&class.trim_start_matches('\\').to_ascii_lowercase()));
+        let test = e_binop(e_var("k"), BinOp::StrictEq, class_key(&class));
         let arm = if scope.accessible(&visibility, &owner) {
             let slot = e_static_prop(&owner, property);
             match op {

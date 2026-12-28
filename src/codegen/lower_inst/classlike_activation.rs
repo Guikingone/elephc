@@ -60,9 +60,11 @@ pub(super) fn lower_classlike_activate(
     );
     if autoloaded {
         // A class the program only probes for (`class_exists(X::class, false)`) is carried so the
-        // probe can answer; nothing loads it here, so its splice declares neither it nor its
-        // ancestors. The loading probe, an include of its file, or a subclass does.
-        if ctx.module.deferred_class_loads.contains(&crate::names::php_symbol_key(name)) {
+        // probe can answer; nothing loads it at startup, so its splice there declares neither it
+        // nor its ancestors. The loading probe, an include of its file, or a subclass does. The
+        // same event in an include unit IS that include (a dumped container's
+        // `class_exists($class, false)` before and after `require $file`), so it raises the cells.
+        if ctx.is_main && ctx.module.deferred_class_loads.contains(&crate::names::php_symbol_key(name)) {
             return Ok(());
         }
         for cell in &closure {

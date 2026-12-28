@@ -1467,6 +1467,9 @@ pub(super) fn refine_object_property_type(
     property: &str,
     val_ty: &PhpType,
 ) {
+    // A private of the calling scope is the slot the write reaches, whatever a subclass redeclares.
+    let class_name = checker.accessed_property_class(class_name, property);
+    let class_name = class_name.as_str();
     if crate::types::builtin_classes::native_property_method(class_name, property,
         elephc_builtin_contract::ObjectProperty::Set, &checker.classes).is_some()
     { return; }

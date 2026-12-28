@@ -116,6 +116,31 @@ fn split_pair(expr: &mut Expr) -> (Expr, String, Span) {
     }
 }
 
+/// Moves `operand` into a temporary appended to `hoisted`, unless it is a literal.
+fn hoist_operand(operand: &mut Expr, hoisted: &mut Vec<Stmt>) {
+    if matches!(
+        operand.kind,
+        ExprKind::Null | ExprKind::BoolLiteral(_) | ExprKind::IntLiteral(_) | ExprKind::StringLiteral(_)
+    ) {
+        return;
+    }
+    let tmp = temp_name();
+    let moved = std::mem::replace(operand, Expr::new(ExprKind::Variable(tmp.clone()), operand.span));
+    hoisted.push(s_assign(&tmp, moved));
+}
+
+/// Moves the indexes of an element chain into temporaries, outermost dimension last.
+fn hoist_indexes(target: &mut Expr, hoisted: &mut Vec<Stmt>) {
+    match &mut target.kind {
+        ExprKind::ArrayAccess { array, index } => {
+            hoist_indexes(array, hoisted);
+            hoist_operand(index, hoisted);
+        }
+        ExprKind::PropertyAccess { object, .. } => hoist_indexes(object, hoisted),
+        _ => {}
+    }
+}
+
 impl Rewriter {
     /// Builds the one call a site becomes, recording that the scope needs `op` for `property`.
     fn call(&mut self, op: Op, receiver: Expr, property: &str, extra: Vec<Expr>) -> Expr {
@@ -144,6 +169,24 @@ impl Rewriter {
             hoisted = Some(s_ref_assign(&tmp, call));
             *root = Expr::new(ExprKind::Variable(tmp.clone()), span);
         });
+        hoisted
+    }
+
+    /// Prepares an element write (`$c::$p[i][j] = value`): the class, the indexes and the value
+    /// are evaluated once in php's order, then the place is bound. `target` ends rooted in the
+    /// bound place and `value` in its temporary.
+    fn hoist_write(&mut self, target: &mut Expr, value: &mut Expr) -> Vec<Stmt> {
+        let recv = temp_name();
+        let mut hoisted = Vec::new();
+        with_root(target, &mut |root| {
+            if let ExprKind::StaticPropertyAccess { receiver: StaticReceiver::Dynamic(receiver), .. } = &mut root.kind {
+                let class = std::mem::replace(receiver.as_mut(), e_var(&recv));
+                hoisted.push(s_assign(&recv, self.checked(class)));
+            }
+        });
+        hoist_indexes(target, &mut hoisted);
+        hoist_operand(value, &mut hoisted);
+        hoisted.extend(self.hoist_ref(target));
         hoisted
     }
 
@@ -197,6 +240,11 @@ impl Rewriter {
                         span,
                     ),
                 ])
+            }
+            StmtKind::NestedArrayAssign { mut target, mut value } if has_root_pair(&target) => {
+                let mut stmts = self.hoist_write(&mut target, &mut value);
+                stmts.push(Stmt::new(StmtKind::NestedArrayAssign { target, value }, span));
+                StmtKind::Synthetic(stmts)
             }
             StmtKind::RefAssign { target, mut source } => match self.hoist_ref(&mut source) {
                 Some(hoisted) => StmtKind::Synthetic(vec![hoisted, Stmt::new(StmtKind::RefAssign { target, source }, span)]),
@@ -288,6 +336,15 @@ impl Rewriter {
                     },
                     span,
                 );
+            }
+            ExprKind::Assignment { target, value, result_target, prelude, .. }
+                if matches!(target.kind, ExprKind::ArrayAccess { .. }) && has_root_pair(target) =>
+            {
+                prelude.extend(self.hoist_write(target, value));
+                // The element just written is re-read through the same place.
+                if let Some(result) = result_target.as_mut().filter(|result| has_root_pair(result)) {
+                    **result = (**target).clone();
+                }
             }
             ExprKind::FunctionCall { name, .. }
                 if name.as_str().starts_with("__elephc_dsp_") => {}

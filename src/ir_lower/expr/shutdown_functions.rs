@@ -248,8 +248,12 @@ fn invalid_callback_reason(value: &Expr) -> Expr {
         e_int(index),
     );
     let class_exists = |class: Expr| call("is_a", vec![class.clone(), class, e_bool(true)]);
+    // Messages print an anonymous class's name up to its NUL.
+    let shown = |class: Expr| call("substr", vec![
+        class.clone(), e_int(0), call("strcspn", vec![class, e_str("\0")]),
+    ]);
     let missing_method = |class: Expr, method: Expr| e_concat_all(vec![
-        e_str("class "), class, e_str(" does not have a method \""), method, e_str("\""),
+        e_str("class "), shown(class), e_str(" does not have a method \""), method, e_str("\""),
     ]);
     let missing_class = |class: Expr| e_concat_all(vec![e_str("class \""), class, e_str("\" not found")]);
     let named_class = |class: Expr, method: Expr| e_ternary(

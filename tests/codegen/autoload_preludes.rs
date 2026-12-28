@@ -609,6 +609,51 @@ fn test_probe_only_class_is_unloaded_until_a_loading_probe_through_the_cli() {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "ftt\n");
 }
 
+/// A dumped Symfony container loads a service with `class_exists($class, false)`, then
+/// `require $file`, then the same probe again: the include declares the class, also when the
+/// program otherwise only probes it. The include unit's activation was skipped as if it were the
+/// startup splice, so the container got the `1` of `require` instead of its service. php -n
+/// prints the asserted line.
+#[test]
+fn test_probe_only_class_is_declared_by_an_include_at_run_time() {
+    let project = AutoloadPreludeProject(make_cli_test_dir("elephc_autoload_probe_only_include"));
+    let dir = &project.0;
+    let service = |name: &str| {
+        format!(
+            "<?php\nnamespace App;\nclass {name} {{ public static function make() {{ return '{name}'; }} }}\n"
+        )
+    };
+    for name in ["Fallback", "getVault", "getLoader"] {
+        write_composer_class(dir, &format!("{name}.php"), &service(name));
+    }
+    fs::write(
+        dir.join("main.php"),
+        "<?php\n\
+         function load(string $name) {\n\
+             if (class_exists($class = 'App\\\\'.$name, false)) { return $class::make().'!'; }\n\
+             $value = require __DIR__.'/src/'.$name.'.php';\n\
+             return class_exists($class, false) ? $class::make() : $value;\n\
+         }\n\
+         echo class_exists(\\App\\getVault::class, false) ? 't' : 'f';\n\
+         echo class_exists(\\App\\Fallback::class, false) ? 't' : 'f', ' ';\n\
+         foreach (['getVault', 'getLoader', 'Fallback', 'Fallback'] as $name) {\n\
+             echo load($name), ' ';\n\
+         }\n\
+         echo class_exists(\\App\\getVault::class, false) ? 't' : 'f', \"\\n\";\n",
+    )
+    .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"src\"]\n").unwrap();
+    let compiled = compile_autoload_project(dir, &[]);
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let output = run_binary_with_args(&dir.join("main"), dir, &[]);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ff getVault getLoader Fallback Fallback! t\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// A class lookup runs the loaders only for a name php would autoload, without its leading
 /// separator: never for the empty string, which Composer's loader reads `[0]` of, nor for a name
 /// holding a byte no class name can contain.

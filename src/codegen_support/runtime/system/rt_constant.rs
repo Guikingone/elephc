@@ -141,7 +141,25 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("str x1, [sp, #24]");                                   // an empty suffix: any valid pointer
     emitter.instruction("str xzr, [sp, #32]");                                  // no suffix after `C::X`
     emitter.instruction(&format!("mov x2, #{}", CLASS_CONSTANT_MSG_PREFIX_LEN)); // `Undefined constant ` without the quote
-    emitter.instruction("b __rt_constant_throw");                               // build and throw the \Error
+    // -- php prints an anonymous class's name up to its NUL only, then `::NAME` --
+    emitter.instruction("ldr x3, [sp, #0]");                                    // the class name starts the whole name
+    emitter.instruction("ldr x9, [sp, #16]");                                   // the class-name length
+    emitter.instruction("mov x4, #0");                                          // scan offset, which becomes the printed length
+    emitter.label("__rt_constant_class_shown");
+    emitter.instruction("cmp x4, x9");                                          // reached the `::` without a NUL?
+    emitter.instruction("b.ge __rt_constant_throw");                            // the name prints whole
+    emitter.instruction("ldrb w10, [x3, x4]");                                  // load one byte of the class name
+    emitter.instruction("cbz w10, __rt_constant_class_cut");                    // the printed part ends at the NUL
+    emitter.instruction("add x4, x4, #1");                                      // advance the scan offset
+    emitter.instruction("b __rt_constant_class_shown");                         // test the next byte
+    emitter.label("__rt_constant_class_cut");
+    emitter.instruction("ldr x10, [sp, #8]");                                   // the whole name length
+    emitter.instruction("sub x10, x10, x9");                                    // the length of `::NAME`
+    emitter.instruction("str x10, [sp, #8]");                                   // the rest of the message names the constant
+    emitter.instruction("add x10, x3, x9");                                     // point at the `::`
+    emitter.instruction("str x10, [sp, #0]");                                   // the rest starts there
+    emitter.instruction("bl __rt_concat");                                      // prefix concatenated with the printed class name
+    emitter.instruction("b __rt_constant_throw");                               // append `::NAME`, build and throw the \Error
     emitter.label("__rt_constant_class_missing");
     emitter.instruction("ldr x9, [sp, #16]");                                   // the class-name length
     emitter.instruction("str x9, [sp, #8]");                                    // the message names the class only
@@ -284,7 +302,22 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov QWORD PTR [rbp - 32], rax");                       // an empty suffix: any valid pointer
     emitter.instruction("mov QWORD PTR [rbp - 40], 0");                         // no suffix after `C::X`
     emitter.instruction(&format!("mov rdx, {}", CLASS_CONSTANT_MSG_PREFIX_LEN)); // `Undefined constant ` without the quote
-    emitter.instruction("jmp __rt_constant_throw_x86");                         // build and throw the \Error
+    // -- php prints an anonymous class's name up to its NUL only, then `::NAME` --
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // the class name starts the whole name
+    emitter.instruction("mov r9, QWORD PTR [rbp - 24]");                        // the class-name length
+    emitter.instruction("xor esi, esi");                                        // scan offset, which becomes the printed length
+    emitter.label("__rt_constant_class_shown_x86");
+    emitter.instruction("cmp rsi, r9");                                         // reached the `::` without a NUL?
+    emitter.instruction("jge __rt_constant_throw_x86");                         // the name prints whole
+    emitter.instruction("cmp BYTE PTR [rdi + rsi], 0");                         // does the printed part end here?
+    emitter.instruction("je __rt_constant_class_cut_x86");                      // yes: at the NUL
+    emitter.instruction("add rsi, 1");                                          // advance the scan offset
+    emitter.instruction("jmp __rt_constant_class_shown_x86");                   // test the next byte
+    emitter.label("__rt_constant_class_cut_x86");
+    emitter.instruction("sub QWORD PTR [rbp - 16], r9");                        // the rest of the message names the constant
+    emitter.instruction("add QWORD PTR [rbp - 8], r9");                         // and starts at the `::`
+    emitter.instruction("call __rt_concat");                                    // prefix concatenated with the printed class name
+    emitter.instruction("jmp __rt_constant_throw_x86");                         // append `::NAME`, build and throw the \Error
     emitter.label("__rt_constant_class_missing_x86");
     emitter.instruction("mov r10, QWORD PTR [rbp - 24]");                       // the class-name length
     emitter.instruction("mov QWORD PTR [rbp - 16], r10");                       // the message names the class only

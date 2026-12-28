@@ -4620,9 +4620,28 @@ fn emit_user_wrapper_vtable(
 }
 
 /// Emits the per-class callable-method name table and count for __invoke support.
-/// Only public instance methods are included. Each method name is emitted as an
-/// ASCII label; the table is indexed by class_id at runtime.
+/// Public instance methods and public static ones are listed: php calls `[$object, 'name']`
+/// for a static method too. Each instance method name is emitted as an ASCII label, a static one
+/// reuses the label of `emit_static_callable_method_data()`; the table is indexed by class_id at
+/// runtime.
 fn emit_class_callable_methods(out: &mut String, class_name: &str, class_info: &ClassInfo) {
+    let php_visible = |method_name: &str| {
+        elephc_builtin_contract::lookup_class(class_name)
+            .is_none_or(|class| class.method_is_php_visible(method_name))
+    };
+    let mut public_static_methods: Vec<&String> = class_info
+        .static_methods
+        .keys()
+        .filter(|method_name| {
+            class_info
+                .static_method_visibilities
+                .get(*method_name)
+                .is_some_and(|visibility| matches!(visibility, Visibility::Public))
+                && !class_info.methods.contains_key(*method_name)
+                && php_visible(method_name)
+        })
+        .collect();
+    public_static_methods.sort();
     let mut public_methods: Vec<&String> = class_info
         .methods
         .keys()
@@ -4631,8 +4650,7 @@ fn emit_class_callable_methods(out: &mut String, class_name: &str, class_info: &
                 .method_visibilities
                 .get(*method_name)
                 .is_some_and(|visibility| matches!(visibility, Visibility::Public))
-                && elephc_builtin_contract::lookup_class(class_name)
-                    .is_none_or(|class| class.method_is_php_visible(method_name))
+                && php_visible(method_name)
         })
         .collect();
     public_methods.sort();
@@ -4649,10 +4667,14 @@ fn emit_class_callable_methods(out: &mut String, class_name: &str, class_info: &
         ".globl _class_callable_methods_{0}\n_class_callable_methods_{0}:\n",
         class_info.class_id
     ));
-    out.push_str(&format!("    .quad {}\n", public_methods.len()));
-    for method_name in public_methods {
+    out.push_str(&format!("    .quad {}\n", public_methods.len() + public_static_methods.len()));
+    let rows = public_methods.into_iter().map(|method_name| ("method_name", method_name)).chain(
+        public_static_methods.into_iter().map(|method_name| ("static_method_name", method_name)),
+    );
+    for (label_kind, method_name) in rows {
         out.push_str(&format!(
-            "    .quad _class_callable_method_name_{}_{}\n",
+            "    .quad _class_callable_{}_{}_{}\n",
+            label_kind,
             class_info.class_id,
             mangle_fqn(method_name)
         ));

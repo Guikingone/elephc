@@ -371,6 +371,15 @@ fn helper(abstract_methods: &[String], classes: &[String], tables: &MethodTables
                 e_var("first"),
             ),
         ),
+        // Messages print an anonymous class's name up to its NUL; lookups need it whole.
+        s_assign(
+            "shown",
+            e_call("substr", vec![
+                e_var("class"),
+                e_int(0),
+                e_call("strcspn", vec![e_var("class"), e_str("\0")]),
+            ]),
+        ),
     ];
     if !abstract_methods.is_empty() {
         let keys = e_array(abstract_methods.iter().map(|key| e_str(key)).collect());
@@ -457,7 +466,7 @@ fn helper(abstract_methods: &[String], classes: &[String], tables: &MethodTables
                 fail(
                     e_concat_all(vec![
                         e_str(&format!("Call to {word} method ")),
-                        e_var("class"),
+                        e_var("shown"),
                         e_str("::"),
                         e_var("method"),
                         e_str("() from "),
@@ -472,7 +481,7 @@ fn helper(abstract_methods: &[String], classes: &[String], tables: &MethodTables
                     ]),
                     e_concat_all(vec![
                         e_str(&format!("cannot access {word} method ")),
-                        e_var("class"),
+                        e_var("shown"),
                         e_str("::"),
                         declared,
                         e_str("()"),
@@ -512,14 +521,14 @@ fn helper(abstract_methods: &[String], classes: &[String], tables: &MethodTables
         fail(
             e_concat_all(vec![
                 e_str("Call to undefined method "),
-                e_var("class"),
+                e_var("shown"),
                 e_str("::"),
                 e_var("method"),
                 e_str("()"),
             ]),
             e_concat_all(vec![
                 e_str("class "),
-                e_var("class"),
+                e_var("shown"),
                 e_str(" does not have a method \""),
                 e_var("method"),
                 e_str("\""),
@@ -533,14 +542,14 @@ fn helper(abstract_methods: &[String], classes: &[String], tables: &MethodTables
     array_arm.extend(fail(
         e_concat_all(vec![
             e_str("Non-static method "),
-            e_var("class"),
+            e_var("shown"),
             e_str("::"),
             e_var("method"),
             e_str("() cannot be called statically"),
         ]),
         e_concat_all(vec![
             e_str("non-static method "),
-            e_var("class"),
+            e_var("shown"),
             e_str("::"),
             e_var("method"),
             e_str("() cannot be called statically"),

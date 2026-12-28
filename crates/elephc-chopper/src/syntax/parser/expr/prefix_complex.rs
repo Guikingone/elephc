@@ -739,13 +739,21 @@ pub(super) fn collect_arrow_expr_captures(
         | ExprKind::BoolLiteral(_)
         | ExprKind::Null
         | ExprKind::ConstRef(_)
-        | ExprKind::StaticPropertyAccess { .. }
         | ExprKind::ClassConstant { .. }
         | ExprKind::ScopedConstantAccess { .. }
         | ExprKind::FirstClassCallable(_)
         | ExprKind::This
         | ExprKind::MagicConstant(_) => {}
-        ExprKind::DynamicStaticPropertyAccess { property, .. } => {
+        // `$class::$property` reads `$class`, which only the receiver carries.
+        ExprKind::StaticPropertyAccess { receiver, .. } => {
+            if let StaticReceiver::Dynamic(class) = receiver {
+                collect_arrow_expr_captures(class, bound, seen, captures);
+            }
+        }
+        ExprKind::DynamicStaticPropertyAccess { receiver, property } => {
+            if let StaticReceiver::Dynamic(class) = receiver {
+                collect_arrow_expr_captures(class, bound, seen, captures);
+            }
             collect_arrow_expr_captures(property, bound, seen, captures);
         }
         ExprKind::DynamicScopedConstantAccess { receiver, .. } => {

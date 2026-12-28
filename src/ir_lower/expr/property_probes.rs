@@ -61,7 +61,7 @@ pub(super) fn property_can_be_uninitialized(
         // plain read, which fatals where PHP answers the default.
         return !matches!(object_ty.codegen_repr(), PhpType::Object(_));
     };
-    let Some(info) = ctx.classes.get(class_name) else {
+    let Some(info) = crate::ir_lower::stmt::scoped_receiver_class(ctx, class_name, property) else {
         return false;
     };
     // The backend's boxed PropInitialized probe checks the object tag before inspecting

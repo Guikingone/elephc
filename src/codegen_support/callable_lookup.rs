@@ -59,13 +59,13 @@ struct StringLookupEntry {
 }
 
 /// Normalizes one PHP callable name for case-insensitive runtime lookup.
-fn canonical_name(name: &str) -> Result<Vec<u8>, String> {
+///
+/// An anonymous class's name carries a NUL (`class@anonymous\0FILE:LINE$0`). Rows store lengths and
+/// the resolvers compare bytes, so the name is kept whole, as php's own callable strings are.
+fn canonical_name(name: &str) -> Vec<u8> {
     let bytes = name.as_bytes();
     let bytes = bytes.strip_prefix(b"\\").unwrap_or(bytes);
-    if bytes.contains(&0) {
-        return Err("runtime callable name contains NUL".to_string());
-    }
-    Ok(bytes
+    bytes
         .iter()
         .map(|byte| {
             if byte.is_ascii_uppercase() {
@@ -74,7 +74,7 @@ fn canonical_name(name: &str) -> Result<Vec<u8>, String> {
                 *byte
             }
         })
-        .collect())
+        .collect()
 }
 
 /// Computes the fixed 64-bit FNV-1a hash used by open-addressed callable tables.
@@ -95,7 +95,7 @@ fn canonical_string_entries(
             .as_deref()
             .ok_or_else(|| "runtime string callable case has no PHP name".to_string())?;
         entries.push(StringLookupEntry {
-            key: canonical_name(name)?,
+            key: canonical_name(name),
             descriptor_label: case.descriptor_label.clone(),
         });
     }
@@ -198,7 +198,7 @@ pub(crate) fn emit_first_match_hashed_table(
     let mut entries: Vec<StringLookupEntry> = Vec::with_capacity(rows.len());
     let mut seen = std::collections::HashSet::new();
     for (name, descriptor_label) in rows {
-        let key = canonical_name(name)?;
+        let key = canonical_name(name);
         if seen.insert(key.clone()) {
             entries.push(StringLookupEntry { key, descriptor_label: descriptor_label.clone() });
         }
@@ -243,7 +243,7 @@ pub(crate) fn emit_instance_lookup_table(
     let mut entries = cases
         .into_iter()
         .map(|case| {
-            let method = canonical_name(&case.method_name)?;
+            let method = canonical_name(&case.method_name);
             let mut key = case.class_id.to_le_bytes().to_vec();
             key.push(0);
             key.extend_from_slice(&method);
@@ -325,8 +325,8 @@ pub(crate) fn emit_static_lookup_table(
     let mut entries = cases
         .into_iter()
         .map(|case| {
-            let class = canonical_name(&case.class_name)?;
-            let method = canonical_name(&case.method_name)?;
+            let class = canonical_name(&case.class_name);
+            let method = canonical_name(&case.method_name);
             let mut key = class.clone();
             key.push(0);
             key.extend_from_slice(&method);
@@ -511,8 +511,8 @@ mod tests {
     /// Verifies lookup normalization folds ASCII case and removes only one leading separator.
     #[test]
     fn canonical_name_matches_runtime_rules() {
-        assert_eq!(canonical_name("\\Foo\\BAR").unwrap(), b"foo\\bar");
-        assert_eq!(canonical_name("\\\\Foo").unwrap(), b"\\foo");
+        assert_eq!(canonical_name("\\Foo\\BAR"), b"foo\\bar");
+        assert_eq!(canonical_name("\\\\Foo"), b"\\foo");
     }
 
     /// Verifies canonical rows sort by key and merge only identical descriptor identities.

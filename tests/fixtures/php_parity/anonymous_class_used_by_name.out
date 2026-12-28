@@ -1,0 +1,23 @@
+1 true
+2 true
+3 {"Base":"Base"}
+4 {"Marker":"Marker"}
+5 "Base"
+6 [true,true,false]
+7 ["make","origin"]
+8 2
+9 true
+10 "made"
+11 3
+12 [3,true,false]
+13 4
+14 true
+15 [true,true,false]
+16 ["made","made"]
+17 ["made","made","child"]
+18 ["made"]
+19 "made"
+20 [true,{"p":4}]
+21 false
+22 TypeError: call_user_func(): Argument #1 ($callback) must be a valid callback, class Base@anonymous does not have a method "none"
+23 Error: Undefined constant Base@anonymous::Y

@@ -9,6 +9,7 @@
 //! - Array writes read their receiver and therefore capture it even without an explicit read node.
 
 use crate::fast_hash::FastSet as HashSet;
+use crate::syntax::parser::ast::visit::dynamic_receiver;
 use crate::syntax::parser::ast::{Stmt, StmtKind};
 use super::prefix_complex::{collect_arrow_expr_captures, push_arrow_capture};
 
@@ -16,6 +17,9 @@ use super::prefix_complex::{collect_arrow_expr_captures, push_arrow_capture};
 pub(super) fn collect(
     statement: &Stmt, bound: &mut HashSet<String>, seen: &mut HashSet<String>, captures: &mut Vec<String>,
 ) {
+    if let Some(class) = dynamic_receiver(&statement.kind) {
+        collect_arrow_expr_captures(class, bound, seen, captures);
+    }
     match &statement.kind {
         StmtKind::Synthetic(statements) => {
             for statement in statements { collect(statement, bound, seen, captures); }

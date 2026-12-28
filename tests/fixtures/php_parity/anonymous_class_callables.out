@@ -1,0 +1,11 @@
+int(0)
+int(8)
+string(4) "made"
+string(4) "made"
+string(12) "not callable"
+string(12) "not callable"
+int(3)
+string(4) "made"
+string(3) "own"
+string(4) "made"
+string(12) "not callable"

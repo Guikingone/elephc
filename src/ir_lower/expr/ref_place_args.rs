@@ -1785,7 +1785,7 @@ pub(super) fn static_place_type(ctx: &LoweringContext<'_, '_>, expr: &Expr) -> O
         }
         ExprKind::PropertyAccess { object, property } => {
             let class_name = place_object_class_name(ctx, object)?;
-            let class_info = ctx.classes.get(class_name.as_str())?;
+            let class_info = crate::ir_lower::stmt::scoped_receiver_class(ctx, class_name.as_str(), property)?;
             if let Some((_, (_, property_ty))) = class_info.visible_property(property) {
                 return Some(normalize_value_php_type(property_ty.clone()));
             }
