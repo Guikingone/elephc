@@ -274,16 +274,7 @@ fn lower_new_object_resolved(
     }
     // php-src allocates the object before evaluating the arguments, so `new A(new B())` numbers
     // A `#1`: reserve A's handle now when an argument may allocate one first.
-    let reserved_handle = args.iter().any(arg_may_allocate_object).then(|| {
-        ctx.emit_value(
-            Op::ObjectHandleReserve,
-            Vec::new(),
-            None,
-            PhpType::Int,
-            Op::ObjectHandleReserve.default_effects(),
-            Some(expr.span),
-        )
-    });
+    let reserved_handle = reserve_object_handle(ctx, args, expr.span);
     let php_type = PhpType::Object(class_name.as_str().to_string());
     let result_staging = prepublish_user_call_result(
         ctx,
@@ -347,15 +338,7 @@ fn lower_new_object_resolved(
         expr.span,
     );
     ctx.invalidate_callable_ref_argument_locals(sig.as_ref(), &operands);
-    if let Some(handle) = &reserved_handle {
-        ctx.emit_void(
-            Op::ObjectHandlePend,
-            vec![handle.value],
-            None,
-            Op::ObjectHandlePend.default_effects(),
-            Some(expr.span),
-        );
-    }
+    pend_object_handle(ctx, reserved_handle, expr.span);
     // A class with no constructor anywhere in its chain takes no constructor operands: php
     // evaluates the arguments for their effects and discards them (`new A(f())`), which the
     // lowering above already did, and the release below retires them.
@@ -371,15 +354,7 @@ fn lower_new_object_resolved(
     // The rooted operands are released below, once, by `release_owned_call_arg_temporaries_with_roots`.
     let object =
         emit_object_new_value(ctx, class_name.as_str(), constructor_operands, php_type, expr.span);
-    if reserved_handle.is_some() {
-        ctx.emit_void(
-            Op::ObjectHandleUnpend,
-            Vec::new(),
-            None,
-            Op::ObjectHandleUnpend.default_effects(),
-            Some(expr.span),
-        );
-    }
+    unpend_object_handle(ctx, reserved_handle, expr.span);
     stage_call_result(ctx, result_staging.as_ref(), object, expr.span);
     super::enum_argument_guards::drain_reference_property_guards(
         ctx,
@@ -405,6 +380,50 @@ fn lower_new_object_resolved(
     take_prepublished_call_result(ctx, result_staging, object, expr.span)
 }
 
+/// Reserves the handle of the object a `new` is about to build, when one of its arguments may
+/// allocate an object first; `None` when no argument can.
+fn reserve_object_handle(
+    ctx: &mut LoweringContext<'_, '_>,
+    args: &[Expr],
+    span: Span,
+) -> Option<LoweredValue> {
+    args.iter().any(arg_may_allocate_object).then(|| {
+        ctx.emit_value(
+            Op::ObjectHandleReserve,
+            Vec::new(),
+            None,
+            PhpType::Int,
+            Op::ObjectHandleReserve.default_effects(),
+            Some(span),
+        )
+    })
+}
+
+/// Marks a reserved handle as the one the next allocation takes, once the arguments have run.
+fn pend_object_handle(ctx: &mut LoweringContext<'_, '_>, reserved: Option<LoweredValue>, span: Span) {
+    if let Some(handle) = reserved {
+        ctx.emit_void(
+            Op::ObjectHandlePend,
+            vec![handle.value],
+            None,
+            Op::ObjectHandlePend.default_effects(),
+            Some(span),
+        );
+    }
+}
+
+/// Gives back a pending handle that no allocation took (a construction that threw).
+fn unpend_object_handle(ctx: &mut LoweringContext<'_, '_>, reserved: Option<LoweredValue>, span: Span) {
+    if reserved.is_some() {
+        ctx.emit_void(
+            Op::ObjectHandleUnpend,
+            Vec::new(),
+            None,
+            Op::ObjectHandleUnpend.default_effects(),
+            Some(span),
+        );
+    }
+}
 
 /// Whether evaluating a constructor argument may allocate an object: anything but a literal,
 /// a variable or a constant read (a call, a `new`, a closure, an operator over those...).
@@ -428,7 +447,6 @@ fn arg_may_allocate_object(arg: &Expr) -> bool {
         _ => true,
     }
 }
-
 
 /// Rewrites `new IteratorIterator($x)` so an interpreter-declared aggregate is unwrapped by the
 /// interpreter.
@@ -1137,6 +1155,8 @@ fn lower_new_dynamic_generic_mode(
     let reference_modes = force_container
         .then(|| query_constructor_reference_modes(ctx, name_value, args))
         .flatten();
+    // As for a class the source names: php allocates the object before its arguments run.
+    let reserved_handle = reserve_object_handle(ctx, args, expr.span);
     let mut selection_aliases = Vec::new();
     let uses_runtime_arg_container = spread_or_named || positional_container;
     let result_staging = if uses_runtime_arg_container { None } else {
@@ -1183,6 +1203,7 @@ fn lower_new_dynamic_generic_mode(
     } else {
         uses_runtime_arg_container.then_some(Immediate::Bool(true))
     };
+    pend_object_handle(ctx, reserved_handle, expr.span);
     let result = with_selection_write_backs(ctx, &selection_aliases, expr.span, |ctx| {
         ctx.emit_value(
             Op::DynamicObjectNewMixed,
@@ -1193,6 +1214,7 @@ fn lower_new_dynamic_generic_mode(
             Some(expr.span),
         )
     });
+    unpend_object_handle(ctx, reserved_handle, expr.span);
     stage_call_result(ctx, result_staging.as_ref(), result, expr.span);
     if let Some((arg_container, true)) = arg_container {
         let guard_result = ctx.value_is_owning_temporary(result);

@@ -157,7 +157,12 @@ pub(in crate::ir_lower) fn coerce_property_assign_value(
         && ctx.builder.value_php_type(value.value).codegen_repr() == PhpType::Mixed
     {
         let effects = Op::mixed_unbox_effects(&target);
-        return ctx.emit_owned_value(
+        // As in `coerce_typed_assign_value`: the extraction retains the closure for itself, so a
+        // temporary box is pinned over the throwing window and released after it. A readonly
+        // write boxes its value first, and an unreleased box kept the closure and everything it
+        // captured alive for good.
+        let pins = crate::ir_lower::expr::pin_in_flight_owners(ctx, &[value.value], span);
+        let extracted = ctx.emit_owned_value(
             Op::MixedUnbox,
             vec![value.value],
             Some(Immediate::I64(10)),
@@ -165,6 +170,9 @@ pub(in crate::ir_lower) fn coerce_property_assign_value(
             effects,
             Some(span),
         );
+        crate::ir_lower::expr::unpin_in_flight_owners(ctx, pins, span);
+        crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+        return extracted;
     }
     // Weak mode converts a scalar of another kind on the VALUE ("7" into `int` converts, "abc"
     // raises the catchable TypeError, an `int|null` source raises on its null): the boxed value

@@ -356,6 +356,7 @@ pub(super) fn emit_web_reset(emitter: &mut Emitter, module: &Module, data: &Data
     // hazard, because the per-request local cleanup can release a case that
     // reached a top-level local.
     super::enum_singletons::emit_enum_slot_resets(emitter, module);
+    super::class_enum_init::emit_flag_resets(emitter, module);
 
     // A shutdown function registered after the request's run (by a destructor) never runs, as in
     // php-src; drop its owners while their destructors can still run, and rearm the queue.

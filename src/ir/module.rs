@@ -273,6 +273,12 @@ pub struct Module {
     /// precisely whether that has happened yet. Each name here gets a request-scoped flag that
     /// starts clear and is raised by the first probe that allows autoloading.
     pub deferred_class_loads: std::collections::BTreeSet<String>,
+    /// The enum cases initializing a class creates, by class id: ancestors first, then the ones
+    /// its constants and property defaults evaluate. Classes that create none have no entry.
+    pub class_enum_cases: std::collections::BTreeMap<u64, Vec<(String, String)>>,
+    /// Backed enums a constant, property default or parameter default names: php creates such a
+    /// case alone, so their cases do not all exist as soon as one does.
+    pub partially_created_enums: std::collections::BTreeSet<String>,
     /// Public function names whose implementation is selected during execution.
     pub(crate) runtime_bound_functions: std::sync::Arc<crate::fast_hash::FastSet<String>>,
     /// Lowercase bare names of functions and methods whose by-reference parameter a closure
@@ -764,6 +770,8 @@ impl Module {
             no_interpreter: false,
             compiled_includes: None,
             deferred_class_loads: Default::default(),
+            class_enum_cases: Default::default(),
+            partially_created_enums: Default::default(),
             runtime_bound_functions: Default::default(),
             ref_param_escaping_callees: Default::default(),
             runtime_define_names: Default::default(),

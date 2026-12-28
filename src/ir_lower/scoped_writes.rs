@@ -99,6 +99,29 @@ fn tracked_capture(name: &str, ty: &PhpType) -> bool {
         && !matches!(ty.codegen_repr(), PhpType::Buffer(_) | PhpType::Pointer(_) | PhpType::Packed(_))
 }
 
+/// Consumes the resolver's temporary for an include's value: written once and read once, it must
+/// not keep that value alive after the read. `true === (require 'x.php')` drops the returned
+/// object at the comparison in php; the temporary held it (and its number) until the script ended.
+pub(super) fn take_include_value(ctx: &mut LoweringContext<'_, '_>, name: &str, span: Span) -> Option<LoweredValue> {
+    let include_value = name.starts_with("__elephc_inc_") || name.starts_with("__elephc_incx_");
+    if !include_value || !crate::names::is_generated_local_name(name) || !ctx.has_local_slot(name) {
+        return None;
+    }
+    let ty = ctx.local_type(name);
+    if !Ownership::php_type_needs_lifetime_tracking(&ty)
+        || matches!(ty.codegen_repr(), PhpType::Buffer(_) | PhpType::Pointer(_) | PhpType::Packed(_)) {
+        return None;
+    }
+    let value = ctx.load_local(name, Some(span));
+    ctx.builder.set_value_ownership(value.value, Ownership::Borrowed);
+    let owned = super::ownership::acquire_if_refcounted(ctx, value, Some(span));
+    ctx.builder.set_value_ownership(owned.value, Ownership::Owned);
+    let slot = ctx.local_slots[name];
+    ctx.emit_void(Op::ReleaseLocalSlot, vec![], Some(Immediate::LocalSlot(slot)),
+        Op::ReleaseLocalSlot.default_effects(), Some(span));
+    Some(owned)
+}
+
 /// Consumes a one-use captured operand like its original inline temporary.
 pub(super) fn take_value(ctx: &mut LoweringContext<'_, '_>, name: &str, span: Span) -> Option<LoweredValue> {
     if !scoped_name(name) { return None; }

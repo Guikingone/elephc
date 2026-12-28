@@ -631,7 +631,9 @@ fn emit_planned_new_candidate_test(
     // The checker resolved no constructor for this site, so it recorded no argument to check: the
     // arm decides from the value types against the constructor it selected.
     ctx.scalar_guards_unrecorded = true;
-    let object = lower_new_object(ctx, &class, branch_args, branches.expr);
+    let object = super::scalar_param_guards::with_arguments_bound_at_run_time(ctx, branch_args, |ctx| {
+        lower_new_object(ctx, &class, branch_args, branches.expr)
+    });
     ctx.scalar_guards_unrecorded = false;
     store_value_into_temp(
         ctx,

@@ -228,6 +228,8 @@ impl Checker {
                 | "Property access requires an object or typed pointer"
         ) || message.starts_with("Undefined property: ")
             || (message.starts_with("Cannot call $") && message.contains("not a callable"))
+            // `($o->getClosure())()` over an untyped getter: the first pass reads its placeholder.
+            || message == "Cannot call expression — not a callable (got int)"
             // Spelled as the diagnostic reads, which is PHP's own vocabulary: this branch of the
             // checker renders types with `Display` (`callable`, `null`) rather than `Debug`
             // (`Callable`, `Void`). Matching a rendered message is a coupling, so it is worth

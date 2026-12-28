@@ -1412,3 +1412,62 @@ fn test_php_parity_file_put_contents_values() {
         include_str!("../../fixtures/php_parity/file_put_contents_values.out"),
     );
 }
+
+/// `ReflectionClass::newInstance()` and `new $class()` check the constructor's declared types: a
+/// value of another type converts or is refused, and never reaches the parameter as raw bits.
+#[test]
+fn test_php_parity_constructor_argument_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/constructor_argument_types.php"),
+        include_str!("../../fixtures/php_parity/constructor_argument_types.out"),
+    );
+}
+
+/// A Closure is an object: freeing it gives its handle back, last freed first, so the numbers
+/// `spl_object_id()` and `var_dump()` show afterwards are php's.
+#[test]
+fn test_php_parity_closure_object_handles() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/closure_object_handles.php"),
+        include_str!("../../fixtures/php_parity/closure_object_handles.out"),
+    );
+}
+
+/// php creates an enum case when an initializer that names it is first evaluated, and all the
+/// cases of a backed enum when an ordinary expression reads one: the numbers of the objects made
+/// afterwards depend on it.
+#[test]
+fn test_php_parity_enum_case_creation() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/enum_case_creation.php"),
+        include_str!("../../fixtures/php_parity/enum_case_creation.out"),
+    );
+}
+
+/// A closure kept by a readonly promoted property is freed with its object: the box a readonly
+/// write makes of its value used to keep it, and what it captured, for good.
+#[test]
+fn test_php_parity_readonly_closure_release() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/readonly_closure_release.php"),
+        include_str!("../../fixtures/php_parity/readonly_closure_release.out"),
+    );
+}
+
+/// The value of an include used inside an expression is freed when the expression drops it, not
+/// when the script ends.
+#[test]
+fn test_included_object_is_released_after_the_expression() {
+    let main = r#"<?php
+class LL { public $a = 0; function me() { return $this; } }
+function id() { return spl_object_id(new stdClass); }
+echo id();
+if (true === (require __DIR__.'/inc.php') || empty($argv)) echo "x"; echo id();
+$z = true === (require __DIR__.'/inc.php'); echo id();
+if (!(require __DIR__.'/inc.php')) echo "x"; echo id();
+(require __DIR__.'/inc.php')->me(); echo id();
+$kept = $argc > 0 ? (require __DIR__.'/inc.php') : null; echo id(), $kept->a;
+"#;
+    let out = compile_and_run_files(&[("main.php", main), ("inc.php", "<?php return new LL;")], "main.php");
+    assert_eq!(out, "1111120");
+}

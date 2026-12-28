@@ -618,6 +618,7 @@ pub(super) fn emit_module(
     // method or closure may call, so they must exist in every emit kind — including
     // `Emit::Cdylib`, which returns before the main function is emitted.
     super::enum_singletons::emit_enum_case_materializers(emitter, module, data);
+    super::class_enum_init::emit_routines(emitter, module, data);
     // Every body drains its own typed-property guard requests; anything raised outside a body
     // (a wrapper, a materializer) is emitted here, and a copy a worker already holds is dropped.
     {

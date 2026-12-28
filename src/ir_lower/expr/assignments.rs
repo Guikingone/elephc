@@ -20,7 +20,16 @@ pub(super) fn lower_assignment_expr(
     expr: &Expr,
 ) -> LoweredValue {
     if !matches!(target.kind, ExprKind::PropertyAccess { .. } | ExprKind::DynamicPropertyAccess { .. }) {
-        return lower_assignment_expr_marked(ctx, target, value, result_target, prelude, conditional_value_temp, expr);
+        let result = lower_assignment_expr_marked(ctx, target, value, result_target, prelude, conditional_value_temp, expr);
+        // An include inside an expression is an assignment to a temporary only this result reads.
+        if let ExprKind::Variable(name) = &target.kind {
+            if !ctx.builder.insertion_block_is_terminated() {
+                if let Some(taken) = crate::ir_lower::scoped_writes::take_include_value(ctx, name, expr.span) {
+                    return taken;
+                }
+            }
+        }
+        return result;
     }
     let previous = ctx.compound_self_read.replace(target.clone());
     let result = lower_assignment_expr_marked(ctx, target, value, result_target, prelude, conditional_value_temp, expr);

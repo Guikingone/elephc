@@ -143,7 +143,29 @@ pub(super) fn lower_reflection_class_new_instance(
     let class_name_pins = pin_in_flight_owners(ctx, &[class_name.value], expr.span);
     let reference_property_guard_mark = ctx.reference_property_guards.len();
     begin_call_argument_evaluation(ctx);
-    let mut arg_values = lower_args_with_signature(ctx, constructor_sig.as_ref(), &args);
+    // A class known here has its constructor's declared types checked argument by argument. The
+    // checker never compared them, and php names no call site in the error.
+    let reflected_class = object_expr.and_then(|object| reflection_class_reflected_class(ctx, object));
+    let mut arg_values = match reflected_class {
+        Some(class) => super::scalar_param_guards::with_forwarded_arguments(
+            ctx,
+            &args,
+            expr.span,
+            |ctx| {
+                let label =
+                    super::scalar_param_guards::method_guard_description(ctx, &class, "__construct", false);
+                let outer_description = ctx.call_description.replace(label);
+                let outer_call_site = ctx.call_site_span.replace(expr.span);
+                let outer_binding = ctx.exact_binding_call_site.replace(expr.span);
+                let values = lower_args_with_signature(ctx, constructor_sig.as_ref(), &args);
+                ctx.call_description = outer_description;
+                ctx.call_site_span = outer_call_site;
+                ctx.exact_binding_call_site = outer_binding;
+                values
+            },
+        ),
+        None => lower_args_with_signature(ctx, constructor_sig.as_ref(), &args),
+    };
     let evaluation_intermediates = finish_call_argument_evaluation(ctx, &mut arg_values);
     let roots = root_user_call_operands(
         ctx,
@@ -289,12 +311,19 @@ pub(super) fn lower_reflection_class_new_instance_args(
             }
             let constructor = Expr::new(
                 ExprKind::NewObject {
-                    class_name,
-                    args: forwarded_args,
+                    class_name: class_name.clone(),
+                    args: forwarded_args.clone(),
                 },
                 expr.span,
             );
-            return lower_expr(ctx, &constructor);
+            // Not `lower_expr`: it evaluates a forwarded argument in the file's own mode, while the
+            // construction itself binds from an internal frame.
+            return super::scalar_param_guards::with_forwarded_arguments(
+                ctx,
+                &forwarded_args,
+                expr.span,
+                |ctx| lower_new_object(ctx, &class_name, &forwarded_args, &constructor),
+            );
         }
     }
     lower_reflection_class_new_instance(ctx, object_expr, object, &forwarded_args, expr)

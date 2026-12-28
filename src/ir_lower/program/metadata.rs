@@ -83,6 +83,25 @@ pub(super) fn populate_metadata(module: &mut Module, program: &Program, check_re
         }
     }
     module.enum_infos = check_result.enums.clone();
+    let tables = crate::ir_lower::initializer_reads::ConstantTables {
+        classes: &check_result.classes,
+        interfaces: &check_result.interfaces,
+    };
+    module.class_enum_cases = check_result
+        .classes
+        .iter()
+        .map(|(name, class)| {
+            let cases = crate::ir_lower::class_enum_reads::initialization_enum_cases(tables, &check_result.enums, name);
+            (class.class_id, cases)
+        })
+        .filter(|(_, cases)| !cases.is_empty())
+        .collect();
+    module.partially_created_enums = crate::ir_lower::class_enum_reads::InitializerCaseReads::collect(
+        tables,
+        &check_result.enums,
+        &check_result.functions,
+    )
+    .enums;
     module.extern_class_infos = check_result.extern_classes.clone();
     module.packed_class_infos = check_result.packed_classes.clone();
     module.packed_layouts.names = sorted_keys(&check_result.packed_classes);

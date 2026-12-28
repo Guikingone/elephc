@@ -482,11 +482,19 @@ pub(crate) fn visit_constant_reads(expr: &Expr, visit: &mut dyn FnMut(&Expr)) {
 }
 
 /// Class and interface tables a dynamic-call default is resolved against.
+#[derive(Clone, Copy)]
 pub(crate) struct ConstantTables<'a> {
     /// Classes by name.
     pub(crate) classes: &'a crate::fast_hash::FastMap<String, crate::types::ClassInfo>,
     /// Interfaces by name.
     pub(crate) interfaces: &'a crate::fast_hash::FastMap<String, crate::types::InterfaceInfo>,
+}
+
+impl<'a> ConstantTables<'a> {
+    /// Borrows the tables of a lowering context.
+    fn of(ctx: &'a LoweringContext<'_, '_>) -> Self {
+        Self { classes: ctx.classes, interfaces: ctx.interfaces }
+    }
 }
 
 /// Reports whether a default evaluated in `scope` (the class `self::` names, if any) reads a
@@ -547,7 +555,7 @@ fn reaches_deprecated_read(
 /// Finds `receiver::name` the way PHP resolves it: the class and its parents first, then the
 /// interfaces they implement and those interfaces' parents, or the receiver itself when it is
 /// an interface. Returns the declaring class-like and the initializer.
-fn lookup_constant_value(
+pub(crate) fn lookup_constant_value(
     tables: &ConstantTables<'_>,
     receiver: &str,
     name: &str,
@@ -618,8 +626,8 @@ struct PropertySlot<'a> {
 /// Returns the properties `class_name` declares itself, in php-src's initialization order:
 /// its own declarations in source order, then the trait imports. Compiler-built classes have
 /// no recorded order and keep their slot order.
-fn own_property_names<'a>(ctx: &'a LoweringContext<'_, '_>, class_name: &str) -> Vec<&'a str> {
-    let Some(class) = ctx.classes.get(class_name) else {
+fn own_property_names<'a>(tables: ConstantTables<'a>, class_name: &str) -> Vec<&'a str> {
+    let Some(class) = tables.classes.get(class_name) else {
         return Vec::new();
     };
     if !class.property_initialization_order.is_empty() {
@@ -638,18 +646,18 @@ fn own_property_names<'a>(ctx: &'a LoweringContext<'_, '_>, class_name: &str) ->
 /// property this class declares appended in initialization order. Each slot keeps the class
 /// that declared it.
 fn flattened_instance_slots<'a>(
-    ctx: &'a LoweringContext<'_, '_>,
+    tables: ConstantTables<'a>,
     class_name: &str,
 ) -> Vec<PropertySlot<'a>> {
-    let Some(class) = ctx.classes.get(class_name) else {
+    let Some(class) = tables.classes.get(class_name) else {
         return Vec::new();
     };
     let mut slots = class
         .parent
         .as_deref()
-        .map(|parent| flattened_instance_slots(ctx, parent.trim_start_matches('\\')))
+        .map(|parent| flattened_instance_slots(tables, parent.trim_start_matches('\\')))
         .unwrap_or_default();
-    for name in own_property_names(ctx, class_name) {
+    for name in own_property_names(tables, class_name) {
         let declares = class
             .property_declaring_classes
             .get(name)
@@ -682,11 +690,11 @@ fn flattened_instance_slots<'a>(
 }
 
 /// Returns the static properties `class_name` declares itself, in initialization order.
-fn own_static_slots<'a>(ctx: &'a LoweringContext<'_, '_>, class_name: &str) -> Vec<PropertySlot<'a>> {
-    let Some(class) = ctx.classes.get(class_name) else {
+fn own_static_slots<'a>(tables: ConstantTables<'a>, class_name: &str) -> Vec<PropertySlot<'a>> {
+    let Some(class) = tables.classes.get(class_name) else {
         return Vec::new();
     };
-    own_property_names(ctx, class_name)
+    own_property_names(tables, class_name)
         .into_iter()
         .filter_map(|name| {
             let declares = class
@@ -716,9 +724,17 @@ pub(crate) fn class_own_initialization_defaults(
     ctx: &LoweringContext<'_, '_>,
     class_name: &str,
 ) -> Vec<InitializationDefault> {
+    own_initialization_defaults(ConstantTables::of(ctx), class_name)
+}
+
+/// [`class_own_initialization_defaults`] over bare tables, for callers without a lowering context.
+pub(crate) fn own_initialization_defaults(
+    tables: ConstantTables<'_>,
+    class_name: &str,
+) -> Vec<InitializationDefault> {
     let class_name = class_name.trim_start_matches('\\');
-    let instance = flattened_instance_slots(ctx, class_name).into_iter().map(|slot| (slot, false));
-    let statics = own_static_slots(ctx, class_name).into_iter().map(|slot| (slot, true));
+    let instance = flattened_instance_slots(tables, class_name).into_iter().map(|slot| (slot, false));
+    let statics = own_static_slots(tables, class_name).into_iter().map(|slot| (slot, true));
     instance
         .chain(statics)
         .filter_map(|(slot, is_static)| {
@@ -770,7 +786,7 @@ fn visible_static_slots<'a>(ctx: &'a LoweringContext<'_, '_>, class_name: &str) 
     chain.reverse();
     let mut slots: Vec<PropertySlot<'a>> = Vec::new();
     for owner in &chain {
-        for slot in own_static_slots(ctx, owner) {
+        for slot in own_static_slots(ConstantTables::of(ctx), owner) {
             if slots.iter().any(|seen| seen.name == slot.name)
                 || (slot.private && !owner.eq_ignore_ascii_case(class_name))
             {
@@ -892,43 +908,48 @@ pub(crate) fn constant_table_reports(ctx: &LoweringContext<'_, '_>, class_name: 
 /// parent's whole table, then each implemented interface's table (its own constants, then its
 /// parents'). A name appears once, at its first position.
 pub(crate) fn class_constant_table(ctx: &LoweringContext<'_, '_>, class_name: &str) -> Vec<(String, String)> {
+    constant_table(ConstantTables::of(ctx), class_name)
+}
+
+/// [`class_constant_table`] over bare tables, for callers without a lowering context.
+pub(crate) fn constant_table(tables: ConstantTables<'_>, class_name: &str) -> Vec<(String, String)> {
     let mut table = Vec::new();
-    push_class_constant_table(ctx, class_name.trim_start_matches('\\'), &mut table, 0);
+    push_class_constant_table(tables, class_name.trim_start_matches('\\'), &mut table, 0);
     table
 }
 
 /// Recursive body of [`class_constant_table`]; `depth` bounds a malformed parent cycle.
 fn push_class_constant_table(
-    ctx: &LoweringContext<'_, '_>,
+    tables: ConstantTables<'_>,
     class_name: &str,
     table: &mut Vec<(String, String)>,
     depth: usize,
 ) {
-    let Some(class) = ctx.classes.get(class_name) else {
-        push_interface_constant_table(ctx, class_name, table);
+    let Some(class) = tables.classes.get(class_name) else {
+        push_interface_constant_table(tables, class_name, table);
         return;
     };
-    if depth > ctx.classes.len() {
+    if depth > tables.classes.len() {
         return;
     }
     for name in declared_then_remaining(&class.constant_order, class.constants.keys()) {
         push_constant_entry(table, class_name, name);
     }
     if let Some(parent) = class.parent.as_deref() {
-        push_class_constant_table(ctx, parent.trim_start_matches('\\'), table, depth + 1);
+        push_class_constant_table(tables, parent.trim_start_matches('\\'), table, depth + 1);
     }
     for interface in &class.interfaces {
-        push_interface_constant_table(ctx, interface, table);
+        push_interface_constant_table(tables, interface, table);
     }
 }
 
 /// Appends an interface's constant table: its own constants, then its parents'.
 fn push_interface_constant_table(
-    ctx: &LoweringContext<'_, '_>,
+    tables: ConstantTables<'_>,
     interface_name: &str,
     table: &mut Vec<(String, String)>,
 ) {
-    let Some(interface) = ctx.interfaces.get(interface_name) else { return };
+    let Some(interface) = tables.interfaces.get(interface_name) else { return };
     for name in declared_then_remaining(&interface.constant_order, interface.constants.keys()) {
         let owner = interface.constant_declaring_interfaces.get(name).map(String::as_str).unwrap_or(interface_name);
         push_constant_entry(table, owner, name);
@@ -1352,17 +1373,22 @@ fn substitute_constants(
 }
 
 /// Bound on following class constants that read other class constants.
-const MAX_CONSTANT_FOLLOW_DEPTH: usize = 16;
+pub(crate) const MAX_CONSTANT_FOLLOW_DEPTH: usize = 16;
 
 /// Returns `class_name` and its ancestors in the order php-src initializes them: root first.
 pub(crate) fn class_initialization_chain(ctx: &LoweringContext<'_, '_>, class_name: &str) -> Vec<String> {
+    initialization_chain(ConstantTables::of(ctx), class_name)
+}
+
+/// [`class_initialization_chain`] over bare tables, for callers without a lowering context.
+pub(crate) fn initialization_chain(tables: ConstantTables<'_>, class_name: &str) -> Vec<String> {
     let mut chain = Vec::new();
     let mut current = Some(class_name.trim_start_matches('\\').to_string());
     while let Some(name) = current {
         if chain.contains(&name) {
             break;
         }
-        current = ctx.classes.get(&name).and_then(|class| class.parent.clone());
+        current = tables.classes.get(&name).and_then(|class| class.parent.clone());
         chain.push(name);
     }
     chain.reverse();

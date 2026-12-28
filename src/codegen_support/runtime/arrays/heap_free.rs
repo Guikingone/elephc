@@ -88,6 +88,8 @@ pub fn emit_heap_free(emitter: &mut Emitter, eval_bridge: bool, mbstring: bool) 
     emitter.instruction("cmp w12, #4");                                         // plain object instances own a PHP handle
     emitter.instruction("b.eq __rt_heap_free_object_handle_probe");             // probe the handle table for kind 4
     emitter.instruction("cmp w12, #6");                                         // throwable objects own one too (issue #448)
+    emitter.instruction("b.eq __rt_heap_free_object_handle_probe");             // probe the handle table for kind 6
+    emitter.instruction("cmp w12, #9");                                         // a Closure is an object: its descriptor owns a handle
     emitter.instruction("b.ne __rt_heap_free_object_handle_done");              // every other kind has no handle to release
     emitter.label("__rt_heap_free_object_handle_probe");
     emitter.instruction("sub x10, x0, x16");                                    // derive this validated payload's heap-relative byte offset
@@ -387,6 +389,8 @@ fn emit_heap_free_fast_path_aarch64(emitter: &mut Emitter, mbstring: bool) {
     emitter.instruction("cmp w13, #4");                                         // plain objects own a PHP handle
     emitter.instruction("b.eq __rt_heap_free_fast_object");                     // probe the handle side table
     emitter.instruction("cmp w13, #6");                                         // throwables own a handle too
+    emitter.instruction("b.eq __rt_heap_free_fast_object");                     // probe the handle side table for them
+    emitter.instruction("cmp w13, #9");                                         // so does a Closure's callable descriptor
     emitter.instruction("b.ne __rt_heap_free_fast_kind_done");                  // every other kind has no handle to release
     emitter.label("__rt_heap_free_fast_object");
     emitter.instruction("sub x10, x0, x16");                                    // payload offset from the heap base
@@ -482,6 +486,8 @@ fn emit_heap_free_fast_path_x86_64(emitter: &mut Emitter, mbstring: bool) {
     emitter.instruction("cmp r10b, 4");                                         // plain objects own a PHP handle
     emitter.instruction("je __rt_heap_free_fast_object");                       // probe the handle side table
     emitter.instruction("cmp r10b, 6");                                         // throwables own a handle too
+    emitter.instruction("je __rt_heap_free_fast_object");                       // probe the handle side table for them
+    emitter.instruction("cmp r10b, 9");                                         // so does a Closure's callable descriptor
     emitter.instruction("jne __rt_heap_free_fast_kind_done");                   // every other kind has no handle to release
     emitter.label("__rt_heap_free_fast_object");
     emitter.instruction("mov rdx, rax");                                        // copy the payload before deriving its heap granule
@@ -608,6 +614,8 @@ fn emit_heap_free_linux_x86_64(emitter: &mut Emitter, eval_bridge: bool, mbstrin
     emitter.instruction("cmp r10d, 4");                                         // plain object instances own a PHP handle
     emitter.instruction("je __rt_heap_free_object_handle_probe");               // probe the handle table for kind 4
     emitter.instruction("cmp r10d, 6");                                         // throwable objects own one too (issue #448)
+    emitter.instruction("je __rt_heap_free_object_handle_probe");               // probe the handle table for kind 6
+    emitter.instruction("cmp r10d, 9");                                         // a Closure is an object: its descriptor owns a handle
     emitter.instruction("jne __rt_heap_free_object_handle_done");               // every other kind has no handle to release
     emitter.label("__rt_heap_free_object_handle_probe");
     emitter.instruction("mov r11, rax");                                        // copy the validated payload before deriving its heap granule
@@ -916,6 +924,25 @@ mod tests {
             let skip = output.find("__rt_heap_free_object_handle_done:").unwrap();
             let call = output.find("__rt_object_handle_release").unwrap();
             assert!(probe < call && call < skip, "{name}");
+        }
+    }
+
+    /// A callable descriptor (kind 9) is probed on both paths: a Closure is an object, and its
+    /// handle goes back to the pool when it is freed.
+    #[test]
+    fn heap_free_probes_the_handle_of_a_callable_descriptor() {
+        for (name, fast, slow) in [
+            ("macos-aarch64", "cmp w13, #9", "cmp w12, #9"),
+            ("ios-arm64", "cmp w13, #9", "cmp w12, #9"),
+            ("ios-sim-arm64", "cmp w13, #9", "cmp w12, #9"),
+            ("linux-aarch64", "cmp w13, #9", "cmp w12, #9"),
+            ("linux-x86_64", "cmp r10b, 9", "cmp r10d, 9"),
+        ] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            emit_heap_free(&mut emitter, false, false);
+            let output = emitter.output();
+            assert!(output.contains(fast), "{name}: fast path");
+            assert!(output.contains(slow), "{name}: full path");
         }
     }
 

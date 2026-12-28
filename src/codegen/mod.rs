@@ -32,6 +32,7 @@ pub(crate) mod context;
 pub(crate) use context::NUMERIC_FALLBACK_QUERIES;
 #[cfg(test)]
 pub(crate) use context::LOCAL_STORE_SCANNED_INSTRUCTIONS;
+mod class_enum_init;
 mod enum_singletons;
 mod eval_boxed_callable_helper;
 mod eval_callable_helpers;

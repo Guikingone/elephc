@@ -46,6 +46,7 @@ pub(crate) fn emit_initialization_deprecations(
             emit_class_statement_deprecations(ctx, class_name, trigger);
         });
     }
+    emit_enum_case_creation(ctx, class_name, trigger);
     for owner in reads::class_initialization_chain(ctx, class_name) {
         if !class_initialization_reports(ctx, &owner) {
             continue;
@@ -66,6 +67,23 @@ pub(crate) fn emit_initialization_deprecations(
             }
         });
     }
+}
+
+/// Creates the enum cases initializing `class_name` creates (see `class_enum_reads`), before the
+/// object that triggers it exists, so every later object has php's number.
+fn emit_enum_case_creation(ctx: &mut LoweringContext<'_, '_>, class_name: &str, trigger: Span) {
+    let Some(class) = ctx.classes.get(class_name) else { return };
+    let class_id = class.class_id;
+    if !super::class_scans::creates_enum_cases(ctx, class_name) {
+        return;
+    }
+    ctx.emit_void(
+        Op::RuntimeCall,
+        Vec::new(),
+        Some(Immediate::RuntimeCall(RuntimeCallTarget::ClassEnumCases { class_id })),
+        Op::RuntimeCall.default_effects(),
+        Some(trigger),
+    );
 }
 
 /// Returns the program-wide flag symbol set when `class_name`'s initialization ran.

@@ -360,6 +360,29 @@ pub(super) fn with_forwarded_arguments<T>(
     call_span: Span,
     lower: impl FnOnce(&mut LoweringContext<'_, '_>) -> T,
 ) -> T {
+    let outer_call = ctx.reflected_invoke_call_span.replace(call_span);
+    // php calls the target from an internal frame, which is never strict; `lower_expr` still
+    // evaluates each argument in the file's own mode.
+    let result = with_arguments_bound_at_run_time(ctx, args, |ctx| {
+        if !crate::source::current_strict_types() {
+            return lower(ctx);
+        }
+        let outer_mode = ctx.caller_argument_strict_types.replace(true);
+        let result = super::static_array_callbacks::with_internal_caller_strictness(ctx, lower);
+        ctx.caller_argument_strict_types = outer_mode;
+        result
+    });
+    ctx.reflected_invoke_call_span = outer_call;
+    result
+}
+
+/// Lowers a call whose `args` the checker never compared with the callee's parameters, because
+/// only the lowering or the run selects that callee: each argument is bound when the call runs.
+pub(super) fn with_arguments_bound_at_run_time<T>(
+    ctx: &mut LoweringContext<'_, '_>,
+    args: &[Expr],
+    lower: impl FnOnce(&mut LoweringContext<'_, '_>) -> T,
+) -> T {
     let spans = args
         .iter()
         .filter_map(|arg| match &arg.kind {
@@ -370,18 +393,7 @@ pub(super) fn with_forwarded_arguments<T>(
         .filter(|span| span.identifies_a_node())
         .collect();
     let outer_spans = std::mem::replace(&mut ctx.forwarded_arg_spans, spans);
-    let outer_call = ctx.reflected_invoke_call_span.replace(call_span);
-    // php calls the target from an internal frame, which is never strict; `lower_expr` still
-    // evaluates each argument in the file's own mode.
-    let result = if crate::source::current_strict_types() {
-        let outer_mode = ctx.caller_argument_strict_types.replace(true);
-        let result = super::static_array_callbacks::with_internal_caller_strictness(ctx, lower);
-        ctx.caller_argument_strict_types = outer_mode;
-        result
-    } else {
-        lower(ctx)
-    };
-    ctx.reflected_invoke_call_span = outer_call;
+    let result = lower(ctx);
     ctx.forwarded_arg_spans = outer_spans;
     result
 }

@@ -33,6 +33,11 @@
 //!   `enum E: int { … } $e = E::B;` creates all three, handing A handle 1. So pure
 //!   enums get one materializer PER CASE and backed enums get ONE materializer for
 //!   the whole enum, which every case of that enum calls.
+//! - EXCEPT INSIDE AN INITIALIZER. A constant value, a property default or a parameter
+//!   default that names `E::B` creates `E::B` alone, backed or not (PHP 8.5.10). The
+//!   enums where that happens (`Module::partially_created_enums`) get both kinds: a
+//!   materializer per case, and one that creates the cases still missing, which
+//!   `RuntimeCallTarget::BackedEnumCases` runs before an ordinary read.
 //! - THE MATERIALIZER PRESERVES EVERY CALLER-SAVED INTEGER REGISTER. Case reads
 //!   happen in the middle of expression lowering, where the surrounding lowering
 //!   may hold values in scratch registers. Saving/restoring x0-x17 (rax/rcx/rdx/
@@ -119,7 +124,37 @@ fn materializer_symbol(module: &Module, enum_name: &str, case_name: &str) -> Opt
         return None;
     }
     module.class_infos.get(enum_name)?;
+    if module.partially_created_enums.contains(enum_name) {
+        return Some(enum_case_init_symbol(enum_name, case_name));
+    }
     Some(materializer_symbol_for(enum_info, enum_name, case_name))
+}
+
+/// Label of the word set once every case of a partially created backed enum exists.
+fn all_cases_flag(class_id: u64) -> String {
+    format!("_enum_all_cases_done_{class_id}")
+}
+
+/// Creates the missing cases of the backed enum `class_id` unless they all exist already.
+pub(super) fn emit_guarded_all_cases(ctx: &mut FunctionContext<'_>, class_id: u64) {
+    let module = ctx.module;
+    let Some(enum_name) = module
+        .partially_created_enums
+        .iter()
+        .find(|name| module.class_infos.get(*name).is_some_and(|class| class.class_id == class_id))
+    else {
+        return;
+    };
+    let Some(first) = module.enum_infos.get(enum_name).and_then(|info| info.cases.first()) else {
+        return;
+    };
+    let done = ctx.next_label("enum_all_cases_done");
+    let result = abi::int_result_reg(ctx.emitter);
+    ctx.data.add_comm(all_cases_flag(class_id), 8);
+    abi::emit_load_symbol_to_reg(ctx.emitter, result, &all_cases_flag(class_id), 0);
+    abi::emit_branch_if_int_result_nonzero(ctx.emitter, &done);
+    abi::emit_call_label(ctx.emitter, &enum_init_all_symbol(enum_name, &first.name));
+    ctx.emitter.label(&done);
 }
 
 /// Emits the guarded lazy read of one enum case singleton into the integer result
@@ -224,7 +259,12 @@ pub(super) fn emit_enum_case_materializers(
         if enum_info.cases.is_empty() {
             continue;
         }
-        if enum_info.backing_type.is_some() {
+        if module.partially_created_enums.contains(enum_name) {
+            for case in &enum_info.cases {
+                emit_pure_case_materializer(emitter, data, enum_name, enum_info, class_info, case);
+            }
+            emit_remaining_cases_materializer(emitter, data, enum_name, enum_info, class_info);
+        } else if enum_info.backing_type.is_some() {
             emit_backed_enum_materializer(emitter, data, enum_name, enum_info, class_info);
         } else {
             for case in &enum_info.cases {
@@ -267,7 +307,33 @@ fn emit_backed_enum_materializer(
     emit_materializer_epilogue(emitter, &done);
 }
 
-/// Emits the single-case materializer for one case of a PURE enum, guarded on its
+/// Emits the whole-enum materializer of a backed enum whose cases may exist one by one: it creates
+/// the missing ones in declaration order and then sets the enum's flag, which guards it.
+fn emit_remaining_cases_materializer(
+    emitter: &mut Emitter,
+    data: &mut DataSection,
+    enum_name: &str,
+    enum_info: &EnumInfo,
+    class_info: &ClassInfo,
+) {
+    let symbol = enum_init_all_symbol(enum_name, &enum_info.cases[0].name);
+    let done = format!("{}_done", symbol);
+    let flag = all_cases_flag(class_info.class_id);
+    data.add_comm(flag.clone(), 8);
+
+    emit_materializer_prologue(emitter, &symbol, &format!("remaining cases of backed enum {}", enum_name));
+    emit_guard_on_slot(emitter, &flag, &done);
+    for case in &enum_info.cases {
+        abi::emit_call_label(emitter, &enum_case_init_symbol(enum_name, &case.name));
+    }
+    let result = abi::int_result_reg(emitter);
+    abi::emit_load_int_immediate(emitter, result, 1);
+    abi::emit_store_reg_to_symbol(emitter, result, &flag, 0);
+    emit_materializer_epilogue(emitter, &done);
+}
+
+/// Emits the single-case materializer for one case of a PURE enum (or of a backed one whose cases
+/// may exist one by one), guarded on its
 /// own slot so repeated reads allocate exactly once.
 fn emit_pure_case_materializer(
     emitter: &mut Emitter,
@@ -302,6 +368,14 @@ fn enum_name_property_offset(class_info: &ClassInfo) -> usize {
         .get("name")
         .copied()
         .unwrap_or_else(|| 8 + class_info.properties.len().saturating_sub(1) * 16)
+}
+
+/// Calls the materializer of one case, which returns at once when the case exists. The call keeps
+/// every integer register.
+pub(super) fn emit_materializer_call(emitter: &mut Emitter, module: &Module, enum_name: &str, case_name: &str) {
+    if let Some(init) = materializer_symbol(module, enum_name, case_name) {
+        abi::emit_call_label(emitter, &init);
+    }
 }
 
 /// Emits a materializer's label, frame and caller-saved integer register saves.
@@ -498,6 +572,11 @@ pub(super) fn emit_enum_slot_resets(emitter: &mut Emitter, module: &Module) {
                 enum_name, case.name
             ));
             abi::emit_store_zero_to_symbol(emitter, &symbol, 0);
+        }
+        if module.partially_created_enums.contains(enum_name) && !enum_info.cases.is_empty() {
+            if let Some(class) = module.class_infos.get(enum_name) {
+                abi::emit_store_zero_to_symbol(emitter, &all_cases_flag(class.class_id), 0);
+            }
         }
     }
 }

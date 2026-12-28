@@ -316,6 +316,8 @@ pub(super) fn lower_scoped_constant(ctx: &mut LoweringContext<'_, '_>, receiver:
                 super::constants::emit_mt_rand_php_deprecation(ctx, span, span);
             }
         }
+        let enum_name = normalized_class_name.to_string();
+        create_backed_enum_cases(ctx, &enum_name, expr.span);
         let key = format!("{}::{}", normalized_class_name, name);
         let data = ctx.intern_string(&key);
         return ctx.emit_owned_value(
@@ -377,6 +379,24 @@ pub(super) fn lower_scoped_constant(ctx: &mut LoweringContext<'_, '_>, receiver:
         Op::ScopedConstantGet.default_effects(),
         Some(expr.span),
     )
+}
+
+/// Creates every case of backed enum `enum_name` before an ordinary expression reads one, as php
+/// does. A read written in an initializer creates the case it names alone, and an enum no
+/// initializer names creates its cases together at the read itself, so neither needs this.
+fn create_backed_enum_cases(ctx: &mut LoweringContext<'_, '_>, enum_name: &str, span: Span) {
+    let reads = crate::ir_lower::class_scans::initializer_case_reads(ctx);
+    if !reads.enums.contains(enum_name) || reads.spans.contains(&span) {
+        return;
+    }
+    let Some(class_id) = ctx.classes.get(enum_name).map(|class| class.class_id) else { return };
+    ctx.emit_void(
+        Op::RuntimeCall,
+        Vec::new(),
+        Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::BackedEnumCases { class_id })),
+        Op::RuntimeCall.default_effects(),
+        Some(span),
+    );
 }
 
 /// Lowers a class constant read through a statically typed object expression.

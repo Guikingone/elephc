@@ -653,6 +653,7 @@ fn lower_expr_inner(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) -> LoweredVa
         ExprKind::Null => lower_null(ctx, expr),
         ExprKind::Variable(name) if name == "GLOBALS" => lower_globals_read(ctx, expr),
         ExprKind::Variable(name) => super::scoped_writes::take_value(ctx, name, expr.span)
+            .or_else(|| super::scoped_writes::take_include_value(ctx, name, expr.span))
             .unwrap_or_else(|| {
                 // A slot created by an earlier store, or one of the names the process entry
                 // point pre-populates, is a real local. A name the checker only learned from

@@ -92,6 +92,12 @@ pub enum RuntimeCallTarget {
     /// `name` (an interned string). With `kept`, only a promoted parameter whose property keeps the
     /// reference counts: a site asks that for a place it can only bind through a temporary cell.
     ConstructorParameterIsByRef { position: u32, name: Option<crate::ir::DataId>, kept: bool },
+    /// Creates, once per run (or request), the enum cases php creates when it initializes the
+    /// class `class_id` (see `Module::class_enum_cases`).
+    ClassEnumCases { class_id: u64 },
+    /// Creates every case of the backed enum `class_id` that does not exist yet, once per run (or
+    /// request): what php does when an ordinary expression reads one of them.
+    BackedEnumCases { class_id: u64 },
     /// Initializes a builtin Throwable constructor without assuming a compact receiver layout.
     ThrowableInitialize,
     /// Appends an exception to the END of another's `previous` chain, as php-src's
@@ -265,6 +271,9 @@ impl RuntimeCallTarget {
                 min_operands: 1,
                 max_operands: Some(1),
             }),
+            RuntimeCallTarget::ClassEnumCases { .. } | RuntimeCallTarget::BackedEnumCases { .. } => Some(RuntimeCallSignature::Fixed {
+                parameters: &[], result: IrType::Void,
+            }),
             RuntimeCallTarget::SplStorageHasAttachedWriteFetch => Some(RuntimeCallSignature::Fixed {
                 parameters: &[IrType::Heap(IrHeapKind::Object)], result: IrType::I64,
         }),
@@ -434,6 +443,8 @@ impl RuntimeCallTarget {
             RuntimeCallTarget::ReferencePropertyCoerce { .. } => "reference.property_coerce",
             RuntimeCallTarget::CallableParameterIsByRef => "callable.parameter_is_by_ref",
             RuntimeCallTarget::ConstructorParameterIsByRef { .. } => "object.constructor_parameter_is_by_ref",
+            RuntimeCallTarget::ClassEnumCases { .. } => "class.enum_cases",
+            RuntimeCallTarget::BackedEnumCases { .. } => "class.backed_enum_cases",
             RuntimeCallTarget::SplStorageHasAttachedWriteFetch => "object.spl_has_attached_write_fetch",
             RuntimeCallTarget::PhpextObjectRelease => "phpext.object_release",
             RuntimeCallTarget::PhpextPublishObjectRoots => "phpext.publish_object_roots",

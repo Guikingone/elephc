@@ -28,6 +28,10 @@ struct ClassScans {
     any_initialization_effect: OnceCell<bool>,
     /// Whether initializing one class itself can raise a deprecation.
     initialization_reports: RefCell<FastMap<String, bool>>,
+    /// Whether initializing one class creates enum cases.
+    creates_enum_cases: RefCell<FastMap<String, bool>>,
+    /// Where initializers name cases of backed enums.
+    initializer_case_reads: OnceCell<Rc<super::class_enum_reads::InitializerCaseReads>>,
     /// Property names whose hook setter method exists on some class, sorted.
     property_hook_setters: OnceCell<Vec<String>>,
     /// Property names some class declares with a set hook.
@@ -203,4 +207,30 @@ pub(super) fn initialization_reports(class_name: &str, compute: impl FnOnce() ->
     let answer = compute();
     scans.initialization_reports.borrow_mut().insert(class_name.to_string(), answer);
     answer
+}
+
+/// Returns whether initializing `class_name` creates enum cases, computed once per program.
+pub(super) fn creates_enum_cases(ctx: &LoweringContext<'_, '_>, class_name: &str) -> bool {
+    let scans = scans();
+    if let Some(answer) = scans.creates_enum_cases.borrow().get(class_name) {
+        return *answer;
+    }
+    let tables = super::initializer_reads::ConstantTables { classes: ctx.classes, interfaces: ctx.interfaces };
+    let answer = !super::class_enum_reads::initialization_enum_cases(tables, ctx.enums, class_name).is_empty();
+    scans.creates_enum_cases.borrow_mut().insert(class_name.to_string(), answer);
+    answer
+}
+
+/// Returns where the program's initializers name cases of backed enums.
+pub(super) fn initializer_case_reads(
+    ctx: &LoweringContext<'_, '_>,
+) -> Rc<super::class_enum_reads::InitializerCaseReads> {
+    scans()
+        .initializer_case_reads
+        .get_or_init(|| {
+            record_walk();
+            let tables = super::initializer_reads::ConstantTables { classes: ctx.classes, interfaces: ctx.interfaces };
+            Rc::new(super::class_enum_reads::InitializerCaseReads::collect(tables, ctx.enums, ctx.functions))
+        })
+        .clone()
 }

@@ -34,6 +34,14 @@ pub(super) fn lower(
             super::builtins::eval::lower_callable_parameter_is_by_ref(ctx, inst),
         RuntimeCallTarget::ConstructorParameterIsByRef { position, name, kept } =>
             super::objects::lower_constructor_parameter_is_by_ref(ctx, inst, position, name, kept),
+        RuntimeCallTarget::ClassEnumCases { class_id } => {
+            crate::codegen::class_enum_init::emit_guarded_call(ctx, class_id);
+            Ok(())
+        }
+        RuntimeCallTarget::BackedEnumCases { class_id } => {
+            crate::codegen::enum_singletons::emit_guarded_all_cases(ctx, class_id);
+            Ok(())
+        }
         RuntimeCallTarget::SplStorageHasAttachedWriteFetch => super::spl_storage_write_fetch::lower(ctx, inst),
         RuntimeCallTarget::PhpextObjectRelease => {
             ctx.load_value_to_result(expect_operand(inst, 0)?)?;

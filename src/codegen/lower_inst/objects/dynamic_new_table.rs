@@ -140,7 +140,8 @@ pub(super) fn build_table(
                     | (u64::from(ctx.module.enum_infos.contains_key(&candidate.class_name)) << 2)
                     | (u64::from(super::super::is_throwable_like_class(ctx, &candidate.class_name)) << 3)
                     | (u64::from(hidden_private) << 4)
-                    | (u64::from(owned_reference) << 5),
+                    | (u64::from(owned_reference) << 5)
+                    | (u64::from(ctx.module.class_enum_cases.contains_key(&candidate.class_id)) << 6),
             ),
             DataWord::U64(constructor_arity_word(ctx, &candidate.class_name)),
         ]);
@@ -537,6 +538,25 @@ pub(super) fn emit_table_tail(
             ctx.emitter.instruction("test r9, 6");                              // abstract (2) or enum (4)?
             ctx.emitter.instruction(&format!("jnz {abstract_label}"));          // refuse
         }
+    }
+    // -- the enum cases initializing the class creates come before the object --
+    if !ctx.module.class_enum_cases.is_empty() {
+        let no_enum_cases = ctx.next_label("dynamic_new_table_no_enum_cases");
+        match target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction(&format!("ldr x9, [{result_reg}, #48]")); // flags
+                ctx.emitter.instruction(&format!("tbz x9, #6, {no_enum_cases}")); // the class creates none
+                ctx.emitter.instruction(&format!("ldr x11, [{result_reg}, #32]")); // class id
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction(&format!("mov r9, QWORD PTR [{result_reg} + 48]")); // flags
+                ctx.emitter.instruction("test r9, 64");                         // does the class create enum cases?
+                ctx.emitter.instruction(&format!("jz {no_enum_cases}"));        // none
+                ctx.emitter.instruction(&format!("mov r11, QWORD PTR [{result_reg} + 32]")); // class id
+            }
+        }
+        crate::codegen::class_enum_init::emit_call_by_class_id(ctx);
+        ctx.emitter.label(&no_enum_cases);
     }
     abi::emit_load_from_address(ctx.emitter, abi::int_arg_reg_name(target, 0), result_reg, 16);
     abi::emit_call_label(ctx.emitter, "__rt_object_new_template");
