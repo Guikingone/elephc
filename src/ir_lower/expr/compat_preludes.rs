@@ -989,13 +989,23 @@ pub(super) fn lower_backend_gap_builtin_shape(
         && (2..=4).contains(&args.len())
         && matches!(
             materialized_expr_type_for_merge(ctx, &args[1]).codegen_repr(),
-            PhpType::Array(_) | PhpType::AssocArray { .. }
+            PhpType::Array(_)
+                | PhpType::AssocArray { .. }
+                | PhpType::Mixed
+                | PhpType::Union(_)
+                | PhpType::Iterable
+                | PhpType::Object(_)
+                | PhpType::Callable
+                | PhpType::Resource(_)
         )
+        && ctx
+            .functions
+            .contains_key(crate::file_put_contents_prelude::FILE_PUT_CONTENTS_VALUE_NAME)
     {
         return Some(lower_function_call(
             ctx,
             &crate::names::Name::unqualified(
-                crate::backend_gap_prelude::FILE_PUT_CONTENTS_ARRAY_NAME,
+                crate::file_put_contents_prelude::FILE_PUT_CONTENTS_VALUE_NAME,
             ),
             args,
             expr,

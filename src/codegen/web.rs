@@ -676,6 +676,11 @@ fn preload_activation_cells(module: &Module, data: &DataSection) -> Option<Vec<S
                     .map(|event| classlike_activation_symbol(event.kind, &event.name))
                     .filter(|cell| data.has_comm(cell)),
             );
+            cells.extend(
+                super::classlike_activation::anonymous_declaration_cells(module)
+                    .into_iter()
+                    .filter(|cell| data.has_comm(cell)),
+            );
             // The ranks a request gives continue after the preload's.
             cells.insert(DECLARED_COUNT_SYMBOL.to_string());
             cells.into_iter().collect()
@@ -757,6 +762,11 @@ fn emit_native_classlike_activation_resets(
             cells.insert(cell);
         }
     }
+    cells.extend(
+        super::classlike_activation::anonymous_declaration_cells(module)
+            .into_iter()
+            .filter(|cell| data.has_comm(cell)),
+    );
     if cells.is_empty() {
         return;
     }

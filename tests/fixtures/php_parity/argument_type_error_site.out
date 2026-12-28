@@ -1,0 +1,32 @@
+L::__invoke(): Argument #3 ($max) must be of type int, string given @6
+L::__invoke(): Argument #3 ($max) must be of type int, string given @6
+L::__invoke(): Argument #3 ($max) must be of type int, string given @6
+L::__invoke(): Argument #3 ($max) must be of type int, string given @6
+f(): Argument #1 ($n) must be of type int, string given @13
+L::__invoke(): Argument #3 ($max) must be of type int, string given, called in FILE on line 30 @6
+L::__invoke(): Argument #3 ($max) must be of type int, string given, called in FILE on line 31 @6
+f(): Argument #1 ($n) must be of type int, string given, called in FILE on line 32 @13
+L::st(): Argument #1 ($x) must be of type int, string given, called in FILE on line 33 @10
+f(): Argument #1 ($n) must be of type int, string given @13
+L::__invoke(): Argument #3 ($max) must be of type int, string given, called in FILE on line 35 @6
+L::__invoke(): Argument #3 ($max) must be of type int, string given, called in FILE on line 36 @6
+f(): Argument #1 ($n) must be of type int, string given, called in FILE on line 37 @13
+M::__construct(): Argument #2 ($size) must be of type int, string given, called in FILE on line 55 @42
+M::__construct(): Argument #2 ($size) must be of type int, string given, called in FILE on line 56 @42
+M::take(): Argument #1 ($first) must be of type int, string given, called in FILE on line 57 @45
+M::take(): Argument #1 ($first) must be of type int, string given, called in FILE on line 58 @45
+M::take(): Argument #3 must be of type int, string given, called in FILE on line 59 @46
+M::take(): Argument #3 must be of type int, string given, called in FILE on line 60 @46
+M::take(): Argument #3 must be of type int, string given, called in FILE on line 61 @46
+M::make(): Argument #2 ($options) must be of type ?array, string given, called in FILE on line 62 @50
+M::make(): Argument #1 ($from) must be of type M, L given, called in FILE on line 63 @49
+M::take(): Argument #3 must be of type int, string given @46
+M::make(): Argument #2 ($options) must be of type ?array, string given @50
+M::take(): Argument #3 must be of type int, string given, called in FILE on line 66 @46
+M::make(): Argument #2 ($options) must be of type ?array, string given, called in FILE on line 67 @50
+{closure:FILE:68}(): Argument #2 ($two) must be of type string, array given, called in FILE on line 72 @70
+{closure:FILE:68}(): Argument #1 ($one) must be of type int, string given, called in FILE on line 73 @69
+{closure:FILE:68}(): Argument #2 ($two) must be of type string, array given @70
+{closure:FILE:68}(): Argument #2 ($two) must be of type string, array given @70
+f(): Argument #1 ($n) must be of type int, string given @13
+{closure:FILE:68}(): Argument #1 ($one) must be of type int, string given @69

@@ -1165,8 +1165,18 @@ fn emit_declared_names(ctx: &mut FunctionContext<'_>, builtin: &str, names: &[St
             kinds.iter().find_map(|kind| {
                 crate::codegen::classlike_activation::activation_cell(ctx.module, *kind, name)
             })
+            .or_else(|| crate::codegen::classlike_activation::anonymous_declaration_cell(ctx.module, name))
         };
-        let (label, length) = ctx.data.add_string(name.as_bytes());
+        // An anonymous class is listed under the name php gives it, which every by-name lookup
+        // takes back (`ClassInfo::owns_php_name`); its compiled name means nothing to a program.
+        let shown = ctx
+            .module
+            .class_infos
+            .get(name.as_str())
+            .filter(|info| info.owns_php_name && crate::parser::is_anonymous_class_name(name))
+            .and_then(|info| info.php_name.clone())
+            .unwrap_or_else(|| name.clone());
+        let (label, length) = ctx.data.add_string(shown.as_bytes());
         words.extend([
             DataWord::Symbol(label),
             DataWord::U64(length as u64),

@@ -1,0 +1,30 @@
+reflection
+i(): Argument #1 ($n) must be of type int, string given
+int(12)
+i(): Argument #1 ($n) must be of type int, array given
+i(): Argument #1 ($n) must be of type int, null given
+i(): Argument #1 ($n) must be of type int, T given
+int(1)
+d(): Argument #1 ($n) must be of type float, string given
+float(1.5)
+d(): Argument #1 ($n) must be of type float, array given
+d(): Argument #1 ($n) must be of type float, T given
+s(): Argument #1 ($n) must be of type string, array given
+string(1) "t"
+string(1) "5"
+s(): Argument #1 ($n) must be of type string, null given
+b(): Argument #1 ($n) must be of type bool, array given
+bool(true)
+ni(): Argument #1 ($n) must be of type ?int, string given
+int(7)
+ar(): Argument #1 ($n) must be of type array, string given
+ar(): Argument #1 ($n) must be of type array, int given
+u(): Argument #1 ($n) must be of type string|int, array given
+int(1)
+o(): Argument #1 ($n) must be of type DateTimeInterface, string given
+o(): Argument #1 ($n) must be of type DateTimeInterface, T given
+Q::i(): Argument #1 ($n) must be of type int, string given
+Q::d(): Argument #1 ($n) must be of type float, string given
+Q::a(): Argument #1 ($n) must be of type array, string given
+Q::i(): Argument #1 ($n) must be of type int, string given
+i(): Argument #1 ($n) must be of type int, string given

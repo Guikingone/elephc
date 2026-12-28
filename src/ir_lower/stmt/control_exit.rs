@@ -1277,9 +1277,19 @@ pub(crate) fn lower_throw_access_class_expr_as(
         Op::ThrowException.default_effects(),
         Some(span),
     );
-    // A caller with no expected type gets a boxed null: the value is never produced, but every
-    // later coercion (an object return, a typed argument) must accept it, and a `void` value
-    // converts to nothing.
+    thrown_call_placeholder(ctx, php_type, span)
+}
+
+/// The value of an expression that always throws, for the code after it that is never reached.
+///
+/// A caller with no expected type (`Void`) gets a boxed null: the value is never produced, but
+/// every later coercion (an object return, a typed argument) must accept it, and a `void` value
+/// converts to nothing.
+pub(crate) fn thrown_call_placeholder(
+    ctx: &mut LoweringContext<'_, '_>,
+    php_type: PhpType,
+    span: Span,
+) -> LoweredValue {
     let untyped = matches!(php_type, PhpType::Void);
     let ir_type = crate::ir_lower::context::value_ir_type(&php_type);
     let ownership = if matches!(Ownership::for_php_type(&php_type), Ownership::NonHeap) {

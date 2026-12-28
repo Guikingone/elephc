@@ -1,0 +1,17 @@
+12
+i(): Argument #1 ($n) must be of type int, string given
+"12"
+[1,2]
+v(): Argument #2 must be of type int, string given
+5
+7
+7
+Q::p(): Argument #1 ($n) must be of type int, array given
+[12]
+["12"]
+["5"]
+[3]
+[7]
+[[1]]
+i(): Argument #1 ($n) must be of type int, string given, called in F on line 13
+i(): Argument #1 ($n) must be of type int, string given, called in F on line 14

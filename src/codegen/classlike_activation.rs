@@ -116,6 +116,30 @@ pub(super) fn activation_cell(module: &Module, kind: ClassLikeKind, name: &str) 
         .then(|| crate::names::classlike_activation_symbol(kind, name))
 }
 
+/// The request-local cell of an anonymous class php declares only when its `new class` runs, or
+/// `None` for any other class and in a program that never lists its classes.
+///
+/// php links a class without parent, interface or trait while it compiles the file, and lists it
+/// from there. One that has any is bound by `ZEND_DECLARE_ANON_CLASS`: until then
+/// `get_declared_classes()` leaves it out, and it takes its place in source order afterwards, so
+/// the cell holds a plain 1 and no declaration rank.
+pub(super) fn anonymous_declaration_cell(module: &Module, name: &str) -> Option<String> {
+    if !crate::parser::is_anonymous_class_name(name)
+        || !super::frame::module_calls_runtime_fn(module, |id| *id == crate::ir::RuntimeFnId::GetDeclaredClasses)
+    {
+        return None;
+    }
+    let info = module.class_infos.get(name)?;
+    (info.parent.is_some() || !info.interfaces.is_empty() || !info.used_traits.is_empty())
+        .then(|| crate::names::classlike_activation_symbol(ClassLikeKind::Class, name))
+}
+
+/// The cells of every anonymous class [`anonymous_declaration_cell`] answers for, which a web
+/// request leaves clear for the next one.
+pub(super) fn anonymous_declaration_cells(module: &Module) -> Vec<String> {
+    module.class_infos.keys().filter_map(|name| anonymous_declaration_cell(module, name)).collect()
+}
+
 /// Raises an activation cell that is still clear, giving it the next declaration rank
 /// (`__rt_classlike_raise`); a raised one keeps its state and rank.
 pub(super) fn emit_raise_cell(emitter: &mut crate::codegen_support::emit::Emitter, cell: &str) {

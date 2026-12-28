@@ -217,7 +217,14 @@ pub(in crate::codegen) fn emit_invoker_class_name_lookup(
 pub(in crate::codegen) const INVOKER_CALLED_IN: &str = "_eir_invoker_called_in";
 
 /// Emits [`INVOKER_CALLED_IN`], once per program.
-pub(in crate::codegen) fn emit_invoker_called_in_routine(emitter: &mut Emitter, data: &mut DataSection) {
+///
+/// `reflector_ids` are the classes whose bodies call a function for `invoke()`/`invokeArgs()`:
+/// that call is php's own, whatever its kind, so it names no call site.
+pub(in crate::codegen) fn emit_invoker_called_in_routine(
+    emitter: &mut Emitter,
+    data: &mut DataSection,
+    reflector_ids: &[u64],
+) {
     let flag = abi::symbol_scratch_reg(emitter);
     let (ptr, len) = abi::string_result_regs(emitter);
     let (right_ptr, right_len) = super::runtime_class_messages::concat_right_operand_regs(emitter);
@@ -233,6 +240,31 @@ pub(in crate::codegen) fn emit_invoker_called_in_routine(emitter: &mut Emitter, 
         Arch::X86_64 => {
             emitter.instruction(&format!("test {flag}, 3"));                    // the language-call bit, or the array kind that carries the warning bit alone
             emitter.instruction(&format!("jz {done}"));                         // leave the message as it is
+        }
+    }
+    // -- a reflector's own call names no call site --
+    if !reflector_ids.is_empty() {
+        match emitter.target.arch {
+            Arch::AArch64 => {
+                emitter.instruction(&format!("asr {flag}, {flag}, #2"));        // the calling class, above the kind bits
+            }
+            Arch::X86_64 => {
+                emitter.instruction(&format!("sar {flag}, 2"));                 // the calling class, above the kind bits
+            }
+        }
+    }
+    for id in reflector_ids {
+        let other = abi::secondary_scratch_reg(emitter);
+        abi::emit_load_int_immediate(emitter, other, *id as i64);
+        match emitter.target.arch {
+            Arch::AArch64 => {
+                emitter.instruction(&format!("cmp {flag}, {other}"));           // is the caller this reflector?
+                emitter.instruction(&format!("b.eq {done}"));                   // leave the message as it is
+            }
+            Arch::X86_64 => {
+                emitter.instruction(&format!("cmp {flag}, {other}"));           // is the caller this reflector?
+                emitter.instruction(&format!("je {done}"));                     // leave the message as it is
+            }
         }
     }
     abi::emit_frame_prologue(emitter, 32);
@@ -422,6 +454,14 @@ fn refuse_loaded_type_with_site(
         abi::emit_load_symbol_to_reg(emitter, abi::int_result_reg(emitter), VARIADIC_PREFIX, 0);
         abi::emit_call_label(emitter, "__rt_heap_free_safe");
         abi::emit_pop_reg_pair(emitter, ptr, len);
+        // The routine below finds the parameter's line by the pushed index; -1 is the variadic one.
+        let index = abi::symbol_scratch_reg(emitter);
+        abi::emit_load_int_immediate(emitter, index, -1);
+        let stack = match emitter.target.arch {
+            Arch::AArch64 => "sp",
+            Arch::X86_64 => "rsp",
+        };
+        abi::emit_store_to_address(emitter, index, stack, 0);
     }
     if matches!(prefix, ArgumentPrefix::Table(_, true) | ArgumentPrefix::Global(true)) {
         abi::emit_jump(emitter, super::invoked_callee_throw::INVOKED_CALLEE_TYPE_ERROR);

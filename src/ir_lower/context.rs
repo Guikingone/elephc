@@ -840,6 +840,10 @@ pub(crate) struct LoweringContext<'m, 'f> {
     /// The span of the synthetic argument a pipe passes to a first-class callable target
     /// (`$v |> f(...)`): the checker records no site for it, so its scalar check always runs.
     pub(crate) pipe_guard_arg_span: Option<Span>,
+    /// Arguments a reflected call forwards to its target. The checker typed them against
+    /// `invoke(mixed ...$args)`, never against the target's parameters, so each one is bound by
+    /// the check a `mixed` argument meets when the call runs.
+    pub(crate) forwarded_arg_spans: HashSet<Span>,
     /// Staging published by the enclosing reference assignment, if one is being lowered.
     ///
     /// `finish_reference_return_call` adopts the transferred lease into that staging immediately
@@ -1535,6 +1539,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             scalar_guard_deferral: None,
             scalar_guards_unrecorded: false,
             pipe_guard_arg_span: None,
+            forwarded_arg_spans: HashSet::default(),
             source_path,
             closure_display_names: HashMap::default(),
         }
@@ -1769,6 +1774,27 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
             .and_then(crate::source::canonical_span_source_path)
             .or_else(|| self.source_path.clone())
             .unwrap_or_else(|| "unknown".to_string())
+    }
+
+    /// php's `, called in FILE on line N` for a user function's argument error raised by the call
+    /// written at `span`, or nothing when `ReflectionMethod::invoke*()` makes that call: php names
+    /// a call site only where the program itself calls.
+    pub(crate) fn called_in(&self, span: crate::span::Span, line: u32) -> String {
+        self.called_in_by(self.call_site_span.unwrap_or(span), span, line)
+    }
+
+    /// [`Self::called_in`] for an error found before the call's arguments are lowered, when
+    /// `call_site_span` still names an enclosing call: `call` is the call itself.
+    pub(crate) fn called_in_by(
+        &self,
+        call: crate::span::Span,
+        span: crate::span::Span,
+        line: u32,
+    ) -> String {
+        if self.reflected_invoke_call_span == Some(call) {
+            return String::new();
+        }
+        format!(", called in {} on line {line}", self.call_file(span))
     }
 
     /// Returns the canonical PHP source path associated with this lowered body, if known.

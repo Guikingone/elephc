@@ -533,7 +533,10 @@ pub(super) fn lower_reflection_function_invoke_call(
         }
     }
     let name = Name::from(function_name);
-    Some(lower_function_call(ctx, &name, &forwarded_args, expr))
+    Some(super::scalar_param_guards::with_forwarded_arguments(
+        ctx, &forwarded_args, expr.span,
+        |ctx| lower_function_call(ctx, &name, &forwarded_args, expr),
+    ))
 }
 
 /// Lowers reflected invocation of a supported callable builtin.

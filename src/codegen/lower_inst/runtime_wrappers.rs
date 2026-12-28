@@ -288,7 +288,7 @@ fn emit_runtime_callable_invoker_inline_impl(
     // is read from the descriptor's signature record at run time. Keying on the real line would
     // give two callables of one signature two invokers.
     let line_free_sig;
-    let sig = if sig.decl_site.line > 1 || sig.decl_site.file.is_some() {
+    let sig = if sig.decl_site.line > 1 || sig.decl_site.file.is_some() || sig.decl_site.param_lines.is_some() {
         line_free_sig = FunctionSig { decl_site: crate::types::DeclSite { line: 1, ..Default::default() }, ..sig.clone() };
         &line_free_sig
     } else {

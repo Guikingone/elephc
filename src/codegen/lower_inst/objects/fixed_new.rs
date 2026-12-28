@@ -15,6 +15,12 @@ pub(in crate::codegen::lower_inst) fn lower_object_new(ctx: &mut FunctionContext
     if is_fiber_class(&class_name) {
         return lower_fiber_new(ctx, inst);
     }
+    if let Some(cell) = crate::codegen::classlike_activation::anonymous_declaration_cell(ctx.module, &class_name) {
+        ctx.data.add_comm(cell.clone(), 8);
+        let declared = abi::temp_int_reg(ctx.emitter.target);
+        abi::emit_load_int_immediate(ctx.emitter, declared, 1);
+        abi::emit_store_reg_to_symbol(ctx.emitter, declared, &cell, 0);
+    }
     // A class reflector the module reflection table answers is an ordinary `new`: its constructor
     // reads the row. Every other Reflection construction still goes through its metadata path.
     if reflection::is_reflection_owner_class(&class_name)

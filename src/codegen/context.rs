@@ -348,6 +348,14 @@ impl<'a> FunctionContext<'a> {
         self.lexical_class_id() << 2
     }
 
+    /// Whether the current instruction belongs to a class php implements internally
+    /// (`CallbackFilterIterator`, `ArrayObject::uasort()`): the call it makes is php's own.
+    fn runs_in_an_internal_class(&self) -> bool {
+        self.lexical_class()
+            .and_then(|class| self.module.class_infos.get(class))
+            .is_some_and(|class| class.is_internal)
+    }
+
     /// Whether a plain call in this function was written in the program. A builtin's prelude body
     /// (`__elephc_*`) invokes a callback, and php names no call site for that call.
     pub(super) fn calls_are_written_in_the_program(&self) -> bool {
@@ -411,6 +419,7 @@ impl<'a> FunctionContext<'a> {
             && !crate::codegen::shared_mixed_callable::is_shared_helper_name(&self.function.name)
             // `array_map()` over several arrays calls its callback from a prelude body.
             && !self.function.name.starts_with("__elephc_")
+            && !self.runs_in_an_internal_class()
         {
             encoded | super::runtime_callable_invoker::CALLABLE_PROFILE_LANGUAGE_CALL
         } else {

@@ -667,7 +667,7 @@ pub(super) fn collected_refusal_texts(
     let line = ctx.call_site_span.map_or(span.line, |call| call.line);
     (
         super::scalar_param_guards::guard_callee_label(ctx, &callable),
-        format!(" given, called in {} on line {line}", ctx.call_file(span)),
+        format!(" given{}", ctx.called_in(span, line)),
     )
 }
 

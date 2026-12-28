@@ -75,15 +75,17 @@ pub(super) fn lower_definite_argument_mismatch(
     if !definite_for_every_implementation {
         return None;
     }
-    // php binds the parameter inside the callee, so the error carries the callee's frame.
-    if let (Some(decl), ExprKind::FunctionCall { .. }) = (callee_decl, &expr.kind) {
-        if let Some(thrown) = lower_through_callee_frame(ctx, expr, args, &message, decl) {
-            return Some(object_result_placeholder(ctx, expr, thrown));
-        }
-    }
     if let Some(receiver) = receiver {
         let value = lower_expr(ctx, receiver);
         crate::ir_lower::ownership::release_if_owned(ctx, value, Some(receiver.span));
+    }
+    // php binds the parameter inside the callee: the error carries the callee's frame and the line
+    // of the parameter that refused the argument.
+    let decl = if internal_callee { None } else { refusing_parameter_site(&message).or(callee_decl) };
+    if let Some(decl) = decl {
+        if lower_through_callee_frame(ctx, expr, args, &message, decl).is_some() {
+            return Some(throwing_call_placeholder(ctx, expr));
+        }
     }
     let operands = call_arg_coercion::lower_args_with_signature(ctx, None, args);
     nullable_method_calls::release_owned_call_arg_temporaries(
@@ -97,52 +99,44 @@ pub(super) fn lower_definite_argument_mismatch(
     let message = if internal_callee {
         message
     } else {
-        let file = call_site_file(ctx, expr.span);
-        format!("{}, called in {} on line {}", with_php_callee(ctx, &message), file, expr.span.line)
+        format!("{}{}", with_php_callee(ctx, &message), ctx.called_in_by(expr.span, expr.span, expr.span.line))
     };
-    let thrown = crate::ir_lower::stmt::lower_throw_access_class_expr(
+    crate::ir_lower::stmt::lower_throw_access_class_expr(
         ctx,
         "TypeError",
         &message,
-        expr.span,
+        decl.unwrap_or(expr.span),
     );
-    Some(object_result_placeholder(ctx, expr, thrown))
+    Some(throwing_call_placeholder(ctx, expr))
 }
 
-/// A `new` expression or a function returning an object is consumed as that object (returned,
-/// stored, passed on), and the consumers convert from the value's declared type; a void
-/// placeholder has no such conversion. Returns a typed null placeholder for those calls and
-/// `thrown` for the rest; the placeholder is never reached -- the throw before it leaves first.
-fn object_result_placeholder(ctx: &mut LoweringContext<'_, '_>, expr: &Expr, thrown: LoweredValue) -> LoweredValue {
-    let placeholder_class = match &expr.kind {
-        ExprKind::NewObject { class_name, .. } => Some(class_name.as_str().trim_start_matches('\\').to_string()),
-        ExprKind::FunctionCall { name, .. } => {
-            match super::call_return_types::call_return_type(ctx, name.as_str().trim_start_matches('\\'), &[]) {
-                PhpType::Object(class) => Some(class),
-                _ => None,
-            }
+/// Where the parameter a binding error names (`C::m(): Argument #2 ...`) is declared, when its
+/// callee was written in the program. A position past the last parameter was collected by the
+/// variadic one, which is always last.
+fn refusing_parameter_site(message: &str) -> Option<Span> {
+    let (callee, refusal) = message.split_once("(): Argument #")?;
+    let position: usize = refusal.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+    (0..position)
+        .rev()
+        .find_map(|index| super::scalar_param_guards::param_decl_site(callee, index))
+        .filter(|site| site.is_from_source())
+}
+
+/// The never-reached result of a call that throws, typed as the code consuming it expects: a `new`
+/// expression as its object, a function call as the function's return type, any other call as a
+/// boxed value every later conversion accepts.
+fn throwing_call_placeholder(ctx: &mut LoweringContext<'_, '_>, expr: &Expr) -> LoweredValue {
+    let result_type = match &expr.kind {
+        ExprKind::NewObject { class_name, .. } => {
+            PhpType::Object(class_name.as_str().trim_start_matches('\\').to_string())
         }
-        _ => None,
+        ExprKind::FunctionCall { name, .. } => {
+            super::call_return_types::call_return_type(ctx, name.as_str().trim_start_matches('\\'), &[])
+        }
+        _ => PhpType::Void,
     };
-    let Some(class_name) = placeholder_class else {
-        return thrown;
-    };
-    let object_type = PhpType::Object(class_name);
-    let ir_type = IrType::from_php(&object_type);
-    let placeholder = ctx
-        .builder
-        .emit_with_effects(
-            Op::ConstNull,
-            Vec::new(),
-            None,
-            ir_type,
-            object_type,
-            Ownership::Borrowed,
-            Op::ConstNull.default_effects(),
-            Some(expr.span),
-        )
-        .expect("const_null produces a value");
-    LoweredValue { value: placeholder, ir_type }
+    let result_type = if matches!(result_type, PhpType::Never) { PhpType::Void } else { result_type };
+    crate::ir_lower::stmt::thrown_call_placeholder(ctx, result_type, expr.span)
 }
 
 /// `text`, a binding error starting with its callee, with that callee under the name php prints: the
@@ -183,10 +177,9 @@ fn lower_through_callee_frame(
         return None;
     }
     let (callee_label, _) = message.split_once("(): ")?;
-    let file = call_site_file(ctx, expr.span);
     // The frame keeps the compiled `class@anonymous#N::m`; the message prints php's name for it.
     let shown = with_php_callee(ctx, message);
-    let full_message = format!("{shown}, called in {file} on line {}", expr.span.line);
+    let full_message = format!("{shown}{}", ctx.called_in_by(expr.span, expr.span, expr.span.line));
     // Every evaluated argument is boxed into a fresh owned cell the throwing thunk only borrows.
     // Rooting each in a synthetic local registered as a call-operand owner lets the unwinder that
     // carries the thrown TypeError release them, instead of leaking one box per argument.
@@ -401,13 +394,13 @@ pub(super) fn lower_implementation_mismatch(
         &ReturnArgAlias::None,
         expr.span,
     );
-    let file = call_site_file(ctx, expr.span);
-    let message = format!("{}, called in {} on line {}", with_php_callee(ctx, message), file, expr.span.line);
+    let shown = with_php_callee(ctx, message);
+    let message = format!("{shown}{}", ctx.called_in_by(expr.span, expr.span, expr.span.line));
     crate::ir_lower::stmt::lower_throw_access_class_expr_as(
         ctx,
         "TypeError",
         &message,
-        expr.span,
+        refusing_parameter_site(&shown).unwrap_or(expr.span),
         result_type,
     )
 }

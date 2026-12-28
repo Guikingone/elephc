@@ -1,0 +1,40 @@
+i(): Argument #1 ($n) must be of type int, string given
+[12]
+i(): Argument #1 ($n) must be of type int, array given
+i(): Argument #1 ($n) must be of type int, null given
+i(): Argument #1 ($n) must be of type int, T given
+d(): Argument #1 ($n) must be of type float, string given
+[1.5]
+[3]
+d(): Argument #1 ($n) must be of type float, array given
+s(): Argument #1 ($n) must be of type string, array given
+["t"]
+["5"]
+s(): Argument #1 ($n) must be of type string, null given
+b(): Argument #1 ($n) must be of type bool, array given
+[true]
+ar(): Argument #1 ($n) must be of type array, string given
+ar(): Argument #1 ($n) must be of type array, int given
+Q::i(): Argument #1 ($n) must be of type int, string given
+Q::d(): Argument #1 ($n) must be of type float, string given
+[12]
+i(): Argument #1 ($n) must be of type int, string given
+{closure:{closure:F:17}:17}(): Argument #1 ($x) must be of type int, string given
+[12]
+{closure:{closure:F:17}:17}(): Argument #1 ($x) must be of type float, string given
+p(): Argument #1 ($n) must be of type int, string given
+{"1":"2"}
+{closure:{closure:F:18}:18}(): Argument #1 ($x) must be of type int, string given
+ii(): Argument #2 ($b) must be of type int, string given
+3
+{closure:{closure:F:19}:19}(): Argument #2 ($b) must be of type int, string given
+ii(): Argument #1 ($a) must be of type int, string given
+["1","2"]
+ii(): Argument #2 ($b) must be of type int, string given
+[3]
+i(): Argument #1 ($n) must be of type int, string given
+{closure:{closure:F:22}:22}(): Argument #1 ($m) must be of type int, array given
+3
+p(): Argument #1 ($n) must be of type int, string given
+"3"
+i(): Argument #1 ($n) must be of type int, string given

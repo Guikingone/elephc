@@ -1,0 +1,41 @@
+true
+true
+1252
+'hello world
+more
+ab'
+'world
+more
+ab'
+'hello'
+resresres
+ArgumentCountError: fopen() expects at least 2 arguments, 1 given
+ArgumentCountError: fopen() expects at most 4 arguments, 5 given
+ArgumentCountError: unlink() expects at least 1 argument, 0 given
+ArgumentCountError: rename() expects at least 2 arguments, 1 given
+truetrue
+truetruetrue
+42TypeError: count(): Argument #1 ($value) must be of type Countable|array, int given
+array (
+  0 => 
+  array (
+    'a' => 1,
+    'b' => 2,
+  ),
+  1 => 
+  array (
+    'c' => 3,
+  ),
+)array (
+  0 => 
+  array (
+    0 => 1,
+    1 => 2,
+  ),
+  1 => 
+  array (
+    0 => 3,
+  ),
+)
+ValueError: array_chunk(): Argument #2 ($length) must be greater than 0
+true

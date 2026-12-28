@@ -194,9 +194,6 @@ function __elephc_autoload_retry(string $class, int $kind): bool {
 /// Reserved helper used for `cli_set_process_title()` calls outside a native CLI bridge.
 pub(crate) const CLI_SET_PROCESS_TITLE_NAME: &str = "__elephc_cli_set_process_title";
 
-/// Reserved helper used when `file_put_contents()` receives array payload pieces.
-pub(crate) const FILE_PUT_CONTENTS_ARRAY_NAME: &str = "__elephc_file_put_contents_array";
-
 /// Reserved helper used for value-callback sorting while preserving array keys.
 pub(crate) const UASORT_MIXED_NAME: &str = "__elephc_uasort_mixed";
 
@@ -681,17 +678,6 @@ function __elephc_cli_set_process_title(string $title): bool {
 }
 "#;
 
-/// Concatenates array pieces before delegating to the native file writer, as PHP does.
-const FILE_PUT_CONTENTS_ARRAY_SRC: &str = r#"<?php
-function __elephc_file_put_contents_array(string $filename, array $data, int $flags = 0, mixed $context = null): int|false {
-    $contents = '';
-    foreach ($data as $piece) {
-        $contents .= (string) $piece;
-    }
-    return file_put_contents($filename, $contents, $flags, $context);
-}
-"#;
-
 /// Stable callback sorts for arrays with gradual element layouts, preserving PHP's key rules.
 const CALLBACK_SORT_MIXED_SRC: &str = r#"<?php
 function __elephc_uasort_mixed(array &$values, callable $callback): bool {
@@ -873,9 +859,7 @@ pub fn inject_if_used(
         sources.push(CLI_SET_PROCESS_TITLE_SRC);
         sources.push(CLI_SET_PROCESS_TITLE_WRAPPER_SRC);
     }
-    if usage.references("file_put_contents") {
-        sources.push(FILE_PUT_CONTENTS_ARRAY_SRC);
-    }
+    let needs_file_put_contents = usage.references("file_put_contents");
     // `natsort()`/`natcasesort()` over a gradual array sort through `uasort()` in
     // `crate::natsort_gradual_prelude`, so they need its gradual helper as well.
     if usage.references("uasort") || usage.references("usort") || usage.references("uksort") || usage.references("asort")
@@ -1025,6 +1009,7 @@ pub fn inject_if_used(
             .iter()
             .any(|name| usage.references(name));
     if sources.is_empty()
+        && !needs_file_put_contents
         && !needs_magic_guards
         && !needs_csv_long_forms
         && !needs_array_find
@@ -1071,6 +1056,11 @@ pub fn inject_if_used(
         return program;
     }
     let mut combined = Vec::new();
+    if needs_file_put_contents {
+        let declarations = crate::file_put_contents_prelude::declarations();
+        inventory.record_program(BACKEND_GAP_GROUP, &declarations);
+        combined.extend(declarations);
+    }
     if needs_string_bitnot {
         let declarations = crate::string_bitnot_prelude::declarations();
         inventory.record_program(BACKEND_GAP_GROUP, &declarations);

@@ -95,6 +95,9 @@ pub struct DeclSite {
     /// a generator returns `Generator` whatever it declares, and an `iterable` returned through
     /// a method chosen at run time is stored as `Traversable|array`. Reflection shows this one.
     pub written_return: Option<std::sync::Arc<TypeExpr>>,
+    /// The line each parameter starts on, kept only when one of them is not the declaration's:
+    /// php raises an argument's `TypeError` on the line of the parameter that refuses it.
+    pub param_lines: Option<std::sync::Arc<[u32]>>,
 }
 
 impl DeclSite {
@@ -104,7 +107,10 @@ impl DeclSite {
             .then(|| crate::source::canonical_span_source_path(span))
             .flatten()
             .map(std::sync::Arc::from);
-        Self { line: span.line, file, written_return: None }
+        let param_lines = crate::parser::stmt::params::param_lines(span)
+            .filter(|lines| lines.iter().any(|line| *line != span.line))
+            .map(std::sync::Arc::from);
+        Self { line: span.line, file, written_return: None, param_lines }
     }
 
     /// Records the written return type of a declaration whose resolved one differs from it.

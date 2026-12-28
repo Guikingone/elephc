@@ -37,12 +37,18 @@ pub(super) fn lower_static_array_map(
     // This fast path calls the callback once per element, interleaved with that element's own
     // expression. PHP evaluates the whole source array first, so only elements whose evaluation
     // cannot be observed may be reordered around a call.
-    if !items.iter().all(static_callback_array_item_can_inline) {
+    if !items.iter().all(static_callback_array_item_can_inline)
+        || !items.iter().all(|item| static_callback_binds_item_as_is(ctx, &callback, item))
+    {
         return None;
     }
     // Decide directly-callable-ness before emitting anything: a refusal discovered between two
     // elements would abandon a half-built result the caller's fallback cannot see.
-    if !static_callable_call_lowers_directly(ctx, &callback) {
+    if !static_callable_call_lowers_directly(ctx, &callback)
+        || super::callable_resolution::static_builtin_result_needs_the_checker(
+            ctx, &callback, expr.span,
+        )
+    {
         return None;
     }
     let elem_type = static_callable_return_type(ctx, &callback);
@@ -112,7 +118,9 @@ pub(super) fn lower_static_array_walk(
         return None;
     }
     let callback = static_call_user_func_callback(ctx, &args[1])?;
-    if !static_callback_takes_arg_count(ctx, &callback, 1) {
+    if !static_callback_takes_arg_count(ctx, &callback, 1)
+        || !items.iter().all(|item| static_callback_binds_item_as_is(ctx, &callback, item))
+    {
         return None;
     }
     // A receiver-bound callable has no value-operand call form. Refuse it before the first
@@ -172,6 +180,58 @@ fn static_callback_takes_arg_count(
         _ => return true,
     };
     sig.is_none_or(|sig| sig.variadic.is_some() || sig.params.len() >= count)
+}
+
+/// Returns whether the callback's first parameter takes this literal without converting it.
+///
+/// The checker compares a literal callback's elements with nothing: the callable invoker converts
+/// or refuses each one when the callback runs. The unrolled call has no such check, and passed
+/// the bytes of `'abc'` to `function i(int $n)` as an integer, so any other pair is left to the
+/// ordinary path.
+fn static_callback_binds_item_as_is(
+    ctx: &LoweringContext<'_, '_>,
+    callback: &StaticCallableBinding,
+    item: &Expr,
+) -> bool {
+    /// Whether `declared` has the literal's own type among its members.
+    fn takes(declared: &PhpType, item: &Expr) -> bool {
+        match (declared, &item.kind) {
+            (PhpType::Mixed, _)
+            | (PhpType::Int, ExprKind::IntLiteral(_))
+            | (PhpType::Float, ExprKind::FloatLiteral(_))
+            | (PhpType::Bool, ExprKind::BoolLiteral(_))
+            | (PhpType::Str, ExprKind::StringLiteral(_))
+            | (PhpType::Void, ExprKind::Null) => true,
+            (PhpType::Union(members), _) => members.iter().any(|member| takes(member, item)),
+            _ => false,
+        }
+    }
+    let sig = match callback {
+        StaticCallableBinding::UserFunction(name) => ctx.functions.get(name),
+        StaticCallableBinding::StaticMethod { receiver, method }
+        | StaticCallableBinding::StaticMethodDescriptor { receiver, method } => {
+            static_method_implementation_signature(ctx, receiver, method)
+        }
+        StaticCallableBinding::Closure { signature, .. }
+        | StaticCallableBinding::InstanceMethod { signature, .. } => Some(signature),
+        // A builtin's contract does not mark its parameters as declared, but every type is.
+        StaticCallableBinding::Builtin(name) => {
+            return call_signature(ctx, name, source_prefers_extension_builtin(name))
+                .and_then(|sig| sig.params.first().map(|(_, declared)| takes(declared, item)))
+                .unwrap_or(true);
+        }
+        StaticCallableBinding::ExternFunction(_) => None,
+    };
+    let Some(sig) = sig else {
+        return true;
+    };
+    let Some((_, declared)) = sig.params.first() else {
+        return true;
+    };
+    if sig.variadic.is_some() && sig.params.len() == 1 {
+        return !sig.declared_params.first().copied().unwrap_or(false);
+    }
+    !sig.declared_params.first().copied().unwrap_or(false) || takes(declared, item)
 }
 
 /// Returns whether a static callback's first parameter stores a boxed Mixed value as is.

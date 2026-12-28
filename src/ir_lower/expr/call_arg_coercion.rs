@@ -1289,9 +1289,8 @@ fn coerce_weak_int_argument(
     let message = if internal_callee {
         format!("{}{} given", prefix, given)
     } else {
-        let file = definite_argument_errors::call_site_file(ctx, arg.span);
         let shown = definite_argument_errors::with_php_callee(ctx, &prefix);
-        format!("{shown}{given} given, called in {file} on line {}", arg.span.line)
+        format!("{shown}{given} given{}", ctx.called_in(arg.span, arg.span.line))
     };
     // A user function's binding error is raised inside the callee: probe the string first, and
     // on refusal call the callee-framed thunk. The accepting branch runs the ordinary conversion.
@@ -1345,15 +1344,17 @@ fn coerce_weak_int_argument(
     ))
 }
 
-/// Whether the checker recorded `arg` as [`crate::types::ThrowAccessKind::BoundAtRunTime`].
+/// Whether the checker recorded `arg` as [`crate::types::ThrowAccessKind::BoundAtRunTime`], or
+/// a reflected call forwards it to a target the checker never compared it with.
 fn bound_at_run_time(ctx: &LoweringContext<'_, '_>, arg: &Expr) -> bool {
-    !ctx.throw_access_sites.is_empty()
-        && matches!(
-            ctx.throw_access_sites
-                .get(&(ctx.loop_storage_scope.clone(), arg.span))
-                .map(|info| &info.kind),
-            Some(crate::types::ThrowAccessKind::BoundAtRunTime)
-        )
+    ctx.forwarded_arg_spans.contains(&arg.span)
+        || (!ctx.throw_access_sites.is_empty()
+            && matches!(
+                ctx.throw_access_sites
+                    .get(&(ctx.loop_storage_scope.clone(), arg.span))
+                    .map(|info| &info.kind),
+                Some(crate::types::ThrowAccessKind::BoundAtRunTime)
+            ))
 }
 
 pub(crate) fn coerce_scalar_arg_to_param_storage(
@@ -2092,7 +2093,7 @@ fn called_in_clause(ctx: &LoweringContext<'_, '_>, span: Span, line: u32) -> Str
     if call_description_is_internal_method(ctx) {
         return String::new();
     }
-    format!(", called in {} on line {}", ctx.call_file(span), line)
+    ctx.called_in(span, line)
 }
 
 /// Whether class or interface `source` is `target`, extends it or implements it.
@@ -3083,7 +3084,6 @@ fn throw_runtime_class_binding_error(
 ) {
     let span = Some(arg.span);
     let param_name = sig.params.get(index).map(|(name, _)| name.as_str()).unwrap_or("arg");
-    let source = ctx.call_file(arg.span);
     let prefix = format!(
         "{}(): Argument #{} (${}) must be of type {}, ",
         callable,
@@ -3091,7 +3091,7 @@ fn throw_runtime_class_binding_error(
         param_name,
         crate::types::diagnostic_names::php_type_name(expected)
     );
-    let tail = format!(", called in {} on line {}", source, arg.span.line);
+    let tail = ctx.called_in(arg.span, arg.span.line);
     // Boxing consumes the refused argument when the expression owned it.
     let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, span);
     let operand = definite_argument_errors::root_thunk_operand(ctx, boxed, arg.span);
@@ -3502,10 +3502,9 @@ fn emit_reference_object_param_guard(
                 );
             } else {
                 let callable = ctx.call_description.as_deref().unwrap_or("call").to_string();
-                let source = ctx.call_file(span);
                 crate::ir_lower::expr::guard_reference_argument_value(
                     ctx, &callable, index + 1, &sig.params[index].0, local, &declared,
-                    &format!(", called in {source} on line {}", span.line),
+                    &ctx.called_in(span, span.line),
                 );
             }
             return;
@@ -3940,14 +3939,12 @@ fn iterable_param_type_error(
         .map(|(name, _)| name.as_str())
         .unwrap_or("arg");
     let callable = ctx.call_description.as_deref().unwrap_or("call");
-    let source = ctx.call_file(arg.span);
     format!(
-        "{}(): Argument #{} (${}) must be of type Traversable|array, \0 given, called in {} on line {}",
+        "{}(): Argument #{} (${}) must be of type Traversable|array, \0 given{}",
         callable,
         index + 1,
         param_name,
-        source,
-        arg.span.line
+        ctx.called_in(arg.span, arg.span.line)
     )
 }
 
@@ -3998,14 +3995,12 @@ fn callable_param_type_error(
         .map(|(name, _)| name.as_str())
         .unwrap_or("arg");
     let callable = ctx.call_description.as_deref().unwrap_or("call");
-    let source = ctx.call_file(arg.span);
     format!(
-        "{}(): Argument #{} (${}) must be of type callable, \0 given, called in {} on line {}",
+        "{}(): Argument #{} (${}) must be of type callable, \0 given{}",
         callable,
         index + 1,
         param_name,
-        source,
-        arg.span.line
+        ctx.called_in(arg.span, arg.span.line)
     )
 }
 
@@ -4145,7 +4140,6 @@ fn emit_object_param_check(
         .call_description
         .as_deref()
         .unwrap_or("call");
-    let source = ctx.call_file(arg.span);
     let prefix = format!(
         "{}(): Argument #{} (${}) must be of type {}, ",
         super::scalar_param_guards::guard_callee_label(ctx, callable),
@@ -4159,7 +4153,7 @@ fn emit_object_param_check(
     let suffix = if internal_callee {
         " given".to_string()
     } else {
-        format!(" given, called in {} on line {}", source, arg.span.line)
+        format!(" given{}", ctx.called_in(arg.span, arg.span.line))
     };
     // php binds inside the callee: a user function's refusal is raised from its own frame, over
     // the rejected value (rooted so the unwinder releases it).
@@ -4402,11 +4396,7 @@ fn guard_union_argument(
         )),
         arg.span,
     );
-    let suffix = format!(
-        " given, called in {} on line {}",
-        ctx.call_file(arg.span),
-        arg.span.line
-    );
+    let suffix = format!(" given{}", ctx.called_in(arg.span, arg.span.line));
     // php binds the argument inside the callee: a user function's refusal is raised from a
     // callee-framed thunk whose frame lists the call's arguments; an internal callee has no
     // such frame, so the caller throws.

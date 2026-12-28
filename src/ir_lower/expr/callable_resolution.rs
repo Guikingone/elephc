@@ -128,6 +128,22 @@ fn builtin_result_needs_the_checker(
         && !sig.is_some_and(|sig| sig.ref_params.iter().any(|by_ref| *by_ref))
 }
 
+/// Whether `target` is a builtin [`lower_static_callable_call`] hands back to the descriptor path
+/// because no checker answer gives its result type (`array_map('abs', [5])`).
+///
+/// A caller that commits to the direct call before emitting it asks here first.
+pub(super) fn static_builtin_result_needs_the_checker(
+    ctx: &LoweringContext<'_, '_>,
+    target: &StaticCallableBinding,
+    span: crate::span::Span,
+) -> bool {
+    let StaticCallableBinding::Builtin(name) = target else {
+        return false;
+    };
+    let sig = call_signature(ctx, name, source_prefers_extension_builtin(name));
+    builtin_result_needs_the_checker(ctx, name, sig.as_ref(), span)
+}
+
 /// Returns the static PHP type of one callable argument at this lowering point.
 ///
 /// The checker does not validate the arguments of a `$callable(...)` site; it only knows the

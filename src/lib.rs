@@ -66,6 +66,7 @@ mod array_keys_prelude;
 mod array_walk_prelude;
 mod csv_prelude;
 mod exec_prelude;
+mod file_put_contents_prelude;
 mod stream_select_prelude;
 mod min_max_prelude;
 mod spread_prelude;

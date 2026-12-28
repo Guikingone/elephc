@@ -315,7 +315,9 @@ pub(super) fn guarded_scalar_param(
         return None;
     }
     let needed = match source {
-        GuardSource::Recorded(span) if ctx.pipe_guard_arg_span != Some(span) => {
+        GuardSource::Recorded(span)
+            if ctx.pipe_guard_arg_span != Some(span) && !ctx.forwarded_arg_spans.contains(&span) =>
+        {
             ctx.scalar_guard_arg_sites.contains(&span)
         }
         GuardSource::Recorded(_) | GuardSource::Unrecorded => crate::types::param_binding::runtime_scalar_guard_needed(
@@ -350,6 +352,40 @@ fn guarded_scalar_element(
     .then(|| declared.clone())
 }
 
+/// Lowers a reflected call whose `args` the checker never compared with the target's parameters:
+/// each one is bound when the call runs, and php names no call site in the `TypeError`.
+pub(super) fn with_forwarded_arguments<T>(
+    ctx: &mut LoweringContext<'_, '_>,
+    args: &[Expr],
+    call_span: Span,
+    lower: impl FnOnce(&mut LoweringContext<'_, '_>) -> T,
+) -> T {
+    let spans = args
+        .iter()
+        .filter_map(|arg| match &arg.kind {
+            ExprKind::Spread(_) => None,
+            ExprKind::NamedArg { value, .. } => Some(value.span),
+            _ => Some(arg.span),
+        })
+        .filter(|span| span.identifies_a_node())
+        .collect();
+    let outer_spans = std::mem::replace(&mut ctx.forwarded_arg_spans, spans);
+    let outer_call = ctx.reflected_invoke_call_span.replace(call_span);
+    // php calls the target from an internal frame, which is never strict; `lower_expr` still
+    // evaluates each argument in the file's own mode.
+    let result = if crate::source::current_strict_types() {
+        let outer_mode = ctx.caller_argument_strict_types.replace(true);
+        let result = super::static_array_callbacks::with_internal_caller_strictness(ctx, lower);
+        ctx.caller_argument_strict_types = outer_mode;
+        result
+    } else {
+        lower(ctx)
+    };
+    ctx.reflected_invoke_call_span = outer_call;
+    ctx.forwarded_arg_spans = outer_spans;
+    result
+}
+
 /// Boxes an argument lowering knows to be an array when the checker recorded it for a runtime
 /// scalar check, so that check runs and refuses it.
 ///
@@ -367,7 +403,9 @@ pub(super) fn box_recorded_array_argument(
     arg: &Expr,
 ) -> LoweredValue {
     let is_array = matches!(value.ir_type, IrType::Heap(IrHeapKind::Array | IrHeapKind::Hash));
-    if !is_array || ctx.call_description.is_none() || !ctx.scalar_guard_arg_sites.contains(&arg.span) {
+    let recorded = ctx.scalar_guard_arg_sites.contains(&arg.span)
+        || ctx.forwarded_arg_spans.contains(&arg.span);
+    if !is_array || ctx.call_description.is_none() || !recorded {
         return value;
     }
     match crate::types::param_binding::runtime_scalar_guard_param(sig, index) {
@@ -533,7 +571,7 @@ pub(super) fn guard_scalar_argument(
     let suffix = if is_internal_uri_callee(&callable) || is_internal_class_callee(ctx, &callable) {
         " given".to_string()
     } else {
-        format!(" given, called in {source_path} on line {line}")
+        format!(" given{}", ctx.called_in(span, line))
     };
     // The instruction's span is the site its diagnostics report: an `int` binding's precision
     // deprecation names the parameter's declaration file and line, as in PHP.
@@ -601,7 +639,6 @@ pub(crate) fn guard_reference_scalar_local(
         name != crate::func_args::HIDDEN_ARGC_PARAM && name != crate::func_args::HIDDEN_ARGS_PARAM
     }).count() + 1;
     let callable = ctx.call_description.clone().unwrap_or_else(|| "call".to_string());
-    let source_path = ctx.call_file(span);
     let line = ctx.call_site_span.map_or(span.line, |call| call.line);
     let prefix = format!(
         "{}(): Argument #{argument} (${}) must be of type {}, ",
@@ -609,7 +646,7 @@ pub(crate) fn guard_reference_scalar_local(
         sig.params[index].0,
         crate::types::diagnostic_names::php_type_name(declared),
     );
-    let suffix = format!(" given, called in {source_path} on line {line}");
+    let suffix = format!(" given{}", ctx.called_in(span, line));
     let diagnostic_span = match declared {
         PhpType::Int => param_decl_site(&callable, index).unwrap_or(span),
         _ => span,

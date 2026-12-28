@@ -74,6 +74,9 @@ pub(crate) const CALLABLE_SIG_ANY_REF_OFFSET: usize = 104;
 /// address is what the invoker publishes as the current php site while it converts an argument,
 /// so the line is read at run time and one invoker body serves every callee of a signature.
 pub(crate) const CALLABLE_SIG_DECL_SITE_OFFSET: usize = 112;
+/// Byte offset of the per-parameter declaration-line word table, or 0 when every parameter is
+/// written on the declaration's own line.
+pub(crate) const CALLABLE_SIG_PARAM_LINES_OFFSET: usize = 128;
 #[allow(dead_code)]
 pub(crate) const CALLABLE_DESC_ENVIRONMENT_OFFSET: usize = 40;
 #[allow(dead_code)]
@@ -625,6 +628,11 @@ fn signature_record(data: &mut DataSection, sig: &FunctionSig) -> String {
         data.add_words(vec![DataWord::Symbol(path), DataWord::U64(len as u64)])
     });
 
+    let param_lines = sig.decl_site.param_lines.as_deref().filter(|_| visible_param_count > 0).map(|lines| {
+        let line_of = |index: usize| lines.get(index).copied().unwrap_or(sig.decl_site.line);
+        data.add_words((0..visible_param_count).map(|index| DataWord::U64(u64::from(line_of(index)))).collect())
+    });
+
     data.add_words(vec![
         DataWord::U64(visible_param_count as u64),
         DataWord::U64(required_count as u64),
@@ -642,6 +650,7 @@ fn signature_record(data: &mut DataSection, sig: &FunctionSig) -> String {
         DataWord::U64(u64::from(public_ref_flags.iter().any(|flag| *flag))),
         optional_symbol(decl_file),
         DataWord::U64(u64::from(sig.decl_site.line)),
+        optional_symbol(param_lines),
     ])
 }
 

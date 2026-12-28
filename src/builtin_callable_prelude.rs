@@ -446,8 +446,22 @@ fn wrapper_of(name: &str, declared: &std::collections::HashSet<String>) -> Optio
 }
 
 /// Builtins whose run-time wrapper takes fewer call shapes than php: `array_keys` without its search
-/// arguments, `preg_replace` over strings only. The prelude wrapper takes them all.
-const RUNTIME_WRAPPER_IS_PARTIAL: &[&str] = &["array_keys", "preg_replace"];
+/// arguments, `preg_replace` over strings only, the filesystem functions without their flags and
+/// stream context (`Filesystem::copy()` opens its target through `$func(...$args)` with all four
+/// `fopen` arguments). The prelude wrapper takes them all.
+const RUNTIME_WRAPPER_IS_PARTIAL: &[&str] = &[
+    "array_chunk",
+    "array_keys",
+    "count",
+    "file_get_contents",
+    "file_put_contents",
+    "fopen",
+    "mkdir",
+    "preg_replace",
+    "rename",
+    "rmdir",
+    "unlink",
+];
 
 /// Variadic array builtins whose native form takes exactly two operands and whose n-ary form php
 /// defines as that two-operand step applied left to right.

@@ -1342,3 +1342,73 @@ fn test_php_parity_arrow_function_static_receiver() {
         include_str!("../../fixtures/php_parity/arrow_function_static_receiver.out"),
     );
 }
+
+/// `get_declared_classes()` lists an anonymous class under php's name, and one with an ancestor
+/// only once its `new` ran.
+#[test]
+fn test_php_parity_declared_anonymous_classes() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/declared_anonymous_classes.php"),
+        include_str!("../../fixtures/php_parity/declared_anonymous_classes.out"),
+    );
+}
+
+/// Internal functions called by a run-time name take every parameter they declare, optional
+/// flags and stream contexts included.
+#[test]
+fn test_php_parity_file_builtins_called_by_name() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/file_builtins_called_by_name.php"),
+        include_str!("../../fixtures/php_parity/file_builtins_called_by_name.out"),
+    );
+}
+
+/// An argument `TypeError` is raised on the line of the parameter that refuses it, and names a call
+/// site only when the program itself made the call: not for reflection or an internal callback.
+#[test]
+fn test_php_parity_argument_type_error_site() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/argument_type_error_site.php"),
+        include_str!("../../fixtures/php_parity/argument_type_error_site.out"),
+    );
+}
+
+/// A literal callback an array function runs over literal elements converts or refuses each one like
+/// any other call: the bytes of a string never reach an `int` parameter.
+#[test]
+fn test_php_parity_callback_argument_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/callback_argument_types.php"),
+        include_str!("../../fixtures/php_parity/callback_argument_types.out"),
+    );
+}
+
+/// `ReflectionFunction::invoke()` and `ReflectionMethod::invoke()` bind each argument by the target's
+/// own parameter types, and the `TypeError` names no call site.
+#[test]
+fn test_php_parity_reflected_call_argument_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/reflected_call_argument_types.php"),
+        include_str!("../../fixtures/php_parity/reflected_call_argument_types.out"),
+    );
+}
+
+/// Reflection and internal callbacks bind their arguments in weak mode, whatever the file declares,
+/// while the arguments themselves are evaluated in the file's own mode.
+#[test]
+fn test_php_parity_reflected_call_strict_types() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/reflected_call_strict_types.php"),
+        include_str!("../../fixtures/php_parity/reflected_call_strict_types.out"),
+    );
+}
+
+/// `file_put_contents()` with a value only the run decides joins an array, copies a stream and
+/// refuses an object that has no string form.
+#[test]
+fn test_php_parity_file_put_contents_values() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/file_put_contents_values.php"),
+        include_str!("../../fixtures/php_parity/file_put_contents_values.out"),
+    );
+}

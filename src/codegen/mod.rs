@@ -796,7 +796,12 @@ fn finalize_user_asm(
         module.required_runtime_features.eval_bridge || frame::module_materializes_backtrace(module),
         module.source_path.as_deref(),
     );
-    lower_inst::emit_invoker_called_in_routine(&mut emitter, &mut data);
+    let mut reflector_ids: Vec<u64> = ["ReflectionFunction", "ReflectionMethod"]
+        .iter()
+        .filter_map(|name| module.class_infos.get(*name).map(|class| class.class_id))
+        .collect();
+    reflector_ids.sort_unstable();
+    lower_inst::emit_invoker_called_in_routine(&mut emitter, &mut data, &reflector_ids);
     lower_inst::emit_dynamic_new_too_few_routine(
         &mut emitter,
         &mut data,

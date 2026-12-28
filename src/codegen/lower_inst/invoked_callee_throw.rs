@@ -11,6 +11,8 @@
 //! - The invoker frame is still current: it holds the descriptor and the boxed argument array.
 //!   The descriptor's signature record carries the declaration site, and its invocation record
 //!   the frame's function, class and call type.
+//! - The refused parameter's index is still in the word the refusal pushed: the parameter's own
+//!   declaration line is the error's, and -1 stands for the variadic parameter.
 //! - An internal callee has no declaration site: php then names the published call site.
 
 use crate::codegen::runtime_callable_invoker::{INVOKER_ARG_ARRAY_OFFSET, INVOKER_DESCRIPTOR_OFFSET};
@@ -18,7 +20,7 @@ use crate::codegen_support::abi;
 use crate::codegen_support::arrays::emit_array_value_type_stamp;
 use crate::codegen_support::callable_descriptor::{
     CALLABLE_DESC_INVOCATION_OFFSET, CALLABLE_DESC_SIGNATURE_OFFSET, CALLABLE_INVOCATION_FRAME_INFO_OFFSET,
-    CALLABLE_SIG_DECL_SITE_OFFSET,
+    CALLABLE_SIG_DECL_SITE_OFFSET, CALLABLE_SIG_PARAM_LINES_OFFSET, CALLABLE_SIG_VARIADIC_INDEX_OFFSET,
 };
 use crate::codegen_support::data_section::{DataSection, DataWord};
 use crate::codegen_support::emit::Emitter;
@@ -63,13 +65,19 @@ pub(super) fn emit(emitter: &mut Emitter, data: &mut DataSection, source_path: O
 /// enters the unwinder.
 fn emit_raise_aarch64(emitter: &mut Emitter) {
     let site = abi::php_site_symbol(&emitter.target);
+    emitter.instruction("ldr x15, [sp]");                                       // the refused parameter's index, -1 for the variadic one
     emitter.instruction(&format!("sub sp, sp, #{BLOCK_BYTES}"));                // the activation record and the Throwable
     emitter.instruction(&format!("str x0, [sp, #{THROWABLE_SLOT}]"));           // keep the Throwable across the capture
     // -- the declaration site, or the published call site of an internal callee --
     abi::emit_load_symbol_to_reg(emitter, "x12", &site, 0);
+    emitter.instruction("mov x14, #0");                                         // no parameter-line table yet
     abi::load_at_offset(emitter, "x9", INVOKER_DESCRIPTOR_OFFSET);
     emitter.instruction(&format!("ldr x10, [x9, #{CALLABLE_DESC_SIGNATURE_OFFSET}]")); // the callee's signature record
     emitter.instruction("cbz x10, 1f");                                         // no signature: name the call site
+    emitter.instruction(&format!("ldr x14, [x10, #{CALLABLE_SIG_PARAM_LINES_OFFSET}]"));// the parameters' own lines, or 0
+    emitter.instruction(&format!("ldr x11, [x10, #{CALLABLE_SIG_VARIADIC_INDEX_OFFSET}]"));// the variadic parameter's index
+    emitter.instruction("cmp x15, #0");                                         // a collected argument?
+    emitter.instruction("csel x15, x15, x11, ge");                              // it belongs to the variadic parameter
     emitter.instruction(&format!("add x10, x10, #{CALLABLE_SIG_DECL_SITE_OFFSET}")); // its (file, line) declaration site
     emitter.instruction("ldr x11, [x10, #8]");                                  // the declaration line
     emitter.instruction("cmp x11, #0");                                         // does the callee have one?
@@ -79,6 +87,9 @@ fn emit_raise_aarch64(emitter: &mut Emitter) {
     emitter.instruction("mov x10, x12");                                        // the published call site
     emitter.label("2");
     emitter.instruction("ldp x13, x11, [x10]");                                 // the site's file descriptor and line
+    emitter.instruction("cbz x14, 5f");                                         // every parameter is on the declaration's line
+    emitter.instruction("ldr x11, [x14, x15, lsl #3]");                         // the refused parameter's own line
+    emitter.label("5");
     emitter.instruction(&format!("str x11, [x0, #{THROWABLE_CREATION_LINE_OFFSET}]")); // getLine()
     emitter.instruction("cbz x13, 3f");                                         // zero is the entry file, already stamped
     emitter.instruction("ldp x10, x11, [x13]");                                 // the file's path pointer and length
@@ -114,20 +125,29 @@ fn emit_raise_aarch64(emitter: &mut Emitter) {
 /// x86_64 tail of the routine; see [`emit_raise_aarch64`]. The Throwable arrives in `rax`.
 fn emit_raise_x86_64(emitter: &mut Emitter) {
     let site = abi::php_site_symbol(&emitter.target);
+    emitter.instruction("mov rcx, QWORD PTR [rsp]");                            // the refused parameter's index, -1 for the variadic one
     emitter.instruction(&format!("sub rsp, {BLOCK_BYTES}"));                    // the activation record and the Throwable
     emitter.instruction(&format!("mov QWORD PTR [rsp + {THROWABLE_SLOT}], rax")); // keep the Throwable across the capture
     // -- the declaration site, or the published call site of an internal callee --
     abi::emit_load_symbol_to_reg(emitter, "r8", &site, 0);
+    emitter.instruction("xor edx, edx");                                        // no parameter-line table yet
     abi::load_at_offset(emitter, "r9", INVOKER_DESCRIPTOR_OFFSET);
     emitter.instruction("mov r10, r8");                                         // the published call site by default
     emitter.instruction(&format!("mov r11, QWORD PTR [r9 + {CALLABLE_DESC_SIGNATURE_OFFSET}]")); // the callee's signature record
     emitter.instruction("test r11, r11");                                       // does the callee have a signature?
     emitter.instruction("jz 1f");                                               // no: name the call site
+    emitter.instruction(&format!("mov rdx, QWORD PTR [r11 + {CALLABLE_SIG_PARAM_LINES_OFFSET}]"));// the parameters' own lines, or 0
+    emitter.instruction("test rcx, rcx");                                       // a collected argument?
+    emitter.instruction(&format!("cmovs rcx, QWORD PTR [r11 + {CALLABLE_SIG_VARIADIC_INDEX_OFFSET}]"));// it belongs to the variadic parameter
     emitter.instruction(&format!("add r11, {CALLABLE_SIG_DECL_SITE_OFFSET}"));  // its (file, line) declaration site
     emitter.instruction("cmp QWORD PTR [r11 + 8], 0");                          // does the callee have a declaration line?
     emitter.instruction("cmovne r10, r11");                                     // an internal callee names the call site
     emitter.label("1");
     emitter.instruction("mov r11, QWORD PTR [r10 + 8]");                        // the site's line
+    emitter.instruction("test rdx, rdx");                                       // is a parameter on a line of its own?
+    emitter.instruction("jz 5f");                                               // no: the declaration's line
+    emitter.instruction("mov r11, QWORD PTR [rdx + rcx * 8]");                  // the refused parameter's own line
+    emitter.label("5");
     emitter.instruction(&format!("mov QWORD PTR [rax + {THROWABLE_CREATION_LINE_OFFSET}], r11")); // getLine()
     emitter.instruction("mov r10, QWORD PTR [r10]");                            // the site's file descriptor
     emitter.instruction("test r10, r10");                                       // is it the entry file?
