@@ -12,6 +12,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 /* Creates the empty sibling used by writable SimpleXML dimension fetches. */
 void *elephc_libxml2_v1_sx_append_sibling(void *raw) {
@@ -73,6 +74,8 @@ static void sx_diagnostic_error(void *raw, const xmlError *error) {
         (error->level >= XML_ERR_ERROR && (capture->options & XML_PARSE_NOERROR))) return;
     if (capture->formatted == 2 && error->message) {
         size_t length = strlen(error->message);
+        /* PHP prints on the newline: "Validation failed: no DTD found !" has none and is only listed. */
+        if (!length || error->message[length - 1] != '\n') return;
         while (length && error->message[length - 1] == '\n') length--;
         sx_diagnostic_fragment(capture, "%s%.*s", error->level == XML_ERR_WARNING ? "Notice: " : "Warning: ",
             (int)length, error->message);
@@ -91,6 +94,13 @@ static void sx_diagnostic_finish(struct sx_diagnostics *capture, char **diagnost
     if (capture->text) xmlBufferFree(capture->text);
     if (capture->records) xmlBufferFree(capture->records);
 }
+/* DOM names a document read from a string after the working directory, for later errors. */
+static void sx_working_directory_url(xmlDocPtr doc) {
+    char path[4096];
+    if (!getcwd(path, sizeof(path) - 1)) return;
+    strcat(path, "/");
+    doc->URL = xmlStrdup((const xmlChar *)path);
+}
 /* Parse bytes while preserving the formatter's description, source and caret lines. */
 void *elephc_libxml2_v1_sx_parse(const char *data, int len, int options, const char *url,
         int diagnostic_style, char **diagnostics) {
@@ -100,6 +110,7 @@ void *elephc_libxml2_v1_sx_parse(const char *data, int len, int options, const c
     struct sx_diagnostics capture = { xmlBufferCreate(), options, diagnostic_style, context, xmlBufferCreate() };
     xmlCtxtSetErrorHandler(context, sx_diagnostic_error, &capture);
     xmlDocPtr doc = xmlCtxtReadMemory(context, data, len, url && *url ? url : NULL, NULL, options);
+    if (diagnostic_style == 2 && doc && !doc->URL) sx_working_directory_url(doc);
     sx_diagnostic_finish(&capture, diagnostics);
     xmlFreeParserCtxt(context);
     return doc;

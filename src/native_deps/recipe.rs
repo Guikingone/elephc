@@ -77,7 +77,7 @@ fn built_in_recipe(package: &str, revision: u32) -> Option<BuiltInRecipe> {
         ("libssh2", 2) => Some(BuiltInRecipe::Libssh2),
         ("curl", 4) => Some(BuiltInRecipe::Curl),
         ("libmagic", 13) => Some(BuiltInRecipe::Libmagic),
-        ("libxml2", 12) => Some(BuiltInRecipe::Libxml2),
+        ("libxml2", 13) => Some(BuiltInRecipe::Libxml2),
         ("gmp", 2) => Some(BuiltInRecipe::Gmp),
         ("libsodium", 1) => Some(BuiltInRecipe::Sodium),
         ("libtidy", 1) => Some(BuiltInRecipe::Libtidy),
@@ -218,8 +218,8 @@ mod tests {
     #[test]
     fn libxml2_recipe_revision_has_dispatcher() {
         assert!(
-            built_in_recipe("libxml2", 12).is_some(),
-            "missing built-in recipe for libxml2 revision 11"
+            built_in_recipe("libxml2", 13).is_some(),
+            "missing built-in recipe for libxml2 revision 13"
         );
         assert!(built_in_recipe("libxml2", 1).is_none());
         assert!(built_in_recipe("libxml2", 2).is_none());

@@ -945,8 +945,8 @@ fn guard_boxed_object_reference_argument(
 }
 
 /// Whether a by-reference parameter of type `ty` takes a boxed cell a promoted local can share:
-/// `mixed` (or a declared `callable`, stored the same way), an object, a union of objects only (`A|B`), or a NULLABLE union of objects, arrays
-/// and floats (`?Base`, `?array`, `?float`). The checker authorizes promotion only for a whole
+/// `mixed` (or a declared `callable`, stored the same way), an object, a union of objects only (`A|B`), a NULLABLE union of objects, arrays
+/// and floats (`?Base`, `?array`, `?float`), or one of arrays and objects (`iterable`). The checker authorizes promotion only for a whole
 /// local it gave boxed storage: one that may receive `null` (or a sibling class) through such a
 /// parameter, which its typed slot could not hold.
 fn boxed_reference_param_type(ty: &PhpType) -> bool {
@@ -957,7 +957,10 @@ fn boxed_reference_param_type(ty: &PhpType) -> bool {
                 && members
                     .iter()
                     .all(|member| matches!(member, PhpType::Object(_) | PhpType::Void));
-            let nullable_heap_or_float = members.iter().any(|member| matches!(member, PhpType::Void))
+            let has = |wanted: fn(&PhpType) -> bool| members.iter().any(wanted);
+            let containers = has(|member| matches!(member, PhpType::Object(_)))
+                && has(|member| matches!(member, PhpType::Array(_) | PhpType::AssocArray { .. }));
+            let nullable_heap_or_float = (containers || has(|member| matches!(member, PhpType::Void)))
                 && members.iter().all(|member| {
                     member.is_php_array()
                         || matches!(

@@ -195,6 +195,16 @@ impl Function {
         !self.flags.is_synthetic || self.source_name.is_some()
     }
 
+    /// Whether a trace names this body: a PHP function, or a reflection method that enters the
+    /// program's own code (`ReflectionFunction->invoke(7)`), whose callee then has no call site.
+    pub(crate) fn has_trace_frame(&self) -> bool {
+        const ENTERING: [&str; 4] = ["invoke", "invokeArgs", "newInstance", "newInstanceArgs"];
+        self.has_source_identity()
+            || self.name.split_once("::").is_some_and(|(class, method)| {
+                class.starts_with("Reflection") && ENTERING.iter().any(|name| name.eq_ignore_ascii_case(method))
+            })
+    }
+
     /// Counts instruction and terminator value uses without counting definitions.
     ///
     /// Keyed with `FxHasher`: passes and codegen recount every body several times, and SipHash

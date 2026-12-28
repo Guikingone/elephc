@@ -1038,7 +1038,17 @@ fn decl_class_domdocument() -> Stmt {
                     s_if(e_not(e_this_prop("preserveWhiteSpace")), vec![s_assign("options", e_binop(e_var("options"), BinOp::BitOr, e_int(256)))], vec![], None),
                     s_if(e_this_prop("recover"), vec![s_assign("options", e_binop(e_var("options"), BinOp::BitOr, e_int(1)))], vec![], None),
                     s_if(e_this_prop("substituteEntities"), vec![s_assign("options", e_binop(e_var("options"), BinOp::BitOr, e_int(2)))], vec![], None),
-                    s_return(e_expr_call(e_str("__elephc_simplexml_load_dom"), vec![e_this(), e_var("source"), e_var("options"), e_var("uri"), e_var("caller")])),
+                    s_if(e_this_prop("resolveExternals"), vec![s_assign("options", e_binop(e_var("options"), BinOp::BitOr, e_int(8)))], vec![], None),
+                    s_if(e_this_prop("validateOnParse"), vec![s_assign("options", e_binop(e_var("options"), BinOp::BitOr, e_int(16)))], vec![], None),
+                    s_assign("loaded", e_cast(CastType::Bool, e_expr_call(e_str("__elephc_simplexml_load_dom"), vec![e_this(), e_var("source"), e_var("options"), e_var("uri"), e_var("caller")]))),
+                    // The bridge names a document read from a string after the working directory too.
+                    s_if(
+                        e_binop(e_var("loaded"), BinOp::And, e_binop(e_var("uri"), BinOp::StrictEq, e_str(""))),
+                        vec![s_prop_assign(e_this(), "__elephc_dom_uri", e_binop(e_cast(CastType::String, e_call("getcwd", vec![])), BinOp::Concat, e_str("/")))],
+                        vec![],
+                        None,
+                    ),
+                    s_return(e_var("loaded")),
                 ]),
         )
         .build()

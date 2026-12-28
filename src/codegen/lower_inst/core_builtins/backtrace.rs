@@ -1254,6 +1254,8 @@ fn emit_argument_array_from_live_locals(ctx: &mut FunctionContext<'_>) -> Result
                 .filter(|(name, _)| {
                     name != crate::func_args::HIDDEN_ARGS_PARAM
                         && name != crate::func_args::HIDDEN_ARGC_PARAM
+                        // The sort's name for its own messages is not an argument of `usort()`.
+                        && !(name == "name" && ctx.function.name == crate::array_gradual_prelude::ZS_ORDER_NAME)
                         && source_variadic.as_deref() != Some(name.as_str())
                 })
                 .cloned()
@@ -1669,7 +1671,23 @@ fn public_function_name(ctx: &FunctionContext<'_>) -> String {
             return group.name.trim_start_matches('\\').to_string();
         }
     }
-    name.to_string()
+    internal_function_name(name).unwrap_or(name).to_string()
+}
+
+/// Returns the php function a compiler-supplied helper implements: `__elephc_array_rand` is
+/// `array_rand`, and a variant for one operand layout adds a word (`__elephc_range_gradual`).
+fn internal_function_name(name: &str) -> Option<&str> {
+    if name == crate::array_gradual_prelude::ZS_ORDER_NAME
+        || name == crate::array_gradual_prelude::ZS_SORTED_NAME
+    {
+        return Some("usort");
+    }
+    let helper = name.strip_prefix("__elephc_")?;
+    let helper = helper.strip_prefix("callable_").unwrap_or(helper);
+    let known = |name: &&str| crate::builtins::registry::lookup(name).is_some();
+    Some(helper).filter(known).or_else(|| {
+        helper.rsplit_once('_').map(|(function, _)| function).filter(known)
+    })
 }
 
 /// Returns the compact callable spelling used by `debug_print_backtrace()`.

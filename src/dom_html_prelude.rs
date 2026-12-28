@@ -39,6 +39,7 @@ mod libxml;
 mod node_cache;
 mod node_tree;
 mod text;
+mod validate;
 mod writer_html;
 mod writer_xml;
 mod xpath;

@@ -16,6 +16,7 @@ mod diagnostics;
 mod ffi;
 mod iteration;
 mod dom_tree;
+mod dom_validate;
 mod dom_element;
 mod dom_write;
 mod html_dump;

@@ -91,7 +91,7 @@ echo '|', $text->nodeValue, '|', $document->saveXML(), '|', XML_DOCUMENT_TYPE_NO
     assert_eq!(out, "owner|content|<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n|10");
 }
 
-/// Verifies the parsing predicates: well-formed XML loads, validation is not provided.
+/// Verifies the parsing predicates: well-formed XML loads and is validated against a schema.
 #[test]
 fn test_dom_parse_predicates() {
     let out = compile_and_run(
@@ -100,12 +100,12 @@ $document = new \DOMDocument();
 $document->validateOnParse = true;
 $loaded = $document->loadXML('<root/>');
 $document->normalizeDocument();
-$valid = $document->schemaValidateSource('<schema/>');
+$valid = $document->schemaValidateSource('<schema xmlns="http://www.w3.org/2001/XMLSchema"><element name="root"/></schema>');
 echo $document->validateOnParse ? 'set' : 'unset';
 echo '|', $loaded ? 'yes' : 'no', '|', $valid ? 'yes' : 'no';
 "#,
     );
-    assert_eq!(out, "set|yes|no");
+    assert_eq!(out, "set|yes|yes");
 }
 
 // ---- php-verified DOM behaviour (generated from snippets run under php 8.5) ----

@@ -1687,7 +1687,7 @@ fn emit_class_method(
         emitter.target,
         regalloc_linear,
         true,
-        shared.module_runtime_facts(module).backtrace && function.has_source_identity(),
+        shared.module_runtime_facts(module).backtrace && function.has_trace_frame(),
     );
     let epilogue_label = format!("{}_epilogue", entry_label);
     let mut ctx = FunctionContext::new(

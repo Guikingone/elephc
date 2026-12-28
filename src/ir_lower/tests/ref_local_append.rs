@@ -273,8 +273,8 @@ touchUnknown($items); echo count($items);
     }
 }
 
-/// A local handed to an untyped `&` parameter is boxed, so its `foreach` dispatches on the box
-/// and splits the container inside it; a never-widened `iterable &` parameter keeps the view.
+/// A local handed to an untyped or `iterable` `&` parameter is boxed, so its `foreach` dispatches
+/// on the box and splits the container inside it.
 #[test]
 fn ref_local_dynamic_iterable_foreach_owns_writeback_on_all_targets() {
     use crate::ir::{Op, Ownership};
@@ -326,11 +326,12 @@ function mutateDynamicIterable(iterable $input, int $flag): void {{
             < indexed.find("__rt_decref_array").unwrap(), "{name}: {indexed}");
         assert!(!hash.contains("__rt_decref"), "{name}: a hash is converted in place:\n{hash}");
 
+        // `iterable &` shares the caller's boxed cell too: the callee may swap list and object.
         let (typed, _) = lower_view_fixture(&fixture("iterable", "[]"), name);
         let function = view_function(&typed, "mutateDynamicIterable");
-        assert_eq!(local_repr(function, "items"), PhpType::Iterable, "{name}: native local");
+        assert_eq!(local_repr(function, "items"), PhpType::Mixed, "{name}: boxed for `iterable &`");
         let (load, _, view) = operand_definition(function, Op::IterStart);
-        assert_eq!((load.op, view), (Op::LoadLocal, PhpType::Iterable), "{name}");
+        assert_eq!((load.op, view), (Op::LoadRefCell, PhpType::Mixed), "{name}");
     }
 }
 

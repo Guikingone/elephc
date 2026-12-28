@@ -2039,52 +2039,6 @@ fn document_members() -> ClassBuilder {
                         ]),
                 )
                 .method(
-                    method("validate")
-                        .returns(TypeExpr::Bool)
-                        .body(vec![
-                            s_expr(e_call("trigger_error", vec![e_str("DOMDocument::validate(): no DTD found!"), e_const("E_USER_WARNING")])),
-                            s_return(e_bool(false)),
-                        ]),
-                )
-                .method(
-                    method("schemaValidate")
-                        .param("filename", TypeExpr::Str)
-                        .param_default("flags", TypeExpr::Int, e_int(0))
-                        .keep_unread_params()
-                        .returns(TypeExpr::Bool)
-                        .body(vec![
-                            s_return(e_bool(false)),
-                        ]),
-                )
-                .method(
-                    method("schemaValidateSource")
-                        .param("source", TypeExpr::Str)
-                        .param_default("flags", TypeExpr::Int, e_int(0))
-                        .keep_unread_params()
-                        .returns(TypeExpr::Bool)
-                        .body(vec![
-                            s_return(e_bool(false)),
-                        ]),
-                )
-                .method(
-                    method("relaxNGValidate")
-                        .param("filename", TypeExpr::Str)
-                        .keep_unread_params()
-                        .returns(TypeExpr::Bool)
-                        .body(vec![
-                            s_return(e_bool(false)),
-                        ]),
-                )
-                .method(
-                    method("relaxNGValidateSource")
-                        .param("source", TypeExpr::Str)
-                        .keep_unread_params()
-                        .returns(TypeExpr::Bool)
-                        .body(vec![
-                            s_return(e_bool(false)),
-                        ]),
-                )
-                .method(
                     method("xinclude")
                         .param_default("options", TypeExpr::Int, e_int(0))
                         .keep_unread_params()

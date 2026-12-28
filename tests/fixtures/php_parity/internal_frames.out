@@ -1,0 +1,44 @@
+LogicException7
+#0 [internal function]: {closure:FILE:7}(7)
+#1 FILE(5): ReflectionFunction->invoke(7)
+#2 FILE(8): H->go(0, 7)
+#3 {main}
+LogicException7
+#0 [internal function]: {closure:FILE:7}(7)
+#1 FILE(5): ReflectionFunction->invokeArgs(Array)
+#2 FILE(8): H->go(1, 7)
+#3 {main}
+Exception2
+#0 [internal function]: A->m(7)
+#1 FILE(5): ReflectionMethod->invoke(Object(A), 7)
+#2 FILE(8): H->go(2, 7)
+#3 {main}
+Exception2
+#0 [internal function]: A->m(7)
+#1 FILE(5): ReflectionMethod->invokeArgs(Object(A), Array)
+#2 FILE(8): H->go(3, 7)
+#3 {main}
+Exception6
+#0 [internal function]: B->__construct(7)
+#1 FILE(5): ReflectionClass->newInstance(7)
+#2 FILE(8): H->go(4, 7)
+#3 {main}
+Exception6
+#0 [internal function]: B->__construct(7)
+#1 FILE(5): ReflectionClass->newInstanceArgs(Array)
+#2 FILE(8): H->go(5, 7)
+#3 {main}
+usort
+#0 [internal function]: {closure:sorted():9}(2, 'a')
+#1 FILE(9): usort(Array, Object(Closure))
+#2 FILE(10): sorted(Array)
+#3 FILE(11): {closure:FILE:10}()
+#4 {main}
+array_rand(): Argument #1 ($array) must not be empty
+#0 FILE(10): array_rand(Array)
+#1 FILE(11): {closure:FILE:10}()
+#2 {main}
+array_combine(): Argument #1 ($keys) and argument #2 ($values) must have the same number of elements
+#0 FILE(10): array_combine(Array, Array)
+#1 FILE(11): {closure:FILE:10}()
+#2 {main}

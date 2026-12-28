@@ -1619,6 +1619,27 @@ fn test_php_parity_engine_error_lines() {
     );
 }
 
+/// A trace names the internal function that ran the program's callback, under its php name and
+/// with its own arguments, and gives the callback no call site.
+#[test]
+fn test_php_parity_internal_frames() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/internal_frames.php"),
+        include_str!("../../fixtures/php_parity/internal_frames.out"),
+    );
+}
+
+/// `DOMDocument::validate()`, `schemaValidate*()` and `relaxNGValidate*()` answer, list and print
+/// what php does, for loaded documents and for documents the program built.
+#[test]
+fn test_php_parity_dom_validation() {
+    if skip_without_xml_native("test_php_parity_dom_validation") { return; }
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/dom_validation.php"),
+        include_str!("../../fixtures/php_parity/dom_validation.out"),
+    );
+}
+
 /// `iterable &$x` shares the caller's variable, property or static property, reads it and writes
 /// an array or an object through it, for direct and runtime-named calls.
 #[test]

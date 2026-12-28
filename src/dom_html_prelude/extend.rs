@@ -152,6 +152,7 @@ pub(crate) const PACKAGES: &[fn(&mut Contributions)] = &[
     super::chardata::contribute,
     super::node_tree::contribute,
     super::element_document::contribute,
+    super::validate::contribute,
     super::html_parser::contribute,
     super::writer_xml::contribute,
     super::writer_html::contribute,
