@@ -1471,3 +1471,33 @@ $kept = $argc > 0 ? (require __DIR__.'/inc.php') : null; echo id(), $kept->a;
     let out = compile_and_run_files(&[("main.php", main), ("inc.php", "<?php return new LL;")], "main.php");
     assert_eq!(out, "1111120");
 }
+
+/// A class the source names is compiled in from the start, but `get_declared_classes()` lists it
+/// where the include of its file declared it, its parent after it.
+#[test]
+fn test_declared_classes_follow_the_order_of_their_includes() {
+    let loader = r#"<?php
+spl_autoload_register(function (string $c) { $f = __DIR__ . '/../src/' . str_replace('\\', '/', substr($c, 4)) . '.php'; if (is_file($f)) require $f; });
+"#;
+    let main = r#"<?php
+require __DIR__ . '/vendor/autoload.php';
+use App\E\{Post, Tag, User};
+function make(int $n) { return match ($n) { 7 => new User, 8 => new Post, 9 => new Tag, default => null }; }
+foreach (['Post', 'Tag', 'User'] as $f) { require_once __DIR__ . "/src/E/$f.php"; }
+make(9);
+echo implode(',', array_filter(get_declared_classes(), fn ($c) => str_starts_with($c, 'App\\')));
+"#;
+    let out = compile_and_run_files(
+        &[
+            ("main.php", main),
+            ("composer.json", r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#),
+            ("vendor/autoload.php", loader),
+            ("src/E/Base.php", "<?php namespace App\\E; class Base { }"),
+            ("src/E/Post.php", "<?php namespace App\\E; class Post { public $n = 1; }"),
+            ("src/E/Tag.php", "<?php namespace App\\E; class Tag extends Base { public $n = 2; }"),
+            ("src/E/User.php", "<?php namespace App\\E; class User { public $n = 3; }"),
+        ],
+        "main.php",
+    );
+    assert_eq!(out, "App\\E\\Post,App\\E\\Tag,App\\E\\Base,App\\E\\User");
+}

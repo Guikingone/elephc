@@ -10,8 +10,8 @@
 //! Key details:
 //! - One routine and one flag per class that creates cases; every other class costs nothing. A
 //!   site that ran already pays one load and one branch.
-//! - The routines keep every integer register: they only call the lazy case materializers, which
-//!   save them all. So a site may sit anywhere in an expression.
+//! - The routines keep every integer register but the scratch one a symbol store borrows
+//!   (`x9`, `r10`/`r11`): they only call the lazy case materializers, which save them all.
 //! - The cases are per request under `--web`, so the flags are cleared with their slots.
 
 use crate::codegen::abi;
@@ -51,7 +51,7 @@ pub(super) fn emit_guarded_call(ctx: &mut FunctionContext<'_>, class_id: u64) {
 }
 
 /// Calls the routine of the class whose id is in `x11` (AArch64) or `r11` (x86_64). The class must
-/// have one. Uses `x10`/`r10` besides; keeps every other integer register.
+/// have one. Uses `x10`/`r10` besides, and `x9` as scratch; keeps every other integer register.
 pub(super) fn emit_call_by_class_id(ctx: &mut FunctionContext<'_>) {
     let classes = &ctx.module.class_enum_cases;
     let count = classes.keys().next_back().map_or(0, |last| last + 1);

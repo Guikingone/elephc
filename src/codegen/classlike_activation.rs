@@ -10,6 +10,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::codegen_support::runtime::ClassLikeRaise;
 use crate::ir::{Immediate, Module};
 use crate::names::php_symbol_key;
 use crate::parser::ast::ClassLikeKind;
@@ -143,10 +144,19 @@ pub(super) fn anonymous_declaration_cells(module: &Module) -> Vec<String> {
 /// Raises an activation cell that is still clear, giving it the next declaration rank
 /// (`__rt_classlike_raise`); a raised one keeps its state and rank.
 pub(super) fn emit_raise_cell(emitter: &mut crate::codegen_support::emit::Emitter, cell: &str) {
+    emit_raise_cell_as(emitter, cell, ClassLikeRaise::Declared);
+}
+
+/// Raises an activation cell from a site of the given kind.
+pub(super) fn emit_raise_cell_as(
+    emitter: &mut crate::codegen_support::emit::Emitter,
+    cell: &str,
+    kind: ClassLikeRaise,
+) {
     use crate::codegen_support::abi;
     let address = abi::temp_int_reg(emitter.target);
     abi::emit_symbol_address(emitter, address, cell);
-    abi::emit_call_label(emitter, "__rt_classlike_raise");
+    abi::emit_call_label(emitter, kind.symbol());
 }
 
 /// Activation cells raised when `kind`/`name` is declared: its own cell followed by the cells

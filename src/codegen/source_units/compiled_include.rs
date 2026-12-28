@@ -109,7 +109,9 @@ fn emit_declaration_activation(
     abi::emit_frame_prologue(emitter, 16);
     for cell in cells {
         let cell = data.add_comm(cell.clone(), 8);
-        crate::codegen::classlike_activation::emit_raise_cell(emitter, &cell);
+        crate::codegen::classlike_activation::emit_raise_cell_as(
+            emitter, &cell, crate::codegen_support::runtime::ClassLikeRaise::Included,
+        );
     }
     abi::emit_load_int_immediate(emitter, abi::int_result_reg(emitter), 1); // a declaration file evaluates to int 1
     emit_box_current_value_as_mixed(emitter, &PhpType::Int);

@@ -207,6 +207,7 @@ mod native_property_child_probes;
 mod shared_property_reads;
 mod runtime_name_ladder_size;
 mod erased_write_helpers;
+mod enum_case_creation;
 
 /// The bodies that hold the lowering of the property writes `function` makes through a receiver that
 /// lost its class: the function itself and the shared helpers those writes call

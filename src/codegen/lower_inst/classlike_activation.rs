@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::codegen::classlike_activation::PRELOADED_DECLARATION;
+use crate::codegen_support::runtime::ClassLikeRaise;
 
 /// Marks a compiled interface as declared for this request, or stops the program with php's
 /// redeclaration fatal when an earlier activation already declared it.
@@ -67,9 +68,11 @@ pub(super) fn lower_classlike_activate(
         if ctx.is_main && ctx.module.deferred_class_loads.contains(&crate::names::php_symbol_key(name)) {
             return Ok(());
         }
+        // At startup the event only says the source names the class: php loads it later.
+        let kind = if ctx.is_main { ClassLikeRaise::Early } else { ClassLikeRaise::Declared };
         for cell in &closure {
             ctx.data.add_comm(cell.clone(), 8);
-            crate::codegen::classlike_activation::emit_raise_cell(ctx.emitter, cell);
+            crate::codegen::classlike_activation::emit_raise_cell_as(ctx.emitter, cell, kind);
         }
         return Ok(());
     }
