@@ -37,9 +37,23 @@ use super::{
 };
 use crate::codegen::{CodegenIrError, Result};
 
+/// The slots a hash built for `entries` keys starts with.
+///
+/// An entry takes 64 bytes where php's bucket takes 32, so a small literal must not reserve more
+/// than it holds: `['k' => 1, 'v' => 2]` kept 1,024 bytes of slots for two keys, and a program
+/// holding many of them ran out of the memory php runs in. The table grows once three quarters
+/// are taken; the count below stays under that, so filling the literal never rebuilds it.
+/// `[]` takes no slot until its first key: an object's `private $calls = []` is often never written.
+fn initial_hash_capacity(entries: u32) -> u32 {
+    match entries {
+        0 => 0,
+        _ => (entries.saturating_mul(4) / 3 + 1).max(4),
+    }
+}
+
 /// Lowers associative-array allocation through the shared runtime constructor.
 pub(super) fn lower_hash_new(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
-    let capacity = (expect_capacity(inst)? * 2).max(16);
+    let capacity = initial_hash_capacity(expect_capacity(inst)?);
     let value_tag = hash_value_type_tag(&inst.result_php_type)?;
     match ctx.emitter.target.arch {
         Arch::AArch64 => {

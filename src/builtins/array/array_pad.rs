@@ -35,7 +35,8 @@ builtin! {
 fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     let ty = cx.checker.infer_type(&cx.args[0], cx.env)?;
     if matches!(ty, PhpType::Array(_) | PhpType::AssocArray { .. }) {
-        return Ok(ty);
+        let pad = cx.checker.infer_type(&cx.args[2], cx.env)?;
+        return Ok(if native_pad_copies(&ty, &pad) { ty } else { PhpType::php_array() });
     }
     if crate::types::checker::builtins::array_arg_is_gradually_acceptable(&ty) || ty.is_php_array() {
         return Ok(PhpType::php_array());
@@ -44,4 +45,24 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
         cx.span,
         "array_pad() first argument must be array",
     ))
+}
+
+/// Whether the native helper answers `array_pad()` over `source` with a value of type `pad`.
+///
+/// It copies 8-byte slots of a list and fills them with a value of the list's own
+/// representation, or pads a hash of integers. Any other call runs a prelude helper, whose
+/// result is a boxed PHP array: answering the source's own type for it made the caller read
+/// boxed slots through a typed element contract.
+pub(crate) fn native_pad_copies(source: &PhpType, pad: &PhpType) -> bool {
+    match source.codegen_repr() {
+        PhpType::Array(element) => {
+            let element = element.codegen_repr();
+            element == pad.codegen_repr()
+                && (matches!(
+                    element,
+                    PhpType::Int | PhpType::Bool | PhpType::Float | PhpType::Callable
+                ) || element.is_refcounted())
+        }
+        _ => false,
+    }
 }

@@ -51,7 +51,7 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     }
     if let Some(mode) = cx.args.get(2) {
         let ty = cx.checker.infer_type(mode, cx.env)?;
-        if !matches!(ty.codegen_repr(), PhpType::Int | PhpType::Bool) {
+        if !crate::builtins::int_argument_is_acceptable(&ty) {
             return Err(CompileError::new(mode.span, "array_filter() third argument must be int"));
         }
     }

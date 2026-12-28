@@ -1,0 +1,24 @@
+int(8)
+array(1) {
+  [0]=>
+  int(8)
+}
+float(0.5)
+int(32)
+int(8)
+Unsupported operand types: array ** int4
+xy
+k1 0q 1q a-b2 c1 00a 01b 12c 00a 01b 10c 1b 0a array_chunk(): Argument #2 ($length) must be greater than 011
+array_chunk(): Argument #2 ($length) must be greater than 011
+Array
+(
+    [dirname] => /a
+    [basename] => b.c
+    [extension] => c
+    [filename] => b
+)
+b.c
+Array
+(
+    [a] => 1
+)

@@ -56,7 +56,7 @@ pub(in crate::codegen_support::runtime) fn emit_throw_static_message_aarch64(
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x9");                                    // store static ValueError message pointer
     emitter.instruction(&format!("mov x9, #{}", message_len));                  // load static ValueError message length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x9");                                   // store exception message length
-    crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "x0");
+    crate::codegen_support::sentinels::emit_throwable_engine_origin(emitter);
     emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_symbol_address(emitter, "x9", "_exc_value");
     emitter.instruction("str x0, [x9]");                                        // publish the active exception object
@@ -91,7 +91,7 @@ pub(in crate::codegen_support::runtime) fn emit_throw_owned_message_aarch64(
     emitter.instruction("ldp x9, x10, [sp], #16");                              // reload the owned message pointer and length
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x9");                                    // the exception takes over the owned message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x10");                                  // store the exception message length
-    crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "x0");
+    crate::codegen_support::sentinels::emit_throwable_engine_origin(emitter);
     emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_symbol_address(emitter, "x9", "_exc_value");
     emitter.instruction("str x0, [x9]");                                        // publish the active exception object
@@ -128,7 +128,7 @@ pub(in crate::codegen_support::runtime) fn emit_throw_owned_message_x86_64(
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                        // the exception takes over the owned message pointer
     emitter.instruction("mov r10, QWORD PTR [rbp - 16]");                       // reload the owned message length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", "r10");                       // store the exception message length
-    crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "rax");
+    crate::codegen_support::sentinels::emit_throwable_engine_origin(emitter);
     emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_store_reg_to_symbol(emitter, "rax", "_exc_value", 0);             // publish the active exception object
     emitter.instruction("mov rsp, rbp");                                        // release helper frame before throwing
@@ -176,7 +176,7 @@ pub(in crate::codegen_support::runtime) fn emit_throw_static_message_x86_64(
     abi::emit_symbol_address(emitter, "r10", message_symbol);                   // materialize static ValueError message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                        // store static ValueError message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", &message_len.to_string()); // store static ValueError message length
-    crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "rax");
+    crate::codegen_support::sentinels::emit_throwable_engine_origin(emitter);
     emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_store_reg_to_symbol(emitter, "rax", "_exc_value", 0);             // publish the active exception object
     emitter.instruction("mov rsp, rbp");                                        // release helper frame before throwing

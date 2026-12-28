@@ -1,0 +1,3 @@
+222array2Cannot assign int to reference held by property ExplicitIterableHolder::$items of type Traversable|array222object1Cannot assign int to reference held by property ExplicitIterableHolder::$items of type Traversable|array
+132array233ArrayIteratorArrayIterator13ArrayIterator
+113

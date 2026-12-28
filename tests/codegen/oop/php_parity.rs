@@ -1499,8 +1499,7 @@ echo implode(',', array_filter(get_declared_classes(), fn ($c) => str_starts_wit
 "#;
     // The command line runs the autoload pass over the whole project, which the in-process
     // helpers only approximate.
-    let dir = make_cli_test_dir("declared_class_order");
-    for (path, content) in [
+    let out = build_and_run_project("declared_class_order", &[
         ("main.php", main),
         ("composer.json", r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#),
         ("vendor/autoload.php", loader),
@@ -1508,13 +1507,124 @@ echo implode(',', array_filter(get_declared_classes(), fn ($c) => str_starts_wit
         ("src/E/Post.php", "<?php namespace App\\E; class Post { public $n = 1; }"),
         ("src/E/Tag.php", "<?php namespace App\\E; class Tag extends Base { public $n = 2; }"),
         ("src/E/User.php", "<?php namespace App\\E; class User { public $n = 3; }"),
-    ] {
+    ]);
+    assert_eq!(out, "App\\E\\Post,App\\E\\Tag,App\\E\\Base,App\\E\\User");
+}
+
+/// A class file reached by a computed path runs its file-scope code, once, whether the include or
+/// the first use of its class comes first.
+#[test]
+fn test_including_a_class_file_runs_its_file_scope_code() {
+    let main = r#"<?php
+require __DIR__ . '/vendor/autoload.php';
+use App\E\{Post, Tag};
+function make(int $n) { return match ($n) { 8 => new Post, 9 => new Tag, default => null }; }
+make(8);
+echo 'used,';
+foreach (['Post', 'Tag'] as $f) { echo $f, ':'; require_once __DIR__ . "/src/E/$f.php"; }
+make(9);
+echo defined('TAG_LOADED') ? 'tag' : 'none';
+"#;
+    let loader = r#"<?php
+spl_autoload_register(function (string $c) { $f = __DIR__ . '/../src/' . str_replace('\\', '/', substr($c, 4)) . '.php'; if (is_file($f)) require_once $f; });
+"#;
+    let out = build_and_run_project("class_file_scope_code", &[
+        ("main.php", main),
+        ("composer.json", r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#),
+        ("vendor/autoload.php", loader),
+        ("src/E/Base.php", "<?php namespace App\\E; class Base { }"),
+        ("src/E/Post.php", "<?php namespace App\\E; echo '[post]'; class Post extends Base { }"),
+        ("src/E/Tag.php", "<?php namespace App\\E; if (!\\defined('TAG_LOADED')) \\define('TAG_LOADED', 1); echo '[tag]'; class Tag extends Base { }"),
+    ]);
+    assert_eq!(out, "[post]used,Post:Tag:[tag]tag");
+}
+
+/// A runtime that requires the entry script for its closure runs the entry's own statements again,
+/// over the same variables, as php does.
+#[test]
+fn test_the_entry_script_required_by_its_runtime_runs_again() {
+    let out = build_and_run_project("entry_runs_again", &[
+        (
+            "main.php",
+            r#"<?php
+if (!is_dir(__DIR__ . '/vendor')) { throw new LogicException('missing'); }
+$_SERVER['APP_X'] ??= 'x';
+$count = ($count ?? 0) + 1;
+for ($i = 0; $i < 2; $i++) { echo $_SERVER['APP_X'], $count, $i, ' '; }
+$log = static function (string $m) use (&$count) { $t = strtoupper($m); echo $t, $count, ' '; };
+$log('top');
+require_once __DIR__ . '/vendor/run.php';
+return static function (array $context) use ($log) { $log('in'); return $context['E']; };
+"#,
+        ),
+        (
+            "vendor/run.php",
+            r#"<?php
+$_SERVER['APP_X'] = 'y';
+$app = require $_SERVER['SCRIPT_FILENAME'];
+echo $app(['E' => 'prod']), $count;
+exit(0);
+"#,
+        ),
+    ]);
+    assert_eq!(out, "x10 x11 TOP1 y20 y21 TOP2 IN2 prod2");
+}
+
+/// Writes `files` under a fresh directory, builds its `main.php` with the command line, runs it
+/// and returns what it printed.
+fn build_and_run_project(name: &str, files: &[(&str, &str)]) -> String {
+    let dir = make_cli_test_dir(name);
+    for (path, content) in files {
         let path = dir.join(path);
         std::fs::create_dir_all(path.parent().expect("a file has a directory")).unwrap();
         std::fs::write(path, content).unwrap();
     }
     let build = elephc_cli_command(&dir).arg("main.php").output().expect("failed to run elephc CLI");
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
-    let run = std::process::Command::new(dir.join("main")).output().expect("failed to run the program");
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "App\\E\\Post,App\\E\\Tag,App\\E\\Base,App\\E\\User");
+    let run = std::process::Command::new(dir.join("main"))
+        .current_dir(&dir)
+        .output()
+        .expect("failed to run the program");
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    String::from_utf8_lossy(&run.stdout).into_owned()
+}
+
+/// `nl2br()` treats `\r\n` and `\n\r` as one break, a lone `\r` as one too, and writes `<br>` when
+/// `$use_xhtml` is false, in every call form.
+#[test]
+fn test_php_parity_nl2br_breaks_and_flag() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/nl2br_breaks_and_flag.php"),
+        include_str!("../../fixtures/php_parity/nl2br_breaks_and_flag.out"),
+    );
+}
+
+/// Internal functions convert an integer, flag or length they receive as `mixed`, accept lists of
+/// strings with it, and `pow()` answers an int for ints whatever the call form.
+#[test]
+fn test_php_parity_builtin_mixed_integers() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/builtin_mixed_integers.php"),
+        include_str!("../../fixtures/php_parity/builtin_mixed_integers.out"),
+    );
+}
+
+/// An error the engine raises inside an operator or an internal function reports the statement
+/// that ran it, never line 0 nor a line of the compiler's own helpers.
+#[test]
+fn test_php_parity_engine_error_lines() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/engine_error_lines.php"),
+        include_str!("../../fixtures/php_parity/engine_error_lines.out"),
+    );
+}
+
+/// `iterable &$x` shares the caller's variable, property or static property, reads it and writes
+/// an array or an object through it, for direct and runtime-named calls.
+#[test]
+fn test_php_parity_iterable_reference_parameter() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/iterable_reference_parameter.php"),
+        include_str!("../../fixtures/php_parity/iterable_reference_parameter.out"),
+    );
 }

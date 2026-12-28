@@ -438,6 +438,26 @@ pub(super) fn allocate_empty_mixed_array_result(ctx: &mut FunctionContext<'_>) {
     );
 }
 
+/// Loads a container pointer and its `int` length into the first two argument registers.
+///
+/// The length is resolved first: a boxed `mixed` length goes through a runtime conversion that
+/// clobbers the argument registers, and handing the helper the cell itself made it read the
+/// cell's address as the length.
+fn load_container_and_length_args(
+    ctx: &mut FunctionContext<'_>,
+    container: ValueId,
+    length: ValueId,
+    context: &str,
+) -> Result<()> {
+    resolve_int_operand_to_result(ctx, length, context)?;
+    abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
+    let container_reg = abi::int_arg_reg_name(ctx.emitter.target, 0);
+    ctx.load_value_to_reg(container, container_reg)?;
+    let length_reg = abi::int_arg_reg_name(ctx.emitter.target, 1);
+    abi::emit_pop_reg(ctx.emitter, length_reg);
+    Ok(())
+}
+
 /// Calls the appropriate legacy runtime helper after materializing chunk arguments.
 pub(super) fn lower_array_chunk_call(
     ctx: &mut FunctionContext<'_>,
@@ -445,16 +465,7 @@ pub(super) fn lower_array_chunk_call(
     length: ValueId,
     runtime_label: &str,
 ) -> Result<()> {
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            ctx.load_value_to_reg(array, "x0")?;
-            ctx.load_value_to_reg(length, "x1")?;
-        }
-        Arch::X86_64 => {
-            ctx.load_value_to_reg(array, "rdi")?;
-            ctx.load_value_to_reg(length, "rsi")?;
-        }
-    }
+    load_container_and_length_args(ctx, array, length, "array_chunk length")?;
     emit_array_chunk_length_guard(ctx);
     abi::emit_call_label(ctx.emitter, runtime_label);
     Ok(())
@@ -471,18 +482,8 @@ pub(super) fn lower_hash_chunk_call(
     length: ValueId,
     preserve_keys: bool,
 ) -> Result<()> {
-    let flag_reg = match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            ctx.load_value_to_reg(hash, "x0")?;
-            ctx.load_value_to_reg(length, "x1")?;
-            "x2"
-        }
-        Arch::X86_64 => {
-            ctx.load_value_to_reg(hash, "rdi")?;
-            ctx.load_value_to_reg(length, "rsi")?;
-            "rdx"
-        }
-    };
+    load_container_and_length_args(ctx, hash, length, "array_chunk length")?;
+    let flag_reg = abi::int_arg_reg_name(ctx.emitter.target, 2);
     emit_array_chunk_length_guard(ctx);
     abi::emit_load_int_immediate(ctx.emitter, flag_reg, i64::from(preserve_keys));
     abi::emit_call_label(ctx.emitter, "__rt_hash_chunk");
@@ -497,18 +498,9 @@ pub(super) fn lower_array_pad_call(
     pad_value: ValueId,
     source_elem_ty: &PhpType,
 ) -> Result<()> {
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            ctx.load_value_to_reg(array, "x0")?;
-            ctx.load_value_to_reg(target_size, "x1")?;
-            ctx.load_value_to_reg(pad_value, "x2")?;
-        }
-        Arch::X86_64 => {
-            ctx.load_value_to_reg(array, "rdi")?;
-            ctx.load_value_to_reg(target_size, "rsi")?;
-            ctx.load_value_to_reg(pad_value, "rdx")?;
-        }
-    }
+    load_container_and_length_args(ctx, array, target_size, "array_pad length")?;
+    let pad_reg = abi::int_arg_reg_name(ctx.emitter.target, 2);
+    ctx.load_value_to_reg(pad_value, pad_reg)?;
     emit_array_pad_length_guard(ctx);
     abi::emit_call_label(ctx.emitter, array_pad_runtime_helper(source_elem_ty));
     Ok(())
@@ -522,18 +514,9 @@ pub(super) fn lower_hash_int_array_pad_call(
     target_size: ValueId,
     pad_value: ValueId,
 ) -> Result<()> {
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            ctx.load_value_to_reg(array, "x0")?;
-            ctx.load_value_to_reg(target_size, "x1")?;
-            ctx.load_value_to_reg(pad_value, "x2")?;
-        }
-        Arch::X86_64 => {
-            ctx.load_value_to_reg(array, "rdi")?;
-            ctx.load_value_to_reg(target_size, "rsi")?;
-            ctx.load_value_to_reg(pad_value, "rdx")?;
-        }
-    }
+    load_container_and_length_args(ctx, array, target_size, "array_pad length")?;
+    let pad_reg = abi::int_arg_reg_name(ctx.emitter.target, 2);
+    ctx.load_value_to_reg(pad_value, pad_reg)?;
     emit_array_pad_length_guard(ctx);
     abi::emit_call_label(ctx.emitter, "__rt_hash_int_array_pad");
     Ok(())

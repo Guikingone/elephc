@@ -326,8 +326,8 @@ fn emit_throwable_runtime_line_x86_64(
 
 /// Writes an AArch64 Throwable creation line into the payload, via `scratch_reg`.
 ///
-/// `payload_reg` holds the freshly allocated payload. The store is UNCONDITIONAL even for line
-/// `0`: `__rt_heap_alloc` recycles blocks without zeroing them, so an unwritten slot would hand
+/// `payload_reg` holds the freshly allocated payload. Line `0` (no span) takes the published call
+/// site, and the slot is always written: `__rt_heap_alloc` recycles blocks without zeroing them, so an unwritten slot would hand
 /// `getLine()` whatever the previous owner left behind.
 pub(in crate::codegen::lower_inst) fn emit_throwable_creation_line_aarch64(
     ctx: &mut FunctionContext<'_>,
@@ -336,10 +336,7 @@ pub(in crate::codegen::lower_inst) fn emit_throwable_creation_line_aarch64(
     creation_line: u32,
 ) {
     if creation_line == 0 {
-        ctx.emitter.instruction(&format!(                                       // initialize the creation line even when no source span is available
-            "str xzr, [{}, #{}]",
-            payload_reg, THROWABLE_CREATION_LINE_OFFSET
-        ));                                                                     // no span on the allocating instruction: an unknown line reads back as zero
+        crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(ctx.emitter, payload_reg);
         return;
     }
     abi::emit_load_int_immediate(ctx.emitter, scratch_reg, i64::from(creation_line));
@@ -358,10 +355,14 @@ pub(in crate::codegen::lower_inst) fn emit_throwable_creation_line_x86_64(
     payload_reg: &str,
     creation_line: u32,
 ) {
+    if creation_line == 0 {
+        crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(ctx.emitter, payload_reg);
+        return;
+    }
     ctx.emitter.instruction(&format!(                                           // record the source line associated with this allocation
         "mov QWORD PTR [{} + {}], {}",
         payload_reg, THROWABLE_CREATION_LINE_OFFSET, creation_line
-    ));                                                                         // store the one-based source line of the `new` expression (zero when unknown)
+    ));                                                                         // store the one-based source line of the `new` expression
 }
 
 /// Saves the newly allocated Throwable object while constructor operands are loaded.

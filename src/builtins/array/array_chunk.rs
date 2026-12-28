@@ -73,6 +73,14 @@ fn literal_preserve_keys(flag: Option<&Expr>) -> Option<bool> {
 /// for side effects, and arity (2 or 3) is pre-validated.
 fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     let ty = cx.checker.infer_type(&cx.args[0], cx.env)?;
+    // A list of strings always runs a prelude helper, so it answers with that helper's type.
+    if matches!(&ty, PhpType::Array(element) if element.codegen_repr() == PhpType::Str) {
+        return Ok(if cx.args.len() == 2 {
+            PhpType::Array(Box::new(PhpType::Array(Box::new(PhpType::Mixed))))
+        } else {
+            PhpType::AssocArray { key: Box::new(PhpType::Mixed), value: Box::new(PhpType::Mixed) }
+        });
+    }
     let Some(preserve) = literal_preserve_keys(cx.args.get(2)) else {
         // A flag known only at run time: an INDEXED source has two arms the backend can both
         // emit, so the call answers with their union and the branch picks one, the same shape

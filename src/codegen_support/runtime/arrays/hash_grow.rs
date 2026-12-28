@@ -74,7 +74,7 @@ pub fn emit_hash_grow(emitter: &mut Emitter) {
     emitter.instruction("cmp x11, #0");                                         // is this a compaction rather than a growth?
     emitter.instruction("csel x0, x9, x0, ne");                                 // compaction keeps the old capacity, growth keeps the doubled one
     emitter.instruction("cmp x0, #0");                                          // detect an empty source capacity
-    emitter.instruction("mov x10, #1");                                         // choose a minimum grown capacity
+    emitter.instruction("mov x10, #4");                                         // four slots hold the three keys most small arrays have
     emitter.instruction("csel x0, x0, x10, ne");                                // allow the first insertion into an empty hash
     emitter.instruction("bl __rt_hash_new");                                    // allocate new table → x0
     emitter.instruction("mov x19, x0");                                         // x19 = new table (callee-saved)
@@ -167,7 +167,7 @@ fn emit_hash_grow_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmovne rdi, r12");                                     // compaction keeps the old capacity, growth keeps the doubled one
     emitter.instruction("test rdi, rdi");                                       // protect callers that grow a zero-capacity hash
     emitter.instruction("jne __rt_hash_grow_capacity_ready_x");                 // non-zero capacities can be used as-is
-    emitter.instruction("mov rdi, 1");                                          // minimum grown capacity for an empty table
+    emitter.instruction("mov rdi, 4");                                          // four slots hold the three keys most small arrays have
     emitter.label("__rt_hash_grow_capacity_ready_x");
     emitter.instruction("call __rt_hash_new");                                  // allocate the destination hash table
     emitter.instruction("mov QWORD PTR [rbp - 24], rax");                       // save the destination hash table

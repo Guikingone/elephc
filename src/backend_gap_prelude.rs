@@ -1282,7 +1282,12 @@ pub fn inject_if_used(
     // `Call to undefined function __elephc_asort_mixed()`. Recording the group is the proof
     // that the injection already happened, which is what keeps the declarations alive.
     for source in sources {
-        let tokens = crate::lexer::tokenize(source).expect("backend gap prelude must tokenize");
+        let mut tokens = crate::lexer::tokenize(source).expect("backend gap prelude must tokenize");
+        // A line of this text is no line of the program: each node gets a span of its own that
+        // names none, so an error the helper raises reports the statement that called it.
+        for (_, token) in &mut tokens {
+            token.span = crate::span::Span::synthetic();
+        }
         let parsed = crate::parser::parse(&tokens).expect("backend gap prelude must parse");
         inventory.record_program(BACKEND_GAP_GROUP, &parsed);
         combined.extend(parsed);

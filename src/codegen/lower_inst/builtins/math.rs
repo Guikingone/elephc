@@ -736,7 +736,7 @@ fn emit_throw_value_error_aarch64(
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "x0", "x9");                                // store the static ValueError message pointer
     ctx.emitter.instruction(&format!("mov x9, #{}", message_len));              // materialize the static ValueError message length
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "x0", "x9");                               // store the exception message length
-    crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "x0");
+    crate::codegen_support::sentinels::emit_throwable_engine_origin(ctx.emitter);
     ctx.emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_symbol_address(ctx.emitter, "x9", "_exc_value");
     ctx.emitter.instruction("str x0, [x9]");                                    // publish the active ValueError object
@@ -765,7 +765,7 @@ fn emit_throw_value_error_x86_64(
     ctx.emitter.instruction(&format!("lea r10, [rip + {}]", message_symbol));   // materialize the static ValueError message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "rax", "r10");                    // store the static ValueError message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "rax", &message_len.to_string());                                                                          // store the exception message length
-    crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "rax");
+    crate::codegen_support::sentinels::emit_throwable_engine_origin(ctx.emitter);
     ctx.emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     ctx.emitter.instruction("mov QWORD PTR [rip + _exc_value], rax");           // publish the active ValueError object
     ctx.emitter.instruction("mov rsp, rbp");                                    // release the helper frame before throwing

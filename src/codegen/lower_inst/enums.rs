@@ -441,7 +441,7 @@ fn emit_throw_value_error_from_string_result_aarch64(ctx: &mut FunctionContext<'
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "x0", "x9");                                // store dynamic exception message pointer
     abi::emit_load_temporary_stack_slot(ctx.emitter, "x9", 8);
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "x0", "x9");                               // store dynamic exception message length
-    crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "x0");
+    crate::codegen_support::sentinels::emit_throwable_engine_origin(ctx.emitter);
     ctx.emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_store_reg_to_symbol(ctx.emitter, "x0", "_exc_value", 0);
     abi::emit_release_temporary_stack(ctx.emitter, 16);
@@ -462,7 +462,7 @@ fn emit_throw_value_error_from_string_result_x86_64(ctx: &mut FunctionContext<'_
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "rax", "r10");                    // store dynamic exception message pointer
     abi::emit_load_temporary_stack_slot(ctx.emitter, "r10", 8);
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "rax", "r10");                   // store dynamic exception message length
-    crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "rax");
+    crate::codegen_support::sentinels::emit_throwable_engine_origin(ctx.emitter);
     ctx.emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_store_reg_to_symbol(ctx.emitter, "rax", "_exc_value", 0);
     abi::emit_release_temporary_stack(ctx.emitter, 16);
@@ -1267,7 +1267,7 @@ fn emit_throw_enum_from_type_error_aarch64(
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "x0", "x9");                                // store static exception message pointer
     abi::emit_load_int_immediate(ctx.emitter, "x9", message_len as i64);
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "x0", "x9");                               // store static exception message length
-    crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "x0");
+    crate::codegen_support::sentinels::emit_throwable_engine_origin(ctx.emitter);
     ctx.emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_store_reg_to_symbol(ctx.emitter, "x0", "_exc_value", 0);
     abi::emit_jump(ctx.emitter, "__rt_throw_current");
@@ -1291,7 +1291,7 @@ fn emit_throw_enum_from_type_error_x86_64(
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(ctx.emitter, "rax", "r10");                    // store static exception message pointer
     abi::emit_load_int_immediate(ctx.emitter, "r10", message_len as i64);
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(ctx.emitter, "rax", "r10");                   // store static exception message length
-    crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "rax");
+    crate::codegen_support::sentinels::emit_throwable_engine_origin(ctx.emitter);
     ctx.emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
     abi::emit_store_reg_to_symbol(ctx.emitter, "rax", "_exc_value", 0);
     abi::emit_jump(ctx.emitter, "__rt_throw_current");

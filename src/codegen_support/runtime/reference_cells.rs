@@ -12,7 +12,7 @@
 
 use crate::codegen_support::{abi, emit::Emitter, platform::Arch};
 use crate::codegen_support::sentinels::{
-    emit_store_reference_cell_canary, emit_throwable_creation_line_unknown, x86_64_heap_kind_word,
+    emit_store_reference_cell_canary, emit_throwable_engine_origin, x86_64_heap_kind_word,
     REFERENCE_CELL_HEAP_KIND,
     REFERENCE_CELL_PAYLOAD_BYTES, UNINITIALIZED_TYPED_PROPERTY_SENTINEL,
 };
@@ -529,7 +529,7 @@ fn emit_reference_error_allocator(
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x9");                            // borrow the fixed diagnostic message
             abi::emit_load_int_immediate(emitter, "x9", length);
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x9");                           // publish the complete message pair
-            emit_throwable_creation_line_unknown(emitter, "x0");
+            emit_throwable_engine_origin(emitter);
             emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET));                          // previous defaults to null
         }
         Arch::X86_64 => {
@@ -541,7 +541,7 @@ fn emit_reference_error_allocator(
             abi::emit_symbol_address(emitter, "r10", message);
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                // borrow the fixed diagnostic message
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", &length.to_string()); // publish the message byte length
-            emit_throwable_creation_line_unknown(emitter, "rax");
+            emit_throwable_engine_origin(emitter);
             emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET));                 // previous defaults to null
         }
     }

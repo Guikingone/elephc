@@ -417,6 +417,33 @@ pub(crate) fn lower_base64_decoded_len(
     store_if_result(ctx, inst)
 }
 
+/// Lowers `nl2br(string, use_xhtml?)`, passing php's default (`true`) for an omitted flag.
+pub(crate) fn lower_nl2br(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
+    if inst.operands.is_empty() || inst.operands.len() > 2 {
+        return Err(CodegenIrError::invalid_module(format!(
+            "nl2br expected 1 or 2 args, got {}",
+            inst.operands.len()
+        )));
+    }
+    let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    let flag_reg = match ctx.emitter.target.arch {
+        Arch::AArch64 => "x3",
+        Arch::X86_64 => "r10",
+    };
+    load_string_arg_to_regs(ctx, inst, 0, "nl2br", ptr_reg, len_reg)?;
+    if inst.operands.len() == 1 {
+        abi::emit_load_int_immediate(ctx.emitter, flag_reg, 1);
+    } else {
+        abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
+        materialize_truthy_flag(ctx, inst, 1, "nl2br")?;
+        let result_reg = abi::int_result_reg(ctx.emitter);
+        ctx.emitter.instruction(&format!("mov {flag_reg}, {result_reg}"));      // pass $use_xhtml beside the subject
+        abi::emit_pop_reg_pair(ctx.emitter, ptr_reg, len_reg);
+    }
+    abi::emit_call_label(ctx.emitter, "__rt_nl2br");
+    store_if_result(ctx, inst)
+}
+
 /// Lowers `ucwords(string, separators?)` with an explicit separator byte set.
 ///
 /// `__rt_ucwords` always scans a caller-supplied set, so an omitted `$separators` is

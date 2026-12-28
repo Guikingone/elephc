@@ -361,6 +361,14 @@ fn wrapper_of(name: &str, declared: &std::collections::HashSet<String>) -> Optio
                 vec![crate::synthetic_class::e_str(&format!("Cannot call {name}() dynamically"))],
             ),
         )],
+        // `pow()` is `**`: the direct call is rewritten by the name resolver, which has already run.
+        None if name == "pow" => vec![crate::synthetic_class::s_return(
+            crate::synthetic_class::e_binop(
+                args[0].clone(),
+                crate::parser::ast::BinOp::Pow,
+                args[1].clone(),
+            ),
+        )],
         None if written.is_some() => {
             use crate::synthetic_class::{e_null, e_var, s_assign, s_return};
             let call = Expr::new(
@@ -457,6 +465,7 @@ const RUNTIME_WRAPPER_IS_PARTIAL: &[&str] = &[
     "file_put_contents",
     "fopen",
     "mkdir",
+    "pow",
     "preg_replace",
     "rename",
     "rmdir",

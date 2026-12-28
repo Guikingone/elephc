@@ -14,24 +14,32 @@
 //!   function that returns a clone of that capture-less closure. The pipeline registers it as the
 //!   include unit for the canonical entry path, so the runtime's existing include-unit dispatch
 //!   calls it and receives the closure directly.
-//! - Only a trailing top-level `return` of a closure with no captures is eligible, after a prefix
-//!   whose second run does nothing (`use`, `require_once`, the resolver's declaration block, a
-//!   read-only guard that throws): evaluating that twice has no observable effect, and a closure
-//!   that captured entry locals would not be reconstructible at include time. Web and CLI entries
-//!   alike: `public/index.php` and `bin/console` are both this shape.
+//! - Only a trailing top-level `return` of a closure is eligible. The statements before it that do
+//!   nothing the second time (`use`, `require_once`, the resolver's declaration block, a read-only
+//!   guard that throws) are left out; php runs the others again, so the function starts with a copy
+//!   of them (`second_pass`), over the global variables the entry itself uses. An entry that
+//!   declares a function or a class is left alone: php's second pass would redeclare it. Web and
+//!   CLI entries alike: `public/index.php` and `bin/console` are both this shape.
+//! - Checker and lowering records are keyed by span, so the copied statements get spans of a source
+//!   identity of their own, registered for the same file.
 
-use crate::parser::ast::{ExprKind, Program, StmtKind, TypeExpr};
+use std::collections::BTreeSet;
+
 use crate::names::Name;
+use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
+use crate::parser::ast::{Expr, ExprKind, Program, Stmt, StmtKind, TypeExpr};
+use crate::span::Span;
 
 /// Name of the synthetic function that returns the entry's closure.
 pub(crate) const ENTRY_RETURN_FUNCTION: &str = "__elephc_entry_return_closure";
 
-/// Appends the synthetic entry-return function when the entry ends with a capture-less closure.
+/// Appends the synthetic entry-return function when the entry, the file `path`, ends with the
+/// return of a closure.
 ///
 /// Returns the program and whether the function was injected. The original `return` statement is
 /// left in place: the entry's own execution keeps its shape, and only the runtime self-include is
 /// served by the synthetic unit.
-pub(crate) fn inject(program: Program) -> (Program, bool) {
+pub(crate) fn inject(program: Program, path: &str) -> (Program, bool) {
     if std::env::var_os("ELEPHC_ENTRY_RETURN_DEBUG").is_some() {
         for (index, statement) in program.iter().enumerate() {
             let kind = match &statement.kind {
@@ -59,34 +67,15 @@ pub(crate) fn inject(program: Program) -> (Program, bool) {
     let Some((return_index, return_statement)) = program.iter().enumerate().rev().find(|(_, statement)| {
         matches!(
             &statement.kind,
-            StmtKind::Return(Some(expr))
-                if matches!(
-                    &expr.kind,
-                    ExprKind::Closure {
-                        captures,
-                        capture_refs,
-                        ..
-                    } if captures.is_empty() && capture_refs.is_empty()
-                )
+            StmtKind::Return(Some(expr)) if matches!(&expr.kind, ExprKind::Closure { .. })
         )
     }) else {
         return (program, false);
     };
-    let ExprKind::Closure { .. } = &match &return_statement.kind {
-        StmtKind::Return(Some(expr)) => expr,
-        _ => return (program, false),
-    }
-    .kind
-    else {
-        return (program, false);
-    };
-    // Soundness: the nested include re-executes the entry's top-level statements in PHP. Only
-    // skip that re-execution when every preceding statement is idempotent on a second pass: a
-    // `require_once`/`include_once` guard is a no-op once the file ran, and `use` declarations
-    // bind nothing at run time. Anything else (assignments, output, plain includes, namespace
-    // scopes) keeps PHP's re-execution.
-    let idempotent_prefix = program[..return_index].iter().all(|statement| {
-        matches!(
+    // The nested include runs the entry's top-level statements again. A `require_once` guard is a
+    // no-op once the file ran, and `use` binds nothing at run time; the rest has to run.
+    let again = program[..return_index].iter().filter(|statement| {
+        !(matches!(
             &statement.kind,
             StmtKind::UseDecl { .. }
                 | StmtKind::Include { once: true, .. }
@@ -95,11 +84,12 @@ pub(crate) fn inject(program: Program) -> (Program, bool) {
                 | StmtKind::IncludeOnceGuard { .. }
         ) || is_empty_declare(statement)
             || declares_only(statement)
-            || is_passed_guard(statement)
+            || is_passed_guard(statement))
     });
-    if !idempotent_prefix {
+    let Some(mut body) = second_pass(again.cloned().collect(), return_statement, &program, path) else {
         return (program, false);
-    }
+    };
+    body.push(return_statement.clone());
     let mut function = return_statement.clone();
     function.kind = StmtKind::FunctionDecl {
         type_params: Vec::new(),
@@ -113,7 +103,7 @@ pub(crate) fn inject(program: Program) -> (Program, bool) {
         // a boxed Mixed cell, so force the boxing at this function's return.
         return_type: Some(TypeExpr::Named(Name::unqualified("mixed"))),
         by_ref_return: false,
-        body: vec![return_statement.clone()],
+        body,
     };
     let mut program = program;
     // BEFORE the top-level return: the optimizer treats statements after a top-level `return` as
@@ -121,6 +111,135 @@ pub(crate) fn inject(program: Program) -> (Program, bool) {
     // that return at compile time.
     program.insert(return_index, function);
     (program, true)
+}
+
+/// The entry's statements php runs again when the entry is included, ready for the function that
+/// answers that include: the variables they and the returned closure use are the entry's globals,
+/// and their spans are their own. `None` when the function could not stand for the second pass:
+/// a statement that declares something, a bare `return`, or a closure over a variable these
+/// statements do not mention.
+fn second_pass(
+    mut statements: Vec<Stmt>,
+    returned: &Stmt,
+    program: &Program,
+    path: &str,
+) -> Option<Vec<Stmt>> {
+    let StmtKind::Return(Some(closure)) = &returned.kind else { return None };
+    let ExprKind::Closure { captures, capture_refs, .. } = &closure.kind else { return None };
+    let mut runs = true;
+    walk_nodes(&statements, &mut |node| {
+        if let Node::Stmt(statement) = node {
+            runs &= !matches!(
+                &statement.kind,
+                StmtKind::ClassDecl { .. }
+                    | StmtKind::InterfaceDecl { .. }
+                    | StmtKind::TraitDecl { .. }
+                    | StmtKind::EnumDecl { .. }
+                    | StmtKind::FunctionDecl { .. }
+                    | StmtKind::FunctionVariantGroup { .. }
+                    | StmtKind::FunctionVariantMark { .. }
+                    | StmtKind::PackedClassDecl { .. }
+                    | StmtKind::ExternFunctionDecl { .. }
+                    | StmtKind::ExternClassDecl { .. }
+                    | StmtKind::ExternGlobalDecl { .. }
+                    | StmtKind::NamespaceDecl { .. }
+                    | StmtKind::NamespaceBlock { .. }
+                    | StmtKind::Global { .. }
+                    | StmtKind::StaticVar { .. }
+                    | StmtKind::Return(None)
+            );
+        }
+    });
+    let spelled = entry_variables(&statements);
+    if !runs || captures.iter().chain(capture_refs).any(|name| !spelled.contains(name)) {
+        return None;
+    }
+    if statements.is_empty() {
+        return Some(statements);
+    }
+    let source = Span::fresh_source_id();
+    Span::register_source_path(source, path);
+    let own = |span: &mut Span| {
+        if span.is_from_source() {
+            *span = Span::new_in_source(span.source_line(), span.col, source);
+        } else if *span != Span::dummy() {
+            *span = Span::synthetic();
+        }
+    };
+    walk_nodes_mut(&mut statements, &mut |node| match node {
+        NodeMut::Stmt(statement) => own(&mut statement.span),
+        NodeMut::Expr(expr) => own(&mut expr.span),
+    });
+    // `global $x` creates `$x`, and a variable nothing sets keeps php's "Undefined variable".
+    let set = set_variables(&crate::global_decls::top_level_code(program));
+    let vars = spelled.into_iter().filter(|name| set.contains(name)).collect::<Vec<_>>();
+    if !vars.is_empty() {
+        statements.insert(0, Stmt::new(StmtKind::Global { vars }, Span::dummy()));
+    }
+    Some(statements)
+}
+
+/// The variables of the entry's scope that `statements` spell: a closure's body has its own, and
+/// contributes the ones it captures.
+fn entry_variables(statements: &[Stmt]) -> BTreeSet<String> {
+    let mut outer = statements.to_vec();
+    walk_nodes_mut(&mut outer, &mut |node| {
+        if let NodeMut::Expr(Expr { kind: ExprKind::Closure { body, .. }, .. }) = node {
+            body.clear();
+        }
+    });
+    let usage = crate::prelude_prune::usage::collect(&outer);
+    usage
+        .variables
+        .into_iter()
+        .chain(usage.storage_variables)
+        .filter(|name| {
+            name != "this"
+                && !crate::names::is_generated_local_name(name)
+                && !crate::globals_array::is_alias(name)
+                && !crate::superglobals::is_superglobal(name)
+        })
+        .collect()
+}
+
+/// The variables `statements` may set: those a statement or `++` stores to, assigned in an
+/// expression, or passed to a call (whose parameter may be a reference), and the two php sets.
+fn set_variables(statements: &[Stmt]) -> BTreeSet<String> {
+    let mut names = BTreeSet::from(["argc".to_string(), "argv".to_string()]);
+    names.extend(crate::prelude_prune::usage::collect(statements).storage_variables);
+    let mut root = |mut place: &Expr| loop {
+        match &place.kind {
+            ExprKind::Variable(name) => {
+                names.insert(name.clone());
+                break;
+            }
+            ExprKind::ArrayAccess { array: inner, .. }
+            | ExprKind::PropertyAccess { object: inner, .. }
+            | ExprKind::NamedArg { value: inner, .. }
+            | ExprKind::Spread(inner)
+            | ExprKind::ArrayReference(inner) => place = inner,
+            _ => break,
+        }
+    };
+    walk_nodes(statements, &mut |node| match node {
+        Node::Stmt(Stmt { kind: StmtKind::NestedArrayAssign { target, .. }, .. }) => root(target),
+        Node::Expr(Expr { kind: ExprKind::Assignment { target, .. }, .. })
+        | Node::Expr(Expr { kind: ExprKind::ArrayReference(target), .. }) => root(target),
+        Node::Expr(expr) => match &expr.kind {
+            ExprKind::FunctionCall { args, .. }
+            | ExprKind::ClosureCall { args, .. }
+            | ExprKind::ExprCall { args, .. }
+            | ExprKind::NewObject { args, .. }
+            | ExprKind::NewDynamic { args, .. }
+            | ExprKind::NewDynamicObject { args, .. }
+            | ExprKind::MethodCall { args, .. }
+            | ExprKind::NullsafeMethodCall { args, .. }
+            | ExprKind::StaticMethodCall { args, .. } => args.iter().for_each(&mut root),
+            _ => {}
+        },
+        _ => {}
+    });
+    names
 }
 
 /// Whether `statement` is `if (<read-only condition>) { throw ...; }` with no other branch.
@@ -223,6 +342,9 @@ fn declares_only(statement: &crate::parser::ast::Stmt) -> bool {
 mod tests {
     use super::*;
 
+    /// Path the fixtures' copied statements are filed under.
+    const ENTRY: &str = "/app/entry.php";
+
     /// Parses a small entry fixture.
     fn parse(source: &str) -> Program {
         let tokens = crate::lexer::tokenize(source).expect("fixture must tokenize");
@@ -237,7 +359,7 @@ mod tests {
         let program = parse(
             "<?php\nrequire_once __DIR__.'/vendor/runtime.php';\nreturn static function (array $context) { return $context; };",
         );
-        let (program, injected) = inject(program);
+        let (program, injected) = inject(program, ENTRY);
         assert!(injected);
         let function_index = program
             .iter()
@@ -271,7 +393,7 @@ mod tests {
         );
         let prelude = parse("<?php\nnamespace { class PreloadedHelper {} function preloaded_fn() {} }");
         program.splice(0..0, prelude);
-        let (_, injected) = inject(program);
+        let (_, injected) = inject(program, ENTRY);
         assert!(injected);
     }
 
@@ -297,7 +419,7 @@ mod tests {
         grouped.kind = StmtKind::Synthetic(std::mem::take(body));
         body.extend([grouped, published]);
         program.splice(0..0, prelude);
-        let (_, injected) = inject(program);
+        let (_, injected) = inject(program, ENTRY);
         assert!(injected);
     }
 
@@ -314,7 +436,7 @@ mod tests {
     #[test]
     fn skips_an_entry_that_declares_a_class_itself() {
         let program = parse("<?php\nclass Own {}\nreturn static function () { return 1; };");
-        let (_, injected) = inject(program);
+        let (_, injected) = inject(program, ENTRY);
         assert!(!injected);
     }
 
@@ -325,37 +447,62 @@ mod tests {
         let program = parse(
             "<?php\nif (!is_dir(dirname('/app/bin').'/vendor')) {\n    throw new LogicException('missing');\n}\nrequire_once '/app/vendor/autoload_runtime.php';\nreturn function (array $context) { return $context; };",
         );
-        let (_, injected) = inject(program);
+        let (_, injected) = inject(program, ENTRY);
         assert!(injected);
     }
 
-    /// A guard whose body can complete, or whose condition can do something, re-runs in php.
+    /// The body of the injected function, for an entry that takes one.
+    fn unit_body(source: &str) -> Option<Vec<Stmt>> {
+        let (program, injected) = inject(parse(source), ENTRY);
+        let body = program.into_iter().find_map(|statement| match statement.kind {
+            StmtKind::FunctionDecl { name, body, .. } if name == ENTRY_RETURN_FUNCTION => Some(body),
+            _ => None,
+        });
+        assert_eq!(injected, body.is_some(), "{source}");
+        body
+    }
+
+    /// php runs the entry's own statements again when the runtime includes the entry: the unit
+    /// runs a copy of them, in spans that are not the originals', before it returns the closure.
     #[test]
-    fn skips_guards_that_are_not_read_only_throws() {
+    fn copies_the_statements_that_run_again() {
         for source in [
+            "<?php\necho 'x';\nreturn static function () { return 1; };",
             "<?php\nif (!is_dir('/app/vendor')) {\n    echo 'warn';\n}\nreturn function () { return 1; };",
             "<?php\nif (!class_exists('Foo')) {\n    throw new LogicException('missing');\n}\nreturn function () { return 1; };",
-            "<?php\nif (!is_dir('/app/vendor')) {\n    throw new LogicException('a');\n} else {\n    echo 'b';\n}\nreturn function () { return 1; };",
         ] {
-            let (_, injected) = inject(parse(source));
-            assert!(!injected, "{source}");
+            let original = parse(source);
+            let body = unit_body(source).unwrap_or_else(|| panic!("{source}"));
+            assert_eq!(body.len(), 2, "{source}");
+            assert_eq!(body[0].span.source_line(), original[0].span.source_line());
+            assert_ne!(body[0].span, original[0].span, "{source}");
+            assert_eq!(body[0].span.source_path().as_deref(), Some(ENTRY));
         }
     }
 
-    /// Any other top-level statement re-runs on PHP's nested include and must keep it.
+    /// The entry's variables are globals; those of a closure's body are its own.
     #[test]
-    fn skips_an_entry_with_a_run_time_side_effect_before_the_return() {
-        let program = parse("<?php\necho 'x';\nreturn static function () { return 1; };");
-        let (_, injected) = inject(program);
-        assert!(!injected);
+    fn binds_the_entry_variables_the_second_pass_uses() {
+        let body = unit_body(
+            "<?php\n$debug = $argc > 1;\n$log = function ($line) { $own = $line; return $own; };\necho $nope;\nreturn function () use ($debug) { return $debug; };",
+        )
+        .expect("the capture is assigned by the second pass");
+        let StmtKind::Global { vars } = &body[0].kind else { panic!("{:?}", body[0].kind) };
+        assert!(vars.contains(&"debug".to_string()) && vars.contains(&"log".to_string()), "{vars:?}");
+        assert!(!vars.contains(&"nope".to_string()), "{vars:?}");
+        assert!(!vars.contains(&"own".to_string()) && !vars.contains(&"line".to_string()), "{vars:?}");
     }
 
-    /// A closure capturing entry locals cannot be reconstructed from a unit function.
+    /// A closure over a variable the entry's statements never mention cannot be rebuilt.
     #[test]
-    fn skips_a_capturing_closure() {
-        let program = parse("<?php\nreturn static function () use ($undefined) { return 1; };");
-        let (_, injected) = inject(program);
-        assert!(!injected);
+    fn skips_a_closure_over_an_unknown_variable() {
+        assert!(unit_body("<?php\nreturn static function () use ($undefined) { return 1; };").is_none());
+    }
+
+    /// A bare `return` makes the include answer null, which the copy cannot express.
+    #[test]
+    fn skips_an_entry_with_a_bare_return() {
+        assert!(unit_body("<?php\nif ($argc > 9) {\n    return;\n}\nreturn function () { return 1; };").is_none());
     }
 
     /// A user function with the synthetic name keeps its meaning; the optimization is skipped.
@@ -364,7 +511,7 @@ mod tests {
         let program = parse(
             "<?php\nfunction __elephc_entry_return_closure() { return 1; }\nrequire_once __DIR__.'/r.php';\nreturn static function () { return 1; };",
         );
-        let (_, injected) = inject(program);
+        let (_, injected) = inject(program, ENTRY);
         assert!(!injected);
     }
 }
@@ -373,13 +520,16 @@ mod tests {
 mod shape_debug {
     use super::*;
 
+    /// Path the fixtures' copied statements are filed under.
+    const ENTRY: &str = "/app/entry.php";
+
     #[test]
     fn injects_for_the_symfony_entry_shape() {
         let program = parse_entry();
         for (index, statement) in program.iter().enumerate() {
             eprintln!("{index}: {:?}", statement.kind);
         }
-        let (_, injected) = inject(program);
+        let (_, injected) = inject(program, ENTRY);
         assert!(injected, "the Symfony entry shape must be eligible");
     }
 
@@ -390,7 +540,7 @@ mod shape_debug {
         let source = "<?php\n\ndeclare(strict_types=1);\n\nuse App\\Kernel;\n\nrequire_once __DIR__.'/../vendor/autoload_runtime.php';\n\nreturn static fn (array $context): Kernel => new Kernel($context['APP_ENV'], (bool) $context['APP_DEBUG']);\n";
         let tokens = crate::lexer::tokenize(source).expect("tokenize");
         let program = crate::parser::parse(&tokens).expect("parse");
-        let (_, injected) = inject(program);
+        let (_, injected) = inject(program, ENTRY);
         assert!(injected, "a strict_types declare and an arrow function must stay eligible");
     }
 

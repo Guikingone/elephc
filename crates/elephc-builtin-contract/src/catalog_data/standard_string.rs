@@ -1355,6 +1355,12 @@ pub(crate) static CONTRACTS: &[BuiltinContract] = &[
                 default: None,
                 by_ref: false,
             },
+            ParamSpec {
+                name: "use_xhtml",
+                ty: TypeSpec::Bool,
+                default: Some(DefaultSpec::Bool(true)),
+                by_ref: false,
+            },
         ],
         variadic: None,
         variadic_by_ref: false,

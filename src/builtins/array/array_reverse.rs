@@ -97,6 +97,13 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
         // non-array.
         return Ok(PhpType::Mixed);
     }
+    // The native reverse moves one-word slots: a list of strings whose flag is only known at run
+    // time takes the same helper as a gradual source.
+    if preserve.is_none()
+        && matches!(&ty, PhpType::Array(element) if element.codegen_repr() == PhpType::Str)
+    {
+        return Ok(PhpType::Mixed);
+    }
     let Some(preserve) = preserve else {
         // Both shapes are possible, so the call answers with their union and the backend picks the
         // branch at run time, exactly as `iterator_to_array()` already does for its own flag. An

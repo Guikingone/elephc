@@ -93,7 +93,7 @@ fn emit_array_compare_recursive(emitter: &mut Emitter) {
         crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", &len.to_string());       // publish the exact PHP diagnostic length
         emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET));                     // initialize the previous exception to null
     }
-    crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, if arm { "x0" } else { "rax" });
+    crate::codegen_support::sentinels::emit_throwable_engine_origin(emitter);
     abi::emit_store_reg_to_symbol(emitter, if arm { "x0" } else { "rax" }, "_exc_value", 0);
     emitter.instruction(if arm { "ldp x29, x30, [sp], #16" } else { "add rsp, 8" }); // retire local linkage before entering the unwinder
     emitter.instruction(if arm { "b __rt_throw_current" } else { "jmp __rt_throw_current" }); // propagate Error to the nearest PHP handler

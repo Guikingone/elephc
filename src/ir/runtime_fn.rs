@@ -1014,6 +1014,7 @@ pub enum RuntimeFnId {
     SubstrCount,
     SubstrReplace,
     Trim,
+    Nl2br,
     Ucfirst,
     Ucwords,
     Vprintf,
@@ -2052,6 +2053,7 @@ impl RuntimeFnId {
             RuntimeFnId::Tan |
             RuntimeFnId::Tanh |
             RuntimeFnId::Ucfirst |
+            RuntimeFnId::Nl2br |
             RuntimeFnId::Ucwords => crate::ir::Effects::empty(),
             // A ctype call on a non-string argument emits the php-src 8.1+ deprecation
             // naming that argument's runtime type, which can enter a user error handler and
@@ -3763,11 +3765,12 @@ impl RuntimeFnId {
         // no-padding case copies via `__rt_strcopy`, a zero count returns the empty string), so
         // an owned subject -- a `mixed` cast -- is released after the call instead of being kept
         // alive by a presumed alias: one leaked block per call before.
-        // `wordwrap()` likewise reserves and writes its whole result, and `ucwords()` edits a
+        // `wordwrap()` and `nl2br()` likewise reserve and write their whole result, and `ucwords()` edits a
         // `__rt_strcopy` of its subject.
         if matches!(
             self,
             RuntimeFnId::StrRepeat | RuntimeFnId::StrPad | RuntimeFnId::Wordwrap | RuntimeFnId::Ucwords
+                | RuntimeFnId::Nl2br
         ) {
             return BuiltinResultOwnership::Independent;
         }
@@ -5222,6 +5225,7 @@ impl RuntimeFnId {
             RuntimeFnId::SubstrReplace => "substr_replace",
             RuntimeFnId::Trim => "trim",
             RuntimeFnId::Ucfirst => "ucfirst",
+            RuntimeFnId::Nl2br => "nl2br",
             RuntimeFnId::Ucwords => "ucwords",
             RuntimeFnId::Vprintf => "vprintf",
             RuntimeFnId::Vsprintf => "vsprintf",

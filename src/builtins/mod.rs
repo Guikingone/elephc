@@ -49,6 +49,18 @@ pub(crate) mod xml;
 #[cfg(test)]
 mod parity_tests;
 
+/// Whether an argument of static type `ty` may be passed to an `int` parameter of a builtin.
+///
+/// An integer or boolean is; a value whose type is only known at run time is converted, as php
+/// binds it, when the call runs.
+pub(crate) fn int_argument_is_acceptable(ty: &crate::types::PhpType) -> bool {
+    use crate::types::PhpType;
+    matches!(
+        ty.codegen_repr(),
+        PhpType::Int | PhpType::Bool | PhpType::TaggedScalar | PhpType::Mixed | PhpType::Union(_)
+    )
+}
+
 /// Answers the `call_user_func*()` builtin whose callback and argument handling the builtin
 /// `key` (a canonical lowercase name) shares, or `key` itself. `forward_static_call()` and
 /// `forward_static_call_array()` take, check and call their callback like `call_user_func()`

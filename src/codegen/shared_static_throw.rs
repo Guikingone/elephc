@@ -63,11 +63,12 @@ mod field {
 pub(in crate::codegen) const LINE_OF_CALLING_SITE: u32 = u32::MAX;
 
 /// Returns whether `ctx` is a shared helper body (a named property helper, an outlined property
-/// write), whose raises belong to the calling statement.
+/// write, a boxed operator), whose raises belong to the calling statement.
 pub(in crate::codegen) fn raises_on_calling_site(ctx: &FunctionContext<'_>) -> bool {
     ctx.function.flags.is_synthetic
         && (ctx.function.name.starts_with("_eir_shared_")
-            || ctx.function.name.starts_with(crate::names::ERASED_WRITE_HELPER_PREFIX))
+            || ctx.function.name.starts_with(crate::names::ERASED_WRITE_HELPER_PREFIX)
+            || ctx.function.name.starts_with(crate::names::BOXED_OPERATOR_PREFIX))
 }
 
 /// Returns whether this module routes its codegen-raised throwables through the shared helper.

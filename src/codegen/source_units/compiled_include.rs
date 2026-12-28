@@ -93,14 +93,49 @@ pub(super) fn declaration_activation_cells(
     cells
 }
 
+/// The function that runs each class file's file-scope code (`crate::autoload::lazy_init`), by the
+/// file's canonical path. The first use of one of the classes calls it; an include of the file
+/// does too, and whichever comes first runs the code.
+fn file_scope_initializers(module: &Module) -> crate::fast_hash::FastMap<std::path::PathBuf, String> {
+    let named = module
+        .functions
+        .iter()
+        .filter_map(|function| {
+            Some((crate::autoload::lazy_init::initialized_class(&function.name)?, function.name.as_str()))
+        })
+        .collect::<Vec<_>>();
+    let mut initializers = crate::fast_hash::FastMap::default();
+    if named.is_empty() {
+        return initializers;
+    }
+    let files = module
+        .declared_class_source_files
+        .iter()
+        .map(|(class, file)| (class.trim_start_matches('\\').to_ascii_lowercase(), file))
+        .collect::<crate::fast_hash::FastMap<_, _>>();
+    for (class, function) in named {
+        let Some(file) = files.get(&class.to_ascii_lowercase()) else { continue };
+        let path = std::path::PathBuf::from(file.as_str());
+        let path = path.canonicalize().unwrap_or(path);
+        // Any of the file's initializers runs its code once: the first by name keeps builds stable.
+        let entry = initializers.entry(path).or_insert_with(|| function.to_string());
+        if function < entry.as_str() {
+            *entry = function.to_string();
+        }
+    }
+    initializers
+}
+
 /// Emits the routine a declaration file's record runs in place of "evaluate to `1`": it raises
-/// the file's activation cells, then answers `1` like any declaration file. It takes the record's
-/// unit slot, so the include routine's guard and `_once` handling stay exactly a unit's.
+/// the file's activation cells, runs its file-scope code, then answers `1` like any declaration
+/// file. It takes the record's unit slot, so the include routine's guard and `_once` handling stay
+/// exactly a unit's.
 fn emit_declaration_activation(
     emitter: &mut Emitter,
     data: &mut DataSection,
     index: usize,
     cells: &[String],
+    initializer: Option<&str>,
 ) -> String {
     let label = format!("__rt_compiled_include_activate_{index}");
     emitter.blank();
@@ -112,6 +147,9 @@ fn emit_declaration_activation(
         crate::codegen::classlike_activation::emit_raise_cell_as(
             emitter, &cell, crate::codegen_support::runtime::ClassLikeRaise::Included,
         );
+    }
+    if let Some(function) = initializer {
+        abi::emit_call_label(emitter, &crate::names::function_symbol(function)); // run the file-scope code, once per process or request
     }
     abi::emit_load_int_immediate(emitter, abi::int_result_reg(emitter), 1); // a declaration file evaluates to int 1
     emit_box_current_value_as_mixed(emitter, &PhpType::Int);
@@ -256,6 +294,7 @@ fn emit_unserialize_value(emitter: &mut Emitter) {
 pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data: &mut DataSection) {
     let Some(includes) = module.compiled_includes.as_ref() else { return };
     let activations = declaration_activation_cells(module);
+    let initializers = file_scope_initializers(module);
     let revalidate = revalidates_data_files();
     let twin = module
         .functions
@@ -284,12 +323,21 @@ pub(super) fn emit_compiled_include(module: &Module, emitter: &mut Emitter, data
         keys.push(key);
         let cell = data.add_comm(include_guard_symbol(&include.canonical_path), 8);
         let info = match &include.kind {
-            CompiledIncludeKind::Declarations => match activations.get(&include.canonical_path) {
-                Some(cells) => {
-                    DataWord::Symbol(emit_declaration_activation(emitter, data, keys.len(), cells))
+            CompiledIncludeKind::Declarations => {
+                let cells = activations.get(&include.canonical_path);
+                let initializer = initializers.get(&include.canonical_path);
+                if cells.is_none() && initializer.is_none() {
+                    DataWord::U64(0)
+                } else {
+                    DataWord::Symbol(emit_declaration_activation(
+                        emitter,
+                        data,
+                        keys.len(),
+                        cells.map_or(&[], Vec::as_slice),
+                        initializer.map(String::as_str),
+                    ))
                 }
-                None => DataWord::U64(0),
-            },
+            }
             CompiledIncludeKind::NotCompiled => DataWord::U64(1),
             CompiledIncludeKind::Unit(function) => {
                 let unit = crate::names::function_symbol(function);

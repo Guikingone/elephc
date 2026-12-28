@@ -29,14 +29,14 @@ builtin! {
 /// Validates `pathinfo()` flag argument and returns the refined return type.
 ///
 /// Infers the optional `flags` argument (idempotent after registry pre-inference),
-/// requires it to be `Int`, and resolves its static value via `pathinfo_static_flag_value`.
+/// requires it to be an integer or a value php converts at run time, and resolves its static value via `pathinfo_static_flag_value`.
 /// Returns `AssocArray{Str,Str}` for no-flag or `PATHINFO_ALL` (15), `Str` for a known
 /// specific flag, or a union `Union(Str, AssocArray{Str,Str})` for a dynamic/unknown flag.
 fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     let flag = match cx.args.get(1) {
         Some(flag_expr) => {
             let flag_ty = cx.checker.infer_type(flag_expr, cx.env)?;
-            if flag_ty != PhpType::Int {
+            if !crate::builtins::int_argument_is_acceptable(&flag_ty) {
                 return Err(CompileError::new(
                     cx.args[1].span,
                     "pathinfo() flag must be int",

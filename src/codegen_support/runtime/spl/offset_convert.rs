@@ -29,7 +29,7 @@
 use crate::codegen_support::abi;
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
-use crate::codegen_support::sentinels::{emit_throwable_creation_line_unknown, x86_64_heap_kind_word};
+use crate::codegen_support::sentinels::{emit_throwable_engine_origin, x86_64_heap_kind_word};
 
 /// `SplFixedArray` offset rules: canonical integer strings only, null is a type error.
 pub(crate) const SPL_OFFSET_MODE_FIXED: i64 = 0;
@@ -307,7 +307,7 @@ fn emit_throw_aarch64(emitter: &mut Emitter) {
     emitter.instruction("ldp x10, x11, [sp]");                                  // recover the persisted message pair
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x10");                                   // message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x11");                                  // message byte length
-    emit_throwable_creation_line_unknown(emitter, "x0");
+    emit_throwable_engine_origin(emitter);
     // -- publish the error and unwind after retiring the construction frame --
     abi::emit_store_reg_to_symbol(emitter, "x0", "_exc_value", 0);              // publish the Throwable for the unwinder
     emitter.instruction("ldp x29, x30, [sp, #48]");                             // restore the caller frame and return address
@@ -541,7 +541,7 @@ fn emit_throw_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov r11, QWORD PTR [rbp - 32]");                       // recover the message byte length
     crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", "r10");                        // message pointer
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", "r11");                       // message byte length
-    emit_throwable_creation_line_unknown(emitter, "rax");
+    emit_throwable_engine_origin(emitter);
     // -- publish the error and unwind after retiring the construction frame --
     abi::emit_store_reg_to_symbol(emitter, "rax", "_exc_value", 0);             // publish the Throwable for the unwinder
     emitter.instruction("mov rsp, rbp");                                        // release the local frame

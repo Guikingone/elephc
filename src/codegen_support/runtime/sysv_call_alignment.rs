@@ -116,11 +116,6 @@ const NOT_STATICALLY_ANALYZABLE: &[(&str, &str)] = &[
         "__rt_vsprintf",
         "two paths reach one instruction with different frames (-72 / -88)",
     ),
-    (
-        "__rt_fiber_switch",
-        "loads `rsp` from the target Fiber or main-thread context before restoring saved \
-         registers",
-    ),
 ];
 
 /// The release chain a curl handle travels into the C bridge. These may NEVER appear in

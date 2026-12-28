@@ -40,6 +40,7 @@ mod location;
 mod scanned_location;
 pub(crate) use location::{emit_location, emit_creation_line_load};
 mod rethrow_current;
+mod engine_origin;
 mod throwable_trace;
 mod trace_cursor;
 mod ref_cell_release;
@@ -75,6 +76,7 @@ pub use matches::emit_exception_matches;
 // The fixed-data emitter defines the string this helper prints; both must agree on its bytes.
 pub(crate) use matches::{ABSENT_MESSAGE, ABSENT_MESSAGE_SYMBOL};
 pub use rethrow_current::emit_rethrow_current;
+pub(crate) use engine_origin::{emit_throwable_engine_origin, ENGINE_ORIGIN_LABEL};
 pub use throwable_trace::emit_throwable_capture_trace;
 pub use trace_cursor::emit_trace_cursor;
 pub(crate) use trace_cursor::emit_internal_reader_mark;

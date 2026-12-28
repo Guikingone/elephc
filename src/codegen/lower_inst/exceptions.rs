@@ -444,8 +444,7 @@ fn static_throw_record(
 ) -> String {
     let (fatal_label, fatal_len) = static_throw_report(ctx, class_name, message, location.as_ref());
     let (message_label, message_len) = ctx.data.add_string(message.as_bytes());
-    let on_calling_site = location.is_none()
-        && crate::codegen::shared_static_throw::raises_on_calling_site(ctx);
+    let on_calling_site = location.is_none();
     // The file of the raising code, when it is not the entry script: php attributes the error
     // to the file whose statement raised it, and a shared helper body takes the caller's.
     let throw_file = if on_calling_site {
@@ -489,8 +488,8 @@ pub(in crate::codegen) fn error_record(ctx: &mut FunctionContext<'_>, message: &
 /// both halves php prints — the ` in FILE:LINE` suffix on the uncaught report, and a `getLine()`
 /// that answers when the error is CAUGHT.
 ///
-/// A `None` location keeps the previous bytes exactly: the creation-line slot is still cleared to
-/// zero, which is what `sentinels::emit_throwable_creation_line_unknown` wrote there.
+/// A `None` location takes the published site: a body the compiler supplies has no line, and php
+/// names the statement that called the internal function it stands for.
 fn emit_static_exception_at(
     ctx: &mut FunctionContext<'_>,
     class_name: &str,
@@ -783,7 +782,7 @@ fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol:
                 abi::emit_load_int_immediate(ctx.emitter, "x9", i64::from(line));
                 abi::emit_store_to_address(ctx.emitter, "x9", "x0", crate::codegen_support::throwable_layout::LINE_OFFSET);
             } else {
-                crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "x0");
+                crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(ctx.emitter, "x0");
             }
             ctx.emitter.instruction(&format!("str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
             match from_caller {
@@ -821,7 +820,7 @@ fn emit_dynamic_throwable_object(ctx: &mut FunctionContext<'_>, class_id_symbol:
                 abi::emit_load_int_immediate(ctx.emitter, "r10", i64::from(line));
                 abi::emit_store_to_address(ctx.emitter, "r10", "rax", crate::codegen_support::throwable_layout::LINE_OFFSET);
             } else {
-                crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(ctx.emitter, "rax");
+                crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(ctx.emitter, "rax");
             }
             ctx.emitter.instruction(&format!("mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET)); // previous defaults to null
             match from_caller {
@@ -899,8 +898,17 @@ fn emit_dynamic_throw_through_helper(
     let line = ctx.current_source_location().map_or(0, |(_, line)| line);
     let label = ensure_dynamic_throw_helper(ctx, class_name, class_id_symbol);
     let line_arg = abi::int_arg_reg_name(ctx.emitter.target, 0);
-    abi::emit_load_int_immediate(ctx.emitter, line_arg, i64::from(line));
-    emit_load_source_file_record(ctx, abi::int_arg_reg_name(ctx.emitter.target, DYNAMIC_THROW_FILE_ARG));
+    let file_arg = abi::int_arg_reg_name(ctx.emitter.target, DYNAMIC_THROW_FILE_ARG);
+    if line == 0 {
+        // No line of its own (a body the compiler supplies): the published `{file, line}` site.
+        let site = abi::php_site_symbol(&ctx.emitter.target);
+        abi::emit_load_symbol_to_reg(ctx.emitter, file_arg, &site, 0);
+        abi::emit_load_from_address(ctx.emitter, line_arg, file_arg, 8);
+        abi::emit_load_from_address(ctx.emitter, file_arg, file_arg, 0);
+    } else {
+        abi::emit_load_int_immediate(ctx.emitter, line_arg, i64::from(line));
+        emit_load_source_file_record(ctx, file_arg);
+    }
     abi::emit_call_label(ctx.emitter, &label);
     true
 }

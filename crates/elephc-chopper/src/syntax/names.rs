@@ -379,6 +379,12 @@ pub const CLOSURE_SCOPE_LOCAL: &str = "__elephc_closure_scope#gen";
 /// Name prefix of the shared outlined property-write helpers (`crate::ir_lower::erased_writes`).
 pub const ERASED_WRITE_HELPER_PREFIX: &str = "__eir_erased_write@";
 
+/// Prefix of the shared bodies that apply an operator to boxed operands.
+///
+/// Such a body has no PHP line of its own: an error it raises belongs to the statement that called
+/// it.
+pub const BOXED_OPERATOR_PREFIX: &str = "__eir_boxed_operator@";
+
 /// Hidden `Int` local of an outlined property-write helper holding the call site its caller
 /// published (`_php_site`) when the helper was entered.
 ///

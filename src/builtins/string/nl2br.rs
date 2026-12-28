@@ -5,15 +5,21 @@
 //! - The builtin registry, checker, optimizer, and AST-to-EIR builtin lowering path.
 //!
 //! Key details:
-//! - The typed runtime target has a validated `Str -> Str` EIR signature.
+//! - `$use_xhtml` chooses between `<br />` and `<br>`; the backend passes php's default (`true`)
+//!   when the call leaves it out.
 //! - Concrete helper symbols and registers are selected only by the target backend.
-
-use crate::ir::{RuntimeCallTarget, UnaryStringRuntime};
 
 builtin! {
     contract: "nl2br",
-    semantics: crate::builtins::semantics::unary_string_runtime(
-        RuntimeCallTarget::UnaryString(UnaryStringRuntime::NlToBr),
-        crate::ir::Effects::PURE,
-    ),
+    semantics: semantics(),
+}
+
+/// A string can select `nl2br` at run time (`$function($value)`, `array_map('nl2br', $lines)`).
+const fn semantics() -> crate::builtins::semantics::BuiltinSemantics {
+    let mut semantics =
+        crate::builtins::semantics::runtime_fn_semantics(crate::ir::RuntimeFnId::Nl2br);
+    semantics.callable = crate::builtins::semantics::BuiltinCallablePolicy::Dynamic(
+        crate::builtins::semantics::callable_accepts_string_source,
+    );
+    semantics
 }

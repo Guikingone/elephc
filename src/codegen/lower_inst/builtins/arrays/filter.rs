@@ -28,7 +28,7 @@ pub(crate) fn lower_array_filter(ctx: &mut FunctionContext<'_>, inst: &Instructi
     super::boxed_membership::store_borrowed_cell(ctx, callback, 32)?;
     super::boxed_predicates::validate_source(ctx, "array_filter", STACK_BYTES);
     let result = abi::int_result_reg(ctx.emitter);
-    ctx.load_value_to_result(mode)?;
+    crate::codegen::lower_inst::resolve_int_operand_to_result(ctx, mode, "array_filter mode")?;
     abi::emit_store_to_sp(ctx.emitter, result, MODE_OFFSET);
     let null_callback = ctx.next_label("array_filter_null_callback");
     let ready = ctx.next_label("array_filter_descriptor_ready");

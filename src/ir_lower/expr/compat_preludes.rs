@@ -542,7 +542,13 @@ pub(super) fn lower_backend_gap_builtin_shape(
             // A DENSE source keeps its native path in the three-argument form: both arms are
             // lowerable there, and redirecting it to the prelude handed the call site a result
             // shaped like the helper's rather than its own, which printed empty chunks.
-            PhpType::Array(element) => args.len() == 2 && element.codegen_repr() == PhpType::Mixed,
+            // Strings take two words per slot, which the native window copy does not handle, so a
+            // list of them runs the helper in both forms.
+            PhpType::Array(element) => match element.codegen_repr() {
+                PhpType::Str => true,
+                PhpType::Mixed => args.len() == 2,
+                _ => false,
+            },
             PhpType::Mixed | PhpType::Union(_) | PhpType::AssocArray { .. } => true,
             _ => false,
         }
@@ -783,19 +789,9 @@ pub(super) fn lower_backend_gap_builtin_shape(
         && !args.iter().any(is_spread_arg)
         && !crate::types::call_args::has_named_args(args)
     {
-        let source = materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr();
-        let pad = materialized_expr_type_for_merge(ctx, &args[2]).codegen_repr();
-        let native = match &source {
-            PhpType::Array(element) => {
-                let element = element.codegen_repr();
-                element == pad
-                    && (matches!(
-                        element,
-                        PhpType::Int | PhpType::Bool | PhpType::Float | PhpType::Callable
-                    ) || element.is_refcounted())
-            }
-            _ => false,
-        };
+        let source = materialized_expr_type_for_merge(ctx, &args[0]);
+        let pad = materialized_expr_type_for_merge(ctx, &args[2]);
+        let native = crate::builtins::array::array_pad::native_pad_copies(&source, &pad);
         if !native {
             return Some(lower_function_call(
                 ctx,

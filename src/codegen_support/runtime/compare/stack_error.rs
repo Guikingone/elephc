@@ -231,7 +231,7 @@ fn emit_error(emitter: &mut Emitter, label: &str, message_symbol: &str, len: usi
         emitter.instruction(&format!("mov r10, {len}"));                        // preserve the exact PHP diagnostic length
     }
     crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, object, scratch); // publish message length beside its pointer
-    sentinels::emit_throwable_creation_line_unknown(emitter, object);
+    sentinels::emit_throwable_engine_origin(emitter);
     abi::emit_store_reg_to_symbol(emitter, object, "_exc_value", 0);
     abi::emit_store_zero_to_symbol(emitter, GUARD_OBJECT_SYMBOL, 0);
     // The unwind abandons every native `===` frame, whose recursion nodes live on that stack: a

@@ -147,7 +147,7 @@ explicitIterableCaller($argc > 0);
             assert_eq!(local.php_type.codegen_repr(), PhpType::Mixed, "{name}: {local_name} stays boxed");
         }
         let alias = caller.locals.iter().find(|local| local.name.as_deref() == Some("alias")).unwrap();
-        assert_eq!(alias.php_type.codegen_repr(), PhpType::Iterable, "{name}: an existing alias keeps its raw slot");
+        assert_eq!(alias.php_type.codegen_repr(), PhpType::Mixed, "{name}: an alias of an iterable property shares its boxed slot");
         let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
         assert!(assembly.contains("__rt_tagged_reference_argument_error") && assembly.contains("__rt_heap_kind"),
             "{name}: the runtime-selected parameter must check the physical layout");

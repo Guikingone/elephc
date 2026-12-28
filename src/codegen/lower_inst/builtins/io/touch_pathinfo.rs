@@ -292,13 +292,13 @@ pub(super) fn lower_pathinfo_string(ctx: &mut FunctionContext<'_>, flag: ValueId
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             abi::emit_push_reg_pair(ctx.emitter, "x1", "x2");
-            require_int(ctx.load_value_to_result(flag)?.codegen_repr(), "pathinfo flags")?;
+            crate::codegen::lower_inst::resolve_int_operand_to_result(ctx, flag, "pathinfo flags")?;
             ctx.emitter.instruction("mov x3, x0");                              // pass the selected PATHINFO_* flag to the string helper
             abi::emit_pop_reg_pair(ctx.emitter, "x1", "x2");
         }
         Arch::X86_64 => {
             abi::emit_push_reg_pair(ctx.emitter, "rax", "rdx");
-            require_int(ctx.load_value_to_result(flag)?.codegen_repr(), "pathinfo flags")?;
+            crate::codegen::lower_inst::resolve_int_operand_to_result(ctx, flag, "pathinfo flags")?;
             ctx.emitter.instruction("mov rdi, rax");                            // pass the selected PATHINFO_* flag to the string helper
             abi::emit_pop_reg_pair(ctx.emitter, "rax", "rdx");
         }
@@ -314,7 +314,7 @@ pub(super) fn lower_pathinfo_mixed(ctx: &mut FunctionContext<'_>, flag: ValueId)
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             abi::emit_push_reg_pair(ctx.emitter, "x1", "x2");
-            require_int(ctx.load_value_to_result(flag)?.codegen_repr(), "pathinfo flags")?;
+            crate::codegen::lower_inst::resolve_int_operand_to_result(ctx, flag, "pathinfo flags")?;
             ctx.emitter.instruction("mov x3, x0");                              // keep the evaluated flag in the string-helper flag register
             abi::emit_pop_reg_pair(ctx.emitter, "x1", "x2");
             ctx.emitter.instruction("cmp x3, #15");                             // does the runtime flag request PATHINFO_ALL exactly?
@@ -330,7 +330,7 @@ pub(super) fn lower_pathinfo_mixed(ctx: &mut FunctionContext<'_>, flag: ValueId)
         }
         Arch::X86_64 => {
             abi::emit_push_reg_pair(ctx.emitter, "rax", "rdx");
-            require_int(ctx.load_value_to_result(flag)?.codegen_repr(), "pathinfo flags")?;
+            crate::codegen::lower_inst::resolve_int_operand_to_result(ctx, flag, "pathinfo flags")?;
             ctx.emitter.instruction("mov rdi, rax");                            // keep the evaluated flag in the string-helper flag register
             abi::emit_pop_reg_pair(ctx.emitter, "rax", "rdx");
             ctx.emitter.instruction("cmp rdi, 15");                             // does the runtime flag request PATHINFO_ALL exactly?

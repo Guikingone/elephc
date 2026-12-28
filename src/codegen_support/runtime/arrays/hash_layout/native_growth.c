@@ -180,7 +180,7 @@ int main(void) {
             uint64_t old_capacity = hash->capacity;
             CHECK(grow_owned(hash) == alias);
             CHECK(hash->entries != old_entries);
-            CHECK(hash->capacity == (old_capacity ? old_capacity * 2 : 1));
+            CHECK(hash->capacity == (old_capacity ? old_capacity * 2 : 4));
             CHECK(live_allocations == 2 && owner->refs == 4 && owner->kind == original_kind && hash->pins == 2);
         }
         CHECK(insert(hash, i * 37, UINT64_MAX, i + 1000, 0, 0) == alias);

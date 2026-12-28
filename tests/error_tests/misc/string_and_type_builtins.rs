@@ -248,7 +248,7 @@ expect_builtin_arity_error!(
 expect_builtin_arity_error!(
     test_error_nl2br_wrong_args,
     "<?php nl2br();",
-    "nl2br() takes exactly 1 argument"
+    "nl2br() takes 1 or 2 arguments"
 );
 
 // Tests wordwrap() arity error when called with too many arguments (accepts 1 to 4).

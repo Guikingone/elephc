@@ -495,6 +495,9 @@ pub(super) fn lower(
         RuntimeFnId::Ucfirst => Some({
             crate::codegen::lower_inst::builtins::strings::lower_ucfirst(ctx, inst)
         }),
+        RuntimeFnId::Nl2br => Some({
+            crate::codegen::lower_inst::builtins::strings::lower_nl2br(ctx, inst)
+        }),
         RuntimeFnId::Ucwords => Some({
             crate::codegen::lower_inst::builtins::strings::lower_ucwords(ctx, inst)
         }),

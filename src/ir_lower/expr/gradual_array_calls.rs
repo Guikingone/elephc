@@ -51,7 +51,20 @@ pub(super) fn lower_gradual_array_call(
                 .then(|| call_helper(ctx, helper, args, expr))
         }
         "array_pad" => (args.len() == 3 && filed_type(ctx, expr).is_some_and(PhpType::is_php_array))
-            .then(|| call_helper(ctx, prelude::ARRAY_PAD_NAME, args, expr)),
+            .then(|| {
+                // A source known to be an array needs no operand check, and the helper that
+                // declares `int $length` binds a `mixed` length as php does.
+                let known_array = matches!(
+                    materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr(),
+                    PhpType::Array(_) | PhpType::AssocArray { .. }
+                );
+                let helper = if known_array {
+                    crate::array_pad_prelude::ARRAY_PAD_VALUES_NAME
+                } else {
+                    prelude::ARRAY_PAD_NAME
+                };
+                call_helper(ctx, helper, args, expr)
+            }),
         "array_reverse" => lower_array_reverse(ctx, args, expr),
         "range" => lower_gradual_range(ctx, args, expr),
         "iterator_to_array" => lower_scalar_iterator_source(ctx, args, expr),
@@ -249,11 +262,13 @@ fn lower_array_reverse(
     };
     // The checker files `mixed` for exactly a gradual source whose key flag is not a literal
     // `false`; the other shapes keep the native or one-argument gradual path.
-    if filed_type(ctx, expr) != Some(&PhpType::Mixed)
-        || !matches!(
-            materialized_expr_type_for_merge(ctx, array).codegen_repr(),
-            PhpType::Mixed | PhpType::Union(_)
-        )
+    // A list of strings with a run-time flag is filed the same way.
+    let takes_helper = match materialized_expr_type_for_merge(ctx, array).codegen_repr() {
+        PhpType::Mixed | PhpType::Union(_) => true,
+        PhpType::Array(element) => element.codegen_repr() == PhpType::Str,
+        _ => false,
+    };
+    if filed_type(ctx, expr) != Some(&PhpType::Mixed) || !takes_helper
     {
         return None;
     }

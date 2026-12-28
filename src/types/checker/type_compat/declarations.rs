@@ -241,6 +241,9 @@ impl Checker {
     /// the container: a by-reference parameter writes through the caller's cell, which may hold
     /// packed or associative storage on different paths, so it keeps the `php_array()` contract
     /// exactly like a user-written `array &$x` hint at a real source span.
+    ///
+    /// `iterable &$x` likewise shares the caller's boxed cell (a local, or a property, whose slot
+    /// is boxed): read as a raw container pointer, the cell looked `null` to the callee.
     pub(crate) fn resolve_declared_param_storage_hint(
         &self,
         type_expr: &TypeExpr,
@@ -251,7 +254,11 @@ impl Checker {
         let ty = self.resolve_declared_param_type_hint(type_expr, span, context)?;
         let bare_array = matches!(type_expr, TypeExpr::Named(name)
             if name.as_str().eq_ignore_ascii_case("array"));
-        Ok(if by_ref && bare_array { PhpType::php_array() } else { ty })
+        Ok(match by_ref {
+            true if bare_array => PhpType::php_array(),
+            true => iterable_as_union(ty),
+            false => ty,
+        })
     }
 
     /// Resolves a return type hint from a `TypeExpr` to a `PhpType`. Unlike parameter hints,

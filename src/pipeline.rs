@@ -430,9 +430,8 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // and keep the entry's own statements untouched. Runs on the USER program only, before any
     // compiler prelude is injected: the preludes' own top-level statements would otherwise look
     // like entry side effects and disqualify the shape. CLI entries take it too (`bin/console` is
-    // the same shape): the unit is only injected when re-running the entry's prefix would do
-    // nothing, so serving the closure IS php's re-execution.
-    let (ast, entry_return_injected) = crate::entry_return::inject(ast);
+    // the same shape): the unit runs again what php runs again.
+    let (ast, entry_return_injected) = crate::entry_return::inject(ast, filename);
     timings.record_since("resolve", phase_started);
     // Compile-time deprecations raised while each physical file was prepared, reported where
     // php-src reports them: before the program runs, ahead of the checker's own diagnostics.

@@ -336,6 +336,8 @@ pub(super) fn resolve_expr(
                 rewritten
             } else if let Some(rewritten) = rewrite_array_multisort(&function_name, &resolved_args) {
                 rewritten
+            } else if let Some(rewritten) = rewrite_pow(&function_name, &resolved_args) {
+                rewritten
             } else if let Some(rewritten) = rewrite_compact(name, &resolved_args, symbols) {
                 rewritten
             } else if let Some(rewritten) = rewrite_function_alias(name, &resolved_args, symbols) {
@@ -1072,6 +1074,25 @@ fn rewrite_hash_options_callback(name: &str, args: &[Expr], symbols: &Symbols) -
 fn options_callable_helper(resolved: &Name, symbols: &Symbols) -> Option<&'static str> {
     let helper = crate::hash_prelude::options_helper(resolved.as_str().trim_start_matches('\\'))?;
     symbols.declares_function(helper).then_some(helper)
+}
+
+/// Rewrites `pow($a, $b)` as `$a ** $b`, which php defines it to be: both run `pow_function()`, so
+/// the result is an `int` when it fits, and operand errors and `GMP` overloads read the same.
+fn rewrite_pow(name: &str, args: &[Expr]) -> Option<ExprKind> {
+    if !name.trim_start_matches('\\').eq_ignore_ascii_case("pow") {
+        return None;
+    }
+    let [base, exponent] = args else {
+        return None;
+    };
+    if args.iter().any(|arg| matches!(arg.kind, ExprKind::Spread(_) | ExprKind::NamedArg { .. })) {
+        return None;
+    }
+    Some(ExprKind::BinaryOp {
+        left: Box::new(base.clone()),
+        op: crate::parser::ast::BinOp::Pow,
+        right: Box::new(exponent.clone()),
+    })
 }
 
 /// Desugars `array_multisort()` calls the native two-array helper cannot answer (anything but

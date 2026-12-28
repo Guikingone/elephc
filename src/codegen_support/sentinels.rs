@@ -615,24 +615,13 @@ pub(crate) fn emit_throwable_creation_line_from_call_site(emitter: &mut Emitter,
     }
 }
 
-/// Clears the creation-line slot of a freshly allocated Throwable payload in `payload_reg`.
+/// Stamps the published call site and the live frames on a Throwable the engine raises.
 ///
-/// For the emitters that synthesize a Throwable with no user `new` behind it — an
-/// `ArithmeticError` from a division, a `ValueError` from a clamp, a `TypeError` from an argument
-/// check — there is no source line to record, and PHP would report the internal call site rather
-/// than anything these emitters know. Writing zero says "unknown" explicitly; leaving the slot
-/// untouched would let recycled heap bytes read back as a plausible-looking line number.
-pub(crate) fn emit_throwable_creation_line_unknown(emitter: &mut Emitter, payload_reg: &str) {
-    match emitter.target.arch {
-        Arch::AArch64 => emitter.instruction(&format!(
-            "str xzr, [{}, #{}]",
-            payload_reg, THROWABLE_CREATION_LINE_OFFSET
-        )),                                                                     // no user `new` behind this Throwable: the creation line is unknown
-        Arch::X86_64 => emitter.instruction(&format!(
-            "mov QWORD PTR [{} + {}], 0",
-            payload_reg, THROWABLE_CREATION_LINE_OFFSET
-        )),                                                                     // no user `new` behind this Throwable: the creation line is unknown
-    }
+/// php creates such an Error (`intdiv()` overflow, an unknown enum backing value, an exhausted
+/// append) at the statement that reached the raise, with the frames live there. The object is in
+/// the integer result register before and after; every other caller-saved register is clobbered.
+pub(crate) fn emit_throwable_engine_origin(emitter: &mut Emitter) {
+    super::abi::emit_call_label(emitter, super::runtime::ENGINE_ORIGIN_LABEL);
 }
 
 #[cfg(test)]

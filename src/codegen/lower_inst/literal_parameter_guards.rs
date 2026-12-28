@@ -522,7 +522,7 @@ pub(in crate::codegen) fn emit_throw_persisted_message(
 }
 
 /// Builds the Throwable of [`emit_throw_persisted_message`] in the integer result register: it owns
-/// the persisted message and its line is still unknown.
+/// the persisted message, and its line comes from the published call site.
 pub(super) fn emit_persisted_message_throwable(emitter: &mut Emitter, class_id_symbol: &str) {
     let (ptr, len) = abi::string_result_regs(emitter);
     abi::emit_push_reg_pair(emitter, ptr, len);
@@ -540,7 +540,7 @@ pub(super) fn emit_persisted_message_throwable(emitter: &mut Emitter, class_id_s
             abi::emit_pop_reg_pair(emitter, ptr, len);
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "x0", "x1"); // transfer the persisted diagnostic pointer
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "x0", "x2"); // store the diagnostic byte length
-            crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "x0");
+            crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(emitter, "x0");
             emitter.instruction(&format!(
                 "str xzr, [x0, #{}]", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET
             ));
@@ -562,7 +562,7 @@ pub(super) fn emit_persisted_message_throwable(emitter: &mut Emitter, class_id_s
             abi::emit_pop_reg_pair(emitter, diagnostic_ptr, diagnostic_len);
             crate::codegen_support::throwable_layout::emit_throwable_message_ptr_store(emitter, "rax", diagnostic_ptr); // transfer the persisted diagnostic pointer
             crate::codegen_support::throwable_layout::emit_throwable_message_len_store(emitter, "rax", diagnostic_len); // store the diagnostic byte length
-            crate::codegen_support::sentinels::emit_throwable_creation_line_unknown(emitter, "rax");
+            crate::codegen_support::sentinels::emit_throwable_creation_line_from_call_site(emitter, "rax");
             emitter.instruction(&format!(
                 "mov QWORD PTR [rax + {}], 0", crate::codegen_support::throwable_layout::PREVIOUS_OFFSET
             ));

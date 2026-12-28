@@ -159,7 +159,7 @@ fn top_level_reference_bound(statements: &[Stmt]) -> HashSet<String> {
 }
 
 /// Returns the top-level statements that run in the global scope (every declaration removed).
-fn top_level_code(statements: &[Stmt]) -> Vec<Stmt> {
+pub(crate) fn top_level_code(statements: &[Stmt]) -> Vec<Stmt> {
     let mut code = Vec::new();
     for stmt in statements {
         match &stmt.kind {

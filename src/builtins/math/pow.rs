@@ -6,7 +6,8 @@
 //!   `crate::builtins::registry`.
 //!
 //! Key details:
-//! - Scalar calls keep the existing `RuntimeFnId::Pow` backend unchanged.
+//! - A direct `pow($a, $b)` never gets here: the name resolver rewrites it as `$a ** $b`. The
+//!   named, spread and callback forms do, and answer the same types.
 //! - A statically known `GMP` operand dispatches through GMP's `**` adapter, so
 //!   `pow($gmp, 10)` and `$gmp ** 10` share coercion rules and diagnostics.
 
@@ -18,7 +19,7 @@ use crate::builtins::semantics::{
     ResultTypeFn,
 };
 use crate::errors::CompileError;
-use crate::ir::{Effects, Immediate, Op, RuntimeCallTarget, RuntimeFnId};
+use crate::ir::{Effects, Immediate, MixedNumericOp, Op, RuntimeCallTarget, RuntimeFnId};
 use crate::types::PhpType;
 
 builtin! {
@@ -36,14 +37,27 @@ fn is_dynamic(value: &PhpType) -> bool {
     matches!(value.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
 }
 
-/// Reports whether the call has a GMP operand and therefore returns GMP.
+/// Returns whether one operand is a statically known float.
+fn is_static_float(value: &PhpType) -> bool {
+    value.codegen_repr() == PhpType::Float
+}
+
+/// Returns whether one operand is a statically known int or float.
+fn is_static_number(value: &PhpType) -> bool {
+    matches!(value.codegen_repr(), PhpType::Int | PhpType::Float)
+}
+
+/// The call's result: `GMP` for a GMP operand, `float` when a float meets a number, and otherwise
+/// a boxed number, because two ints give an `int` while it fits.
 fn gmp_pow_result(input: &BuiltinSemanticInput<'_>) -> PhpType {
     if input.arg_types.iter().any(is_static_gmp) {
         PhpType::Object("GMP".to_string())
-    } else if input.arg_types.iter().any(is_dynamic) {
-        PhpType::Mixed
-    } else {
+    } else if input.arg_types.iter().any(is_static_float)
+        && input.arg_types.iter().all(is_static_number)
+    {
         PhpType::Float
+    } else {
+        PhpType::Mixed
     }
 }
 
@@ -88,6 +102,19 @@ fn lower_pow(
             .operands
             .iter()
             .any(|operand| is_dynamic(&ctx.value_php_type(*operand)));
+    let numbers = call.operands.iter().all(|operand| is_static_number(&ctx.value_php_type(*operand)));
+    let has_float = call.operands.iter().any(|operand| is_static_float(&ctx.value_php_type(*operand)));
+    // Anything but a float power decides between `int` and `float` when it runs, as `**` does.
+    if !has_static_gmp && !has_dynamic_gmp && !(numbers && has_float) {
+        return Ok(ctx.emit_value(
+            Op::MixedNumericBinop,
+            call.operands.to_vec(),
+            Some(Immediate::MixedNumericOp(MixedNumericOp::Pow)),
+            PhpType::Mixed,
+            Op::MixedNumericBinop.default_effects(),
+            Some(call.span),
+        ));
+    }
     if !has_static_gmp && !has_dynamic_gmp {
         return Ok(ctx.emit_runtime_call(
             RuntimeCallTarget::Function(RuntimeFnId::Pow),

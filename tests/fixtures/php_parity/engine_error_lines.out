@@ -1,0 +1,23 @@
+from ValueError ""txt" is not a valid backing value for enum F" here 13
+fromint TypeError "G::from(): Argument #1 ($value) must be of type int, string given" here 15
+fromint2 ValueError "7 is not a valid backing value for enum G" here 17
+intdiv ArithmeticError "Division of PHP_INT_MIN by -1 is not an integer" here 19
+intdiv0 DivisionByZeroError "Division by zero" here 21
+mod DivisionByZeroError "Modulo by zero" here 23
+div DivisionByZeroError "Division by zero" here 25
+shift ArithmeticError "Bit shift by negative number" here 27
+constant Error "Undefined constant "NOPE"" here 29
+append Error "Cannot add element to the array as the next element is already occupied" here 31
+chunk ValueError "array_chunk(): Argument #2 ($length) must be greater than 0" here 33
+range ValueError "range(): Argument #3 ($step) cannot be 0" here 35
+combine ValueError "array_combine(): Argument #1 ($keys) and argument #2 ($values) must have the same number of elements" here 37
+repeat ValueError "str_repeat(): Argument #2 ($times) must be greater than or equal to 0" here 39
+prop TypeError "Cannot assign string to property S::$i of type int" here 41
+nullm Error "Call to a member function foo() on null" here 43
+undef Error "Call to undefined function nofn()" here 45
+newc Error "Class "NoClass" not found" here 47
+match UnhandledMatchError "Unhandled match case 3" here 49
+unpack Error "Only arrays and Traversables can be unpacked, int given" here 51
+strof Error "[] operator not supported for strings" here 53
+conv Error "Object of class S could not be converted to string" here 55
+arith TypeError "Unsupported operand types: array + int" here 57

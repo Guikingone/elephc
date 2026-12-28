@@ -97,16 +97,6 @@ fn eval_signature_override(id: BuiltinId) -> Option<EvalSignatureProfile> {
             override_reason: Some(EvalSignatureOverrideReason::RuntimeDefaultRepresentation),
         });
     }
-    if id == BuiltinId::from_canonical_name("nl2br") {
-        return Some(EvalSignatureProfile {
-            signature: BuiltinSignature {
-                params: NL2BR_PARAMS,
-                variadic: None,
-                required_param_count: None,
-            },
-            override_reason: Some(EvalSignatureOverrideReason::AdditionalOptionalParameters),
-        });
-    }
     if id == BuiltinId::from_canonical_name("preg_match") {
         return Some(EvalSignatureProfile {
             signature: BuiltinSignature {
@@ -199,21 +189,6 @@ const LOCALTIME_PARAMS: &[ParamSpec] = &[
     },
 ];
 
-const NL2BR_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "string",
-        ty: TypeSpec::Str,
-        default: None,
-        by_ref: false,
-    },
-    ParamSpec {
-        name: "use_xhtml",
-        ty: TypeSpec::Bool,
-        default: Some(DefaultSpec::Bool(true)),
-        by_ref: false,
-    },
-];
-
 const PREG_MATCH_PARAMS: &[ParamSpec] = &[
     ParamSpec {
         name: "pattern",
@@ -296,7 +271,6 @@ mod tests {
                 "implode",
                 "is_callable",
                 "localtime",
-                "nl2br",
                 "preg_match",
                 "str_ireplace",
                 "str_replace"

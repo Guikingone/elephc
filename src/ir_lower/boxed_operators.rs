@@ -16,7 +16,7 @@ use crate::parser::ast::{BinOp, Expr, ExprKind};
 use crate::synthetic_class::*;
 use crate::types::{FunctionSig, PhpType};
 
-const PREFIX: &str = "__eir_boxed_operator@";
+use crate::names::BOXED_OPERATOR_PREFIX as PREFIX;
 
 /// Maps the operators supported by internal object contracts to stable helper names.
 fn operations() -> [(BinOp, &'static str); 20] {

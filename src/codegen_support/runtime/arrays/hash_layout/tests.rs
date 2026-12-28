@@ -101,6 +101,8 @@ fn native_hash_owned_growth_preserves_identity_and_entries() {
     emitter.instruction("ret");                                                 // fixture Error objects need no external handle registry
     emitter.label_global("__rt_throwable_seed_code");
     emitter.instruction("ret");                                                 // the fixture Error has no boxed `$code`: the object stays in the result register
+    emitter.label_global("__rt_throwable_engine_origin");
+    emitter.instruction("ret");                                                 // the fixture reads neither the Error's file and line nor its trace
     runtime_state_stubs(&mut emitter);
     emitter.label_global("fixture_grow_owned");
     if target.arch == Arch::X86_64 {
