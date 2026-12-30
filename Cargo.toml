@@ -305,6 +305,12 @@ curl = ["elephc-magician/curl", "elephc-builtin-contract/curl"]
 # CARGO_PROFILE_DEV_OPT_LEVEL=0.
 [profile.dev]
 debug = "line-tables-only"
+# Cap codegen units so rustc runs fewer parallel codegen pipelines per crate:
+# the dev default of 256 roughly multiplies peak RSS during `cargo build` /
+# `cargo test` rebuilds. 16 keeps incremental dev rebuilds fast while cutting
+# the compiler's peak memory footprint significantly on memory-constrained hosts.
+codegen-units = 16
+
 opt-level = 1
 
 # build.rs runs before the crate compiles after every src/ edit: it hashes all of src/ into the
@@ -313,6 +319,14 @@ opt-level = 1
 # optimizing build scripts and their dependencies (a one-time rebuild) shortens that step.
 [profile.dev.build-override]
 opt-level = 3
+
+[profile.release]
+# Thin LTO keeps cross-crate inlining cheap enough for release builds while
+# shrinking the shipped binary; stripping debug symbols removes the bulk of
+# its on-disk and mapped size. `panic` stays "unwind": src/api/compile.rs relies
+# on catch_unwind to turn compiler panics into diagnostics.
+lto = "thin"
+strip = true
 
 [workspace.dependencies]
 # The published crates, with the exact version of this release: a published compiler always
