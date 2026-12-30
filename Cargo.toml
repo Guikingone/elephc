@@ -320,6 +320,14 @@ opt-level = 1
 [profile.dev.build-override]
 opt-level = 3
 
+[profile.release]
+# Thin LTO keeps cross-crate inlining cheap enough for release builds while
+# shrinking the shipped binary; stripping debug symbols removes the bulk of
+# its on-disk and mapped size. `panic` stays "unwind": src/api/compile.rs relies
+# on catch_unwind to turn compiler panics into diagnostics.
+lto = "thin"
+strip = true
+
 [workspace.dependencies]
 # The published crates, with the exact version of this release: a published compiler always
 # builds with the crates it was released with.
