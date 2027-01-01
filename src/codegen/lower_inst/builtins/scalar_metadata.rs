@@ -446,7 +446,7 @@ fn emit_mixed_get_debug_type(
     if super::has_eval_context(ctx) {
         super::eval::emit_eval_object_class_name(ctx, value, "get_class", false)?;
     } else {
-        super::types::emit_mixed_object_class_name_from_value(ctx, value, "get_class")?;
+        super::types::emit_mixed_object_class_name_from_value(ctx, value, "get_debug_type")?;
     }
     abi::emit_jump(ctx.emitter, &done);
     ctx.emitter.label(&done);

@@ -633,24 +633,37 @@ pub(crate) fn lower_is_callable(ctx: &mut FunctionContext<'_>, inst: &Instructio
             ctx.emitter.label(&done);
         }
         PhpType::Str => {
-            if let Ok(function_name) = const_string_operand(ctx, value) {
-                if let Some((class_name, method_name)) = function_name.rsplit_once("::") {
-                    emit_static_bool(ctx, static_method_string_is_callable(ctx, class_name, method_name));
-                } else {
-                    emit_static_bool(
-                        ctx,
-                        callable_name_exists(ctx, &function_name, strict_php),
-                    );
-                }
+            use crate::codegen::lower_inst::callables::{
+                emit_scope_is_callable_probe, scope_reaches_static_method_name, ScopeProbeValue,
+            };
+            let literal = const_string_operand(ctx, value).ok();
+            let known = match &literal {
+                None => None,
+                Some(name) => match name.rsplit_once("::") {
+                    Some((class_name, method_name)) => {
+                        if static_method_string_is_callable(ctx, class_name, method_name) {
+                            Some(true)
+                        } else {
+                            scope_reaches_static_method_name(ctx, class_name, method_name)
+                        }
+                    }
+                    None => Some(callable_name_exists(ctx, name, strict_php)),
+                },
+            };
+            if let Some(known) = known {
+                emit_static_bool(ctx, known);
             } else {
                 ctx.load_value_to_result(value)?;
                 emit_is_callable_dynamic_string_lookup(ctx);
+                emit_scope_is_callable_probe(ctx, value, ScopeProbeValue::Str)?;
             }
         }
         PhpType::Array(_) => {
             ctx.load_value_to_result(value)?;
             emit_is_callable_pointer_lookup(ctx, "__rt_is_callable_array");
-            crate::codegen::lower_inst::callables::emit_scope_is_callable_probe(ctx, value, false)?;
+            crate::codegen::lower_inst::callables::emit_scope_is_callable_probe(
+                ctx, value, crate::codegen::lower_inst::callables::ScopeProbeValue::Array,
+            )?;
         }
         PhpType::AssocArray { .. } => {
             ctx.load_value_to_result(value)?;
@@ -689,7 +702,9 @@ pub(crate) fn lower_is_callable(ctx: &mut FunctionContext<'_>, inst: &Instructio
             }
             ctx.load_value_to_result(value)?;
             emit_is_callable_pointer_lookup(ctx, "__rt_is_callable_mixed");
-            crate::codegen::lower_inst::callables::emit_scope_is_callable_probe(ctx, value, true)?;
+            crate::codegen::lower_inst::callables::emit_scope_is_callable_probe(
+                ctx, value, crate::codegen::lower_inst::callables::ScopeProbeValue::Boxed,
+            )?;
             emit_active_eval_frame_is_callable_fallback(ctx, value)?;
         }
         PhpType::Iterable => {

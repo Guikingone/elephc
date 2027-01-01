@@ -2110,6 +2110,38 @@ pub(super) fn local_slot_for_loaded_value(ctx: &FunctionContext<'_>, value: Valu
     local_ref_arg_source(ctx, value).map(|source| source.slot)
 }
 
+/// The storage type of the caller's own cell a by-reference operand names, or `None` when the
+/// argument has no cell but the one staged for the call.
+pub(super) fn caller_cell_type(ctx: &FunctionContext<'_>, value: ValueId) -> Result<Option<PhpType>> {
+    if let Ok(source) = local_ref_arg_source(ctx, value) {
+        return if ctx.local_stores_ref_cell_pointer(source.slot) {
+            ctx.ref_cell_payload_type(source.slot).map(Some)
+        } else {
+            ctx.local_php_type(source.slot).map(Some)
+        };
+    }
+    if value_is_acquired_array_element_ref_cell(ctx, value)?
+        || value_is_managed_array_element_ref_cell(ctx, value)?
+    {
+        return Ok(Some(PhpType::Mixed));
+    }
+    let Some(array) = array_element_address_source(ctx, value)? else { return Ok(None) };
+    Ok(match ctx.value_php_type(array)?.codegen_repr() {
+        PhpType::Array(element) => Some(element.codegen_repr()),
+        PhpType::AssocArray { value, .. } => Some(value.codegen_repr()),
+        _ => Some(PhpType::Mixed),
+    })
+}
+
+/// Bytes [`emit_ref_arg_cell_block`] keeps on the stack for these cells, its result guard included.
+pub(super) fn ref_arg_cell_block_bytes(
+    writebacks: &[RefArgWriteback],
+    temp_cells: &[RefArgTempCell],
+) -> usize {
+    let guard = usize::from(ref_writebacks_need_result_guard(writebacks));
+    (writebacks.len() + temp_cells.len() + guard) * CALL_ARG_TEMP_CLEANUP_BYTES
+}
+
 /// Returns true when a local slot stores a ref-cell pointer instead of a raw value.
 pub(super) fn local_slot_stores_ref_cell_pointer(ctx: &FunctionContext<'_>, slot: LocalSlotId) -> bool {
     ctx.local_stores_ref_cell_pointer(slot)

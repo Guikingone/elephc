@@ -429,11 +429,16 @@ pub(super) fn box_recorded_array_argument(
 }
 
 /// Returns whether `description` (`Class::method`) names a method of a class the compiler
-/// injects as PHP-internal (`Exception`, SPL), whose `TypeError` ends at "given" in PHP.
+/// injects as PHP-internal (`Exception`, SPL), or one php gives every enum (`from()`, `tryFrom()`,
+/// `cases()`), whose `TypeError` ends at "given" in PHP.
 pub(super) fn is_internal_class_callee(ctx: &LoweringContext<'_, '_>, description: &str) -> bool {
     description
         .rsplit_once("::")
-        .is_some_and(|(class, _)| ctx.classes.get(class).is_some_and(|info| info.is_internal))
+        .is_some_and(|(class, method)| {
+            ctx.classes.get(class).is_some_and(|info| info.is_internal)
+                || ctx.enums.contains_key(class)
+                    && ["from", "tryFrom", "cases"].iter().any(|own| own.eq_ignore_ascii_case(method))
+        })
 }
 
 /// Returns whether `description` (`Class::method`) names a method of an internal URI class.

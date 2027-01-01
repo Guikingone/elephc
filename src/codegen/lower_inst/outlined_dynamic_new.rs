@@ -191,6 +191,7 @@ pub(in crate::codegen::lower_inst) fn emit_outlined_dynamic_new_call(
         .method_call_templates
         .entry(key)
         .or_insert_with(|| MethodCallHelperTemplate {
+            origin: None,
             op: inst.op,
             immediate: inst.immediate.clone(),
             operands: operands.clone(),

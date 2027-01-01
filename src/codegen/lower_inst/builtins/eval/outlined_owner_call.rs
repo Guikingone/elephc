@@ -294,6 +294,7 @@ pub(super) fn try_lower_outlined_owner_call(
         .method_call_templates
         .entry(key)
         .or_insert_with(|| MethodCallHelperTemplate {
+            origin: None,
             op: inst.op,
             immediate: inst.immediate.clone(),
             operands: operands.clone(),

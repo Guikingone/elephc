@@ -119,6 +119,8 @@ fn guard_method(method: &mut ClassMethod) -> bool {
     let thrown = generated_local_name("__elephc_magic_thrown");
     let refused = e_call(REFUSED, vec![e_int(*kind), e_this(), e_var(&name)]);
     let refusal = match *kind {
+        // php lets `__get()` declare `void` (guzzle's `FnStream` does): the access answers null.
+        READ if matches!(method.return_type, Some(TypeExpr::Void)) => vec![s_expr(refused), s_return_void()],
         // A method that returns by reference needs a variable to return.
         READ => vec![s_assign(&answer, refused), s_return(e_var(&answer))],
         ISSET => vec![s_return(e_bool(false))],

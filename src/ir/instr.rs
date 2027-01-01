@@ -87,6 +87,15 @@ pub enum PassOrigin {
     /// storage may turn out boxed: kept only when the slot ends up `Mixed` or a union, erased
     /// otherwise because a raw slot's owner moved into the consuming operation.
     MixedStorageRelease,
+    /// A method call written under `strict_types=1`, whose receiver class picks the parameters its
+    /// arguments are checked against at run time.
+    StrictCall,
+    /// The call of a shared method-call helper, standing for calls the program wrote.
+    SharedProgramCall { strict: bool },
+    /// A property's reference cell loaded to bind a call argument: a receiver without such a cell
+    /// yields a null pointer, and the argument is passed by value, instead of the `Error` an
+    /// assignment by reference raises.
+    OptionalReferenceCell,
 }
 
 /// One statically inlined include's synthetic PHP frame.
@@ -172,6 +181,10 @@ impl PassOrigin {
             PassOrigin::UnsetStore => "unset_store",
             PassOrigin::CompoundSelfRead => "compound_self_read",
             PassOrigin::MixedStorageRelease => "mixed_storage_release",
+            PassOrigin::StrictCall => "strict_call",
+            PassOrigin::OptionalReferenceCell => "optional_reference_cell",
+            PassOrigin::SharedProgramCall { strict: false } => "shared_program_call",
+            PassOrigin::SharedProgramCall { strict: true } => "shared_strict_program_call",
         }
     }
 }

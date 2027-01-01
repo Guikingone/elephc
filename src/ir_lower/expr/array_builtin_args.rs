@@ -67,8 +67,9 @@ fn emit_array_operand_guard(
     // php names a fixed parameter (`Argument #2 ($haystack)`) and leaves a variadic position
     // unnamed (`array_merge(): Argument #2`).
     let context = match def.params.get(index) {
-        Some(param) => format!("{}(): Argument #{} (${})", def.name, index + 1, param.name),
-        None => format!("{}(): Argument #{}", def.name, index + 1),
+        // php declares the callback-compared forms as `array_udiff(array $array, ...$rest)`.
+        Some(param) if param.name != "array2" => format!("{}(): Argument #{} (${})", def.name, index + 1, param.name),
+        _ => format!("{}(): Argument #{}", def.name, index + 1),
     };
     let context_data = ctx.intern_string(&context);
     let checked = ctx.emit_value(
@@ -82,37 +83,165 @@ fn emit_array_operand_guard(
     crate::ir_lower::ownership::release_if_owned(ctx, checked, Some(span));
 }
 
-/// Guards the `iterable` locals written at array-only parameters of a builtin call.
-///
-/// Many builtins never see the `iterable` operand: they lower their arguments to `mixed` cells or
-/// are redirected to a prelude helper (`array_diff()`, `array_reverse()`, `array_merge()`, ...).
-/// The written variable decides, before any of that: a plain positional call whose argument is a
-/// local typed `iterable` at an array-only parameter is checked once, so a Traversable raises
-/// php's `TypeError` whatever path the call takes afterwards. A variable read has no side
-/// effect, so reading it for the check cannot change the call.
-pub(super) fn guard_iterable_variable_builtin_args(
-    ctx: &mut LoweringContext<'_, '_>,
-    name: &str,
-    args: &[Expr],
-) {
-    let canonical = php_symbol_key(name.trim_start_matches('\\'));
-    if crate::types::call_args::has_named_args(args) || args.iter().any(is_spread_arg) {
-        return;
+/// Returns whether `ty` is `iterable`, also spelled as the `array|Traversable` union a property
+/// or a return type keeps.
+fn holds_iterable(ty: &PhpType) -> bool {
+    match ty {
+        PhpType::Iterable => true,
+        PhpType::Union(members) => {
+            members.iter().any(|member| {
+                matches!(member, PhpType::Iterable)
+                    || matches!(member, PhpType::Object(class) if class.eq_ignore_ascii_case("Traversable"))
+            }) && members.iter().all(|member| {
+                matches!(member, PhpType::Iterable | PhpType::Array(_) | PhpType::AssocArray { .. })
+                    || matches!(member, PhpType::Object(class) if class.eq_ignore_ascii_case("Traversable"))
+            })
+        }
+        _ => false,
     }
-    let Some(def) = elephc_builtin_contract::lookup(&canonical) else { return };
+}
+
+/// Whether `name` has a lowering that does not name the builtin, or does not refuse at all, when a
+/// `mixed` value at an array parameter is not an array.
+fn refuses_mixed_operand_at_the_call(name: &str) -> bool {
+    matches!(
+        name,
+        "array_diff" | "array_diff_key" | "array_intersect" | "array_intersect_key" | "array_replace"
+            | "array_replace_recursive" | "array_udiff" | "array_uintersect" | "array_fill_keys"
+            | "array_slice" | "array_column" | "array_key_exists" | "key_exists" | "array_is_list"
+    )
+}
+
+/// Raises php's `TypeError` when a boxed operand is not an array, leaving an array untouched.
+///
+/// The test is one tag check, so a hot call over a large array never converts it.
+fn emit_mixed_array_operand_guard(
+    ctx: &mut LoweringContext<'_, '_>,
+    def: &elephc_builtin_contract::BuiltinContract,
+    index: usize,
+    boxed: LoweredValue,
+    span: Span,
+) {
+    let is_array = ctx.emit_value(
+        Op::TypePredicate,
+        vec![boxed.value],
+        Some(Immediate::TypePredicate(crate::ir::PhpTypePredicate::Array)),
+        PhpType::Bool,
+        Op::TypePredicate.default_effects(),
+        Some(span),
+    );
+    let refused = ctx.builder.create_named_block("array_arg.refused", Vec::new());
+    let accepted = ctx.builder.create_named_block("array_arg.accepted", Vec::new());
+    let initialized = ctx.initialized_slots_snapshot();
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: is_array.value, then_target: accepted, then_args: Vec::new(),
+        else_target: refused, else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(refused);
+    ctx.restore_initialized_slots(initialized.clone());
+    emit_array_operand_guard(ctx, def, index, boxed.value, span);
+    ctx.builder.terminate(Terminator::Br { target: accepted, args: Vec::new() });
+    ctx.builder.position_at_end(accepted);
+    ctx.restore_initialized_slots(initialized);
+}
+
+/// Checks the `iterable` and `mixed` values a builtin call passes at array-only parameters.
+///
+/// Many builtins never see the `iterable` operand: they lower their arguments to `mixed` cells,
+/// are redirected to a prelude helper (`array_diff()`, `array_reverse()`, `array_merge()`, ...),
+/// or have no `iterable` arm. The values are bound once, in source order, before any of that:
+/// then each iterable is checked, so a Traversable raises php's `TypeError` whatever path the
+/// call takes, and the call is lowered over the boxed array. A `mixed` value is only tested,
+/// for the builtins whose own path words the refusal differently or accepts the value. Returns
+/// `None` when the caller must lower the call itself: there was nothing to check, or every checked
+/// `mixed` argument is a read it can repeat. A builtin with a by-reference parameter keeps its
+/// storage.
+pub(super) fn lower_checked_array_args(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &Name,
+    args: &[Expr],
+    expr: &Expr,
+) -> Option<LoweredValue> {
+    if crate::types::call_args::has_named_args(args) || args.iter().any(is_spread_arg) {
+        return None;
+    }
+    let canonical = php_symbol_key(name.as_str().trim_start_matches('\\'));
+    if ctx.functions.contains_key(canonical.as_str()) {
+        return None;
+    }
+    let def = elephc_builtin_contract::lookup(&canonical)?;
+    if def.variadic_by_ref || def.params.iter().any(|param| param.by_ref) {
+        return None;
+    }
+    // A synthesized prelude call passes values its own code already checked.
+    let checks_mixed = expr.span.line != 0 && refuses_mixed_operand_at_the_call(&canonical);
+    let mut iterable = vec![false; args.len()];
+    let mut mixed = vec![false; args.len()];
     for (index, arg) in args.iter().enumerate() {
-        let ExprKind::Variable(local) = &arg.kind else { continue };
-        if !crate::builtins::registry::contract_has_array_only_arg(def, index, args.len())
-            || !ctx.has_local_slot(local)
-            || ctx.local_type(local).codegen_repr() != PhpType::Iterable
-        {
+        if !crate::builtins::registry::contract_has_array_only_arg(def, index, args.len()) {
+            continue;
+        }
+        let ty = match &arg.kind {
+            ExprKind::Variable(local) if !ctx.has_local_slot(local) => continue,
+            ExprKind::Variable(local) => ctx.local_type(local),
+            _ => super::merge_temps::materialized_expr_type_for_merge(ctx, arg),
+        };
+        iterable[index] = holds_iterable(&ty);
+        mixed[index] = checks_mixed && !iterable[index] && ty.codegen_repr() == PhpType::Mixed;
+    }
+    if !iterable.contains(&true) && !mixed.contains(&true) {
+        return None;
+    }
+    // A callback's own body runs during the call and its site must stay visible to it; a constant
+    // may select the builtin's variant.
+    let keeps_its_place: Vec<bool> = args
+        .iter()
+        .map(|arg| match &arg.kind {
+            ExprKind::Closure { .. } | ExprKind::FirstClassCallable(_) | ExprKind::ConstRef(_)
+            | ExprKind::ScopedConstantAccess { .. } => true,
+            ExprKind::Variable(local)
+                if crate::ir_lower::local_definedness::read_lowers_as_boxed_mixed(ctx, local) => false,
+            _ => is_repeatable_read(ctx, arg),
+        })
+        .collect();
+    if !iterable.contains(&true) && !keeps_its_place.contains(&false) {
+        for (index, arg) in args.iter().enumerate().filter(|(index, _)| mixed[*index]) {
+            let value = super::lower_expr(ctx, arg);
+            let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, Some(arg.span));
+            emit_mixed_array_operand_guard(ctx, def, index, boxed, arg.span);
+            crate::ir_lower::ownership::release_if_owned(ctx, boxed, Some(arg.span));
+        }
+        return None;
+    }
+    let mut rewritten = args.to_vec();
+    let mut temps = Vec::new();
+    for (index, arg) in args.iter().enumerate() {
+        if !iterable[index] && keeps_its_place[index] {
             continue;
         }
         let value = super::lower_expr(ctx, arg);
-        let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, Some(arg.span));
-        emit_array_operand_guard(ctx, def, index, boxed.value, arg.span);
-        crate::ir_lower::ownership::release_if_owned(ctx, boxed, Some(arg.span));
+        let ty = ctx.builder.value_php_type(value.value);
+        let temp = ctx.declare_hidden_temp(ty.clone());
+        super::merge_temps::store_value_into_temp(ctx, &temp, ty, value, arg.span);
+        rewritten[index] = Expr::new(ExprKind::Variable(temp.clone()), arg.span);
+        temps.push(temp);
     }
+    // Every array builtin takes a boxed `mixed` value, which few of them do for `iterable`.
+    for (index, arg) in args.iter().enumerate().filter(|(index, _)| iterable[*index]) {
+        let value = super::lower_expr(ctx, &rewritten[index]);
+        let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, Some(arg.span));
+        let temp = ctx.declare_hidden_temp(PhpType::Mixed);
+        super::merge_temps::store_value_into_temp(ctx, &temp, PhpType::Mixed, boxed, arg.span);
+        rewritten[index] = Expr::new(ExprKind::Variable(temp.clone()), arg.span);
+        let checked = super::lower_expr(ctx, &rewritten[index]);
+        emit_mixed_array_operand_guard(ctx, def, index, checked, arg.span);
+        temps.push(temp);
+    }
+    let result = super::function_calls::lower_function_call_unviewed(ctx, name, &rewritten, expr);
+    for temp in temps {
+        super::lazy_isset::release_evaluated_once(ctx, Some(temp), expr.span);
+    }
+    Some(result)
 }
 
 /// Whether `arg` is a side-effect-free read the string-argument guard may evaluate a second time.

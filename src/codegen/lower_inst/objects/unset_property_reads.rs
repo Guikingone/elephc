@@ -192,6 +192,7 @@ fn call_shared_fallback(
         .method_call_templates
         .entry(key)
         .or_insert_with(|| MethodCallHelperTemplate {
+            origin: None,
             op: inst.op,
             immediate: inst.immediate.clone(),
             operands: operands.clone(),

@@ -38,7 +38,7 @@ static TEST_ID: AtomicUsize = AtomicUsize::new(0);
 const OPCACHE_DIRECTIVE_COUNT: usize = 54;
 
 /// Shared Core and mbstring rows join the existing opcache rows in unfiltered enumeration.
-/// `memory_limit`, `include_path`, `max_execution_time` and `ignore_user_abort` are the four
+/// `memory_limit`, `include_path`, `max_execution_time`, `ignore_user_abort` and `error_reporting` are the
 /// dynamic Core rows, added by the shared `ini_get_all()` wrapper, and the six assertion directives
 /// (`zend.assertions` and the five `assert.*` of `standard`) join them.
 /// So do the directives of the other modules every program of this suite loads.
@@ -47,7 +47,7 @@ fn all_directive_count() -> usize {
     OPCACHE_DIRECTIVE_COUNT
         + core::DIRECTIVES.len()
         + catalog::DIRECTIVES.len()
-        + 4
+        + 5
         + 6
         + registered::DIRECTIVES.iter().filter(|row| registered::visible(row, 80500, "bcmath,iconv,phar")).count()
 }

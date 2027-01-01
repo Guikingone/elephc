@@ -260,7 +260,7 @@ pub fn contract_has_array_only_arg(
     }
     let names_array = |name: &str| {
         contract.area == elephc_builtin_contract::Area::Array
-            && matches!(name, "array" | "array1" | "array2" | "arrays" | "haystack" | "keys" | "values")
+            && matches!(name, "array" | "array1" | "array2" | "arrays" | "replacements" | "haystack" | "keys" | "values")
     };
     match contract.params.get(index) {
         Some(param) => {

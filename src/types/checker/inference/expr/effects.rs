@@ -1581,8 +1581,8 @@ impl Checker {
     /// ServiceConfigurator::$instanceof".
     ///
     /// Builtins keep their copy-in/write-back lowering (their mutators take the array value), so
-    /// only user callees reach this. A receiver whose class is not statically one class is left
-    /// alone, as `$x = &$obj->p` leaves it.
+    /// only user callees reach this. A receiver whose class is not statically one class promotes the
+    /// property on every class that declares it, as `$x = &$obj->p` does.
     fn promote_by_ref_property_args(
         &mut self,
         signature: &crate::types::FunctionSig,
@@ -1609,6 +1609,7 @@ impl Checker {
             // An ELEMENT of the property binds the element's cell, which lives in the property's
             // storage, so the property needs its cell too: `MockArraySessionStorage::loadSession()`
             // passes `$this->data[$key]` to `AttributeBag::initialize(array &$a)`, which keeps it.
+            let argument = place;
             let mut place = place;
             while let ExprKind::ArrayAccess { array, .. } = &place.kind {
                 place = array.as_ref();
@@ -1624,6 +1625,15 @@ impl Checker {
                 continue;
             };
             let Some(class) = crate::types::checker::single_object_class_name(&object_ty) else {
+                // The lowering binds `f($any->p)` like `$r = &$any->p`, whose cell every class
+                // declaring the name has to store.
+                if std::ptr::eq(place, argument)
+                    && matches!(object_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_))
+                {
+                    crate::types::checker::stmt_check::control_flow::widen_property_for_unknown_receiver_reference(
+                        self, property,
+                    );
+                }
                 continue;
             };
             let declares = self

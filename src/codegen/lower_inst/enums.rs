@@ -557,6 +557,10 @@ pub(super) fn lower_argument_string_to_int(
     // An empty message selects the probe form: the result is 1 when the string converts and 0
     // when the binding would throw, so lowering can raise the error from the callee's frame.
     let probe_only = message_len == 0 && !float_input;
+    if !probe_only {
+        // The precision deprecation and the refusal both name the parameter's declaration.
+        super::core_builtins::publish_warning_site(ctx, inst)?;
+    }
     ctx.load_value_to_result(input)?;
     let type_error_label = ctx.next_label("int_arg_type_error");
     let done_label = ctx.next_label("int_arg_coerce_done");

@@ -98,13 +98,8 @@ a particular PHP release.
 - `open_basedir` is enforced for the fileinfo magic database and for every file
   content read this prelude performs. Other file APIs in the same program do not
   yet share that confinement.
-- `phpinfo(0)` prints only the page header and `phpinfo(INFO_MODULES)` prints the
-  compact module table; every other flag value renders the complete compile-time
-  table. The eval interpreter renders its own environment table instead.
 - The integer and float bytes emitted by `pack()` use the native little-endian
   layout. Every currently supported target is little-endian.
-- A runtime-valued `phpinfo($flags)` renders the complete compile-time table;
-  only a compile-time constant selects the header-only or module-only form.
 - The AOT build reports `fileinfo` from `extension_loaded()` and `phpinfo()` even
   when the program never references it, because the compiler ships the extension
   surface; the eval interpreter does not provide fileinfo.

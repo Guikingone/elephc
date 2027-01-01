@@ -141,6 +141,7 @@ impl Checker {
                 .strip_prefix("Function '")
                 .or_else(|| display.strip_prefix("Method '"))
                 .or_else(|| display.strip_prefix("Static method "))
+                .or_else(|| display.strip_prefix("Method "))
                 .unwrap_or(display)
                 .trim_end_matches('\'');
             let display = if display.starts_with("Closure") {
@@ -1379,7 +1380,11 @@ impl Checker {
         let Some((class_name, addressable)) =
             self.ref_property_slot_addressability(object, property, env)?
         else {
-            return Ok(false);
+            // No single class names the slot of an unknown receiver. Its class is found when the
+            // reference is bound, and an untyped property is the common case: php converts its
+            // value as it does a variable's.
+            let receiver = self.infer_type(object, env)?;
+            return Ok(receiver.codegen_repr() == PhpType::Mixed);
         };
         Ok(addressable
             && self

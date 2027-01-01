@@ -1200,10 +1200,14 @@ pub fn inject_if_used(
     if needs_invalid_callback {
         // Asking a class about its methods by name keeps every class and method alive in a closed
         // world; the helper pays that only for a program that already does.
-        let deep = ["class_exists", "interface_exists", "method_exists", "is_callable",
-            "class_parents", "get_parent_class", "is_subclass_of"]
-            .iter()
-            .any(|name| usage.references(name));
+        // A prelude naming one of these asks about an object it holds, which keeps nothing.
+        let introspection = ["class_exists", "interface_exists", "method_exists", "is_callable",
+            "class_parents", "get_parent_class", "is_subclass_of"];
+        let deep = introspection.iter().any(|name| usage.references(name))
+            && program.iter().filter(|stmt| stmt.span.line != 0).any(|stmt| {
+                let own = crate::prelude_prune::usage::collect(std::slice::from_ref(stmt));
+                introspection.iter().any(|name| own.references(name))
+            });
         let declarations = crate::invalid_callback_prelude::declarations(&program, deep);
         inventory.record_program(BACKEND_GAP_GROUP, &declarations);
         combined.extend(declarations);

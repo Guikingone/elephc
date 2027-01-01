@@ -961,6 +961,10 @@ fn lower_method_call_native(
     let result_staging = prepublish_user_call_result(
         ctx, sig.as_ref(), &return_alias, &result_type, expr.span,
     );
+    let reference_sig = sig.clone();
+    let sig = super::method_metadata::open_receiver_argument_signature(
+        ctx, object.value, dispatch_method, args, sig,
+    );
     // A nullable receiver (`?C`, as `C::parse()` returns) still names `C` in the scalar
     // parameter guard's `TypeError`, as PHP does.
     let receiver_class =
@@ -1026,7 +1030,7 @@ fn lower_method_call_native(
             *argument = root_evaluated_call_argument(ctx, boxed, expr.span).value;
         }
     }
-    if op == Op::MethodCall && method_signature(ctx, object.value, dispatch_method).is_none() {
+    if op == Op::MethodCall && (sig.is_none() || method_signature(ctx, object.value, dispatch_method).is_none()) {
         box_scalars_the_candidates_bind_differently(ctx, dispatch_method, &mut arg_values, expr.span);
     }
     let evaluation_intermediates = finish_call_argument_evaluation(ctx, &mut arg_values);
@@ -1053,9 +1057,12 @@ fn lower_method_call_native(
         op.default_effects(),
         Some(expr.span),
     );
+    if ctx.php_strict_types {
+        ctx.builder.tag_last_instruction(crate::ir::PassOrigin::StrictCall);
+    }
     ctx.invalidate_callable_ref_argument_locals(sig.as_ref(), &arg_values);
     let call = finish_reference_return_call(
-        ctx, call, sig.as_ref(), reference_staging.as_ref(), expr.span,
+        ctx, call, reference_sig.as_ref(), reference_staging.as_ref(), expr.span,
     );
     stage_call_result(ctx, result_staging.as_ref(), call, expr.span);
     super::enum_argument_guards::drain_reference_property_guards(

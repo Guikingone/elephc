@@ -69,7 +69,7 @@ pub fn core_module(name: &str) -> &'static str {
 }
 
 /// The directives, sorted by name.
-pub const DIRECTIVES: [Registered; 163] = [
+pub const DIRECTIVES: [Registered; 169] = [
     entry("SMTP", "Core", Some("localhost"), 7),
     entry("allow_url_fopen", "Core", Some("1"), 4),
     entry("allow_url_include", "Core", Some("0"), 4),
@@ -101,6 +101,12 @@ pub const DIRECTIVES: [Registered; 163] = [
     entry("error_log", "Core", None, 7),
     entry("error_log_mode", "Core", Some("0644"), 7).since(80200),
     entry("error_prepend_string", "Core", None, 7),
+    entry("exif.decode_jis_intel", "exif", Some("JIS"), 7),
+    entry("exif.decode_jis_motorola", "exif", Some("JIS"), 7),
+    entry("exif.decode_unicode_intel", "exif", Some("UCS-2LE"), 7),
+    entry("exif.decode_unicode_motorola", "exif", Some("UCS-2BE"), 7),
+    entry("exif.encode_jis", "exif", Some(""), 7),
+    entry("exif.encode_unicode", "exif", Some("ISO-8859-15"), 7),
     entry("expose_php", "Core", Some("1"), 4),
     entry("extension_dir", "Core", Some(""), 4),
     entry("fatal_error_backtraces", "Core", Some("1"), 7).since(80500),

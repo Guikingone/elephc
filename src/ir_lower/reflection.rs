@@ -195,6 +195,31 @@ fn module_has_runtime_named_call(module: &Module) -> bool {
     })
 }
 
+/// Returns whether a body outside the Reflection classes can create a Reflection object, directly,
+/// through a static factory or through a class named at run time.
+fn module_builds_a_reflector(module: &Module, family: &[String]) -> bool {
+    let in_family = |name: &str| {
+        let name = name.trim_start_matches('\\');
+        family.iter().any(|class| class.eq_ignore_ascii_case(name))
+    };
+    super::program::all_lowered_functions(module)
+        .filter(|function| {
+            function.name.rsplit_once("::")
+                .is_none_or(|(class, _)| canonical_builtin_reflection_class_name(class).is_none())
+        })
+        .any(|function| {
+            function.instructions.iter().any(|inst| match inst.op {
+                Op::ObjectNew => class_data_name(module, inst).is_some_and(in_family),
+                Op::DynamicObjectNew | Op::DynamicObjectNewMixed
+                | Op::DynamicObjectNewWithoutConstructorMixed => true,
+                Op::StaticMethodCall => string_data_name(module, inst)
+                    .and_then(|name| name.rsplit_once("::"))
+                    .is_some_and(|(class, _)| in_family(class)),
+                _ => false,
+            })
+        })
+}
+
 /// Keeps the constructor and every interface method body of a table-built reflector class: an
 /// allocation of it (literal or `new $c`) needs them even when nothing calls them.
 fn insert_table_reflector_bodies(
@@ -345,7 +370,13 @@ fn referenced_builtin_reflection_methods(module: &Module) -> BTreeMap<String, BT
     // `ReflectionCaster::addMap()`) still reaches a Reflection class the program allocates. Keep
     // every member of the reflectors the scan above found in use, so the descriptor call finds a
     // body instead of dying on "callable array did not resolve to an invokable target".
-    if !module.required_runtime_features.eval_bridge && module_has_runtime_named_call(module) {
+    //
+    // A cast of a `mixed` value to string puts the reflectors' `__toString()` in that scan too; it
+    // says nothing about a reflector existing, so the program must build one.
+    if !module.required_runtime_features.eval_bridge
+        && module_has_runtime_named_call(module)
+        && module_builds_a_reflector(module, family)
+    {
         let used: Vec<String> = methods
             .keys()
             .filter(|name| BUILTIN_REFLECTION_CLASS_NAMES.contains(&name.as_str()))

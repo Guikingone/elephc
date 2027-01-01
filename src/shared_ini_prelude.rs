@@ -374,6 +374,30 @@ fn assertion_directive(operation: u32) -> Vec<Stmt> {
     }
 }
 
+/// Sorts the rows of `result` by name without regard to case, as php's `ini_get_all()` does.
+///
+/// The names are sorted through their lowercase forms. `uksort($rows, 'strcasecmp')` would say the
+/// same, but its helper calls a callable held in a variable, which keeps every function of every
+/// web program.
+fn sort_rows_by_name(result: &str) -> Vec<Stmt> {
+    let (names, lower, name, sorted) =
+        ("__elephc_ini_names", "__elephc_ini_lower", "__elephc_ini_name", "__elephc_ini_sorted");
+    vec![
+        s_assign(names, e_array(vec![])),
+        s_foreach(e_call("array_keys", vec![e_var(result)]), None, name, vec![s_array_assign(
+            names,
+            e_call("strtolower", vec![e_cast(CastType::String, e_var(name))]),
+            e_cast(CastType::String, e_var(name)),
+        )]),
+        s_expr(e_call("ksort", vec![e_var(names)])),
+        s_assign(sorted, e_array(vec![])),
+        s_foreach(e_var(names), Some(lower), name, vec![
+            s_array_assign(sorted, e_var(name), e_index(e_var(result), e_var(name))),
+        ]),
+        s_assign(result, e_var(sorted)),
+    ]
+}
+
 /// Assigns the `ini_get_all()` rows of the assertion directives `indexes` into `result`: the
 /// startup text as the global value, the live one as the local value, `PHP_INI_ALL` access.
 fn assertion_rows(result: &str, details: bool, indexes: &[usize]) -> Vec<Stmt> {
@@ -405,7 +429,7 @@ fn standard_all(details: bool) -> Vec<Stmt> {
     let result = format!("__elephc_standard_all_{suffix}");
     let mut body = vec![s_assign(&result, e_cast(CastType::Array, all("standard", e_bool(details))))];
     body.extend(assertion_rows(&result, details, &STANDARD_ASSERTION_INDEXES));
-    body.push(s_expr(e_call("uksort", vec![e_var(&result), e_str("strcasecmp")])));
+    body.extend(sort_rows_by_name(&result));
     body.push(s_return(e_var(&result)));
     body
 }
@@ -1211,7 +1235,7 @@ pub(crate) fn all_result(legacy: Expr, details: bool) -> Vec<Stmt> {
         vec![],
         None,
     ));
-    body.push(s_expr(e_call("uksort", vec![e_var(&result), e_str("strcasecmp")])));
+    body.extend(sort_rows_by_name(&result));
     body.push(s_return(e_var(&result)));
     // PHP's Core module number is zero, so its explicit name also disables per-module filtering.
     vec![s_if(e_binop(e_binop(e_var("extension"), BinOp::StrictEq, e_null()), BinOp::Or,

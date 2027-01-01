@@ -11,7 +11,7 @@
 
 mod assignments;
 mod chain_join;
-mod control_flow;
+pub(in crate::types::checker) mod control_flow;
 mod foreach_bindings;
 mod loop_entry;
 mod loop_catches;

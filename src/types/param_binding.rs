@@ -262,9 +262,25 @@ pub(crate) fn invoker_scalar_guard_param(
     sig: &crate::types::FunctionSig,
     index: usize,
 ) -> Option<&PhpType> {
+    if let Some(declared) = declared_reference_scalar(sig, index) {
+        return Some(declared);
+    }
     let declared = declared_scalar_param(sig, index)?;
     let nullable = matches!(declared, PhpType::Union(members) if members.contains(&PhpType::Void));
     (nullable || !has_null_default(sig, index)).then_some(declared)
+}
+
+/// The plain scalar a by-reference parameter declares. A callable's invoker converts the caller's
+/// boxed variable to it, after the same checks a by-value argument gets.
+fn declared_reference_scalar(sig: &crate::types::FunctionSig, index: usize) -> Option<&PhpType> {
+    let by_ref = index < crate::types::call_args::regular_param_count(sig)
+        && sig.declared_params.get(index).copied().unwrap_or(false)
+        && sig.ref_params.get(index).copied().unwrap_or(false);
+    sig.params
+        .get(index)
+        .map(|(_, declared)| declared)
+        .filter(|declared| by_ref
+            && matches!(declared, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool))
 }
 
 /// Whether parameter `index` defaults to `null`.

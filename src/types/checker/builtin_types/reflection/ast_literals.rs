@@ -140,12 +140,9 @@ pub(super) fn reflection_attribute_args_type() -> PhpType {
     }
 }
 
-/// Returns `array<string, ReflectionMethod>` for property-hook reflection maps.
-pub(super) fn reflection_property_hook_map_type() -> PhpType {
-    PhpType::AssocArray {
-        key: Box::new(PhpType::Str),
-        value: Box::new(PhpType::Object("ReflectionMethod".to_string())),
-    }
+/// Returns the storage type of `ReflectionProperty::__hooks`: hook name to filler address.
+pub(super) fn reflection_property_hook_filler_map_type() -> PhpType {
+    PhpType::AssocArray { key: Box::new(PhpType::Str), value: Box::new(PhpType::Mixed) }
 }
 
 /// Returns a nullable object type expression for one synthetic reflection class.

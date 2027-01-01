@@ -219,7 +219,7 @@ fn test_generics_review_mixed_receiver_promoted_null_argument() {
 class C { public int $calls = 0; public function __construct(public null $v) { $this->calls++; } }
 function run(mixed $c, mixed $x): void {
     try { $c->__construct($x); echo "accepted\n"; }
-    catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
     echo $c->calls, "\n"; var_dump($c->v);
 }
 $c = new C(null);
@@ -241,7 +241,7 @@ fn test_generics_review_mixed_receiver_promoted_false_argument() {
 class C { public int $calls = 0; public function __construct(public false $v) { $this->calls++; } }
 function run(mixed $c, mixed $x): void {
     try { $c->__construct($x); echo "accepted\n"; }
-    catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
     echo $c->calls, "\n"; var_dump($c->v);
 }
 $c = new C(false);
@@ -261,7 +261,7 @@ fn test_generics_review_mixed_receiver_pure_false_method_guard() {
 class C { public function m(false $v): void {} }
 function run(mixed $c, mixed $x): void {
     try { $c->m($x); echo "accepted\n"; }
-    catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n"; }
 }
 $c = new C(); run($c, false); run($c, true); run($c, 0);
 "#), "accepted\nC::m(): Argument #1 ($v) must be of type false, true given\nC::m(): Argument #1 ($v) must be of type false, int given\n");

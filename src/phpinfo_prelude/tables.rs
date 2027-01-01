@@ -156,6 +156,7 @@ pub(super) fn modules(php: &str, target: &str) -> String {
         ("dom", format!("DOM/XML => enabled\nDOM/XML API Version => 20031129\nlibxml Version => {xml}\n\
             HTML Support => enabled\nXPath Support => enabled\nXPointer Support => enabled\n\
             Schema Support => enabled\nRelaxNG Support => enabled")),
+        ("exif", "EXIF Support => enabled\nSupported EXIF Version => 0220\nSupported filetypes => JPEG, TIFF".into()),
         ("FFI", "FFI support => enabled".into()),
         ("ffi", "FFI support => enabled".into()),
         ("fileinfo", format!("fileinfo support => enabled\nlibmagic => {}", library("libmagic"))),

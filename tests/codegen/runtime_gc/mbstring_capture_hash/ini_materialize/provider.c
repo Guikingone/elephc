@@ -17,7 +17,7 @@ extern int32_t elephc_mbstring_ini_string_release_v1(uint64_t);
 extern uint64_t elephc_mbstring_native_string_lookup_v1(uint64_t, uint64_t);
 extern struct cell *materialize(struct result *) __asm__("_ini_fixture_materialize");
 extern struct cell *restore(const unsigned char *, uint64_t, uint64_t) __asm__("_ini_fixture_restore");
-static uint64_t expected[128], expected_count;
+static uint64_t expected[1024], expected_count;
 
 /* Treat an unexpected diagnostic as a fixture failure without unwinding through the engine. */
 static int32_t diagnostic(void *context, uint32_t level, const unsigned char *bytes, uint64_t length) {
@@ -88,7 +88,7 @@ struct cell *fixture_result(int64_t mode) {
             : elephc_mbstring_ini_v1(4, &argument, 1, &host, &result);
         if (status || result.kind != 14) exit(93);
         for (uint64_t at = (uint64_t)result.value; at < result.length; at += 24) {
-            if (expected_count == 128) exit(94);
+            if (expected_count == 1024) exit(94);
             expected[expected_count++] = read_word(result.bytes + at + 16);
         }
     } else {

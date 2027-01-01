@@ -521,6 +521,7 @@ fn test_tokenizer_memory_limit_accepts_core_ini_quantity_forms() {
     // The in-process fixture harness has no opcache prelude, so `ini_set` only exists on the
     // real CLI pipeline that also injects the quantity parser this guard shares.
     let out = compile_cli_file_and_run(r#"<?php
+set_error_handler(function (int $level, string $message) { echo "[", $message, "]"; return true; });
 foreach (['0x1000000', '16M ', '1024K'] as $limit) {
     ini_set('memory_limit', $limit);
     echo is_array(token_get_all('<?php echo 1;')) ? 'ok' : 'bad';
@@ -528,7 +529,7 @@ foreach (['0x1000000', '16M ', '1024K'] as $limit) {
 "#, &[]);
     assert!(out.starts_with("okok"), "{out}");
     assert!(
-        out.contains("Warning: Failed to set memory limit to 1048576 bytes (Current memory usage is 2097152 bytes) in "),
+        out.contains("[Failed to set memory limit to 1048576 bytes (Current memory usage is 2097152 bytes)]"),
         "{out}"
     );
     assert!(out.ends_with("ok"), "{out}");

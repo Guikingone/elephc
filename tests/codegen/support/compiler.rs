@@ -833,7 +833,7 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     let resolved = elephc::assert_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::unhandled_match_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::phpinfo_prelude::inject_if_used(
-        resolved, target().as_str(), php_version, &overrides, false, &mut prelude_inventory,
+        resolved, target().as_str(), php_version, &ini_overrides, false, &mut prelude_inventory,
     );
     let resolved = elephc::throwable_string_prelude::inject(resolved, &mut prelude_inventory);
     // Mirrors `pipeline::compile`: callable wrappers for the builtins a string literal names

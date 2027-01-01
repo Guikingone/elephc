@@ -87,9 +87,27 @@ fn inject_if_used_on_compiler_stack(
         return program;
     }
     let mut combined = testing_declarations();
-    inventory.record_program(INVENTORY_GROUP, &combined);
+    record_declarations(inventory, &combined);
     combined.extend(program);
     combined
+}
+
+/// Records the injected declarations, and the two methods that call the test or the data provider
+/// they receive as internal callable methods.
+///
+/// Those calls only run what the caller passed to a `callable` parameter, which makes reachability
+/// scan the callback there. Counted as dynamic calls, they kept every function and class of the
+/// compiler's preludes in each test binary, and linked the libraries those need.
+fn record_declarations(
+    inventory: &mut crate::optimize::reachability::PreludeInventory,
+    declarations: &Program,
+) {
+    inventory.record_program(INVENTORY_GROUP, declarations);
+    for (class, method) in
+        [("Elephc\\Testing\\TestCase", "__elephc_invoke"), ("Elephc\\Testing\\Runner", "rows")]
+    {
+        inventory.record_internal_callable_method(INVENTORY_GROUP, class, method, false);
+    }
 }
 
 /// Injects the testing prelude after autoloading when a file the autoloader brought in is
@@ -109,7 +127,7 @@ pub fn inject_after_autoload(
             return Ok(program);
         }
         let mut combined = crate::name_resolver::resolve(testing_declarations())?;
-        inventory.record_program(INVENTORY_GROUP, &combined);
+        record_declarations(inventory, &combined);
         combined.extend(program);
         Ok(combined)
     })

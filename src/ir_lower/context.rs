@@ -256,6 +256,8 @@ pub(crate) struct PendingPropertyTypeGuard {
     pub place: Option<Expr>,
     /// Complete diagnostic prefix through `must be of type T, `.
     pub prefix: String,
+    /// Text after `given`: the call site, for a callee the program declares.
+    pub suffix: String,
     /// Declared parameter type used for the dynamic `given` spelling.
     pub expected: PhpType,
     /// Whether the place is an UNTYPED property, whose current value PHP coerces weakly.

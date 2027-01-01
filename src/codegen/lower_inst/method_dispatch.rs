@@ -8,6 +8,9 @@
 //! - Preserves EIR ownership, ABI ordering, runtime symbols, and target-aware lowering.
 
 use super::*;
+use super::checked_method_arguments::{
+    emit_argument_checks, emit_exits, CheckedArm, CheckedExits,
+};
 use crate::codegen::stageable_defaults::{
     literalize_default, omitted_default_is_materializable, param_default_helper_name,
 };
@@ -620,6 +623,7 @@ pub(super) fn lower_mixed_method_call(
     // table, disappears: the table names the canonical arm for every class.
     let mut arms = super::arm_dedup::ArmDeduper::default();
     let mut table_targets: Vec<(u32, String)> = Vec::new();
+    let mut exits = CheckedExits::new(ctx);
     for (candidate, label) in candidates.iter().zip(match_labels.iter()) {
         let label_start = ctx.emitter.checkpoint();
         ctx.emitter.label(label);
@@ -639,7 +643,9 @@ pub(super) fn lower_mixed_method_call(
         {
             builtins::lower_eval_method_call(ctx, inst, object, method_name)?;
         } else {
-            lower_mixed_method_candidate_call(ctx, inst, receiver_reg, candidate, method_name)?;
+            lower_mixed_method_candidate_call(
+                ctx, inst, receiver_reg, candidate, method_name, &mut exits,
+            )?;
         }
         abi::emit_jump(ctx.emitter, &done_label);
         if table_label.is_some() {
@@ -652,6 +658,7 @@ pub(super) fn lower_mixed_method_call(
     if let Some(table) = &table_label {
         emit_class_table(ctx, table, table_targets);
     }
+    emit_exits(ctx, inst, receiver_reg, exits, &no_match_label, &done_label)?;
 
     ctx.emitter.label(&no_match_label);
     if builtins::has_eval_context(ctx) {
@@ -746,6 +753,7 @@ pub(super) fn lower_mixed_method_candidate_call(
     receiver_reg: &str,
     candidate: &MixedMethodCandidate,
     method_name: &str,
+    exits: &mut CheckedExits,
 ) -> Result<()> {
     // Built-in Throwables implement the standard Throwable surface through compact intrinsics,
     // not through class vtable slots — those slots stay empty for builtins. Dispatching this
@@ -774,25 +782,6 @@ pub(super) fn lower_mixed_method_candidate_call(
         emit_fiber_state_predicate_from_reg(ctx, receiver_reg, state);
         return store_method_call_result(ctx, inst, &candidate.target);
     }
-    abi::emit_push_reg(ctx.emitter, receiver_reg);
-    super::method_resolution::emit_method_literal_parameter_guards(
-        ctx, &candidate.target, &inst.operands[1..],
-    )?;
-    abi::emit_pop_reg(ctx.emitter, receiver_reg);
-    let receiver_ty = PhpType::Object(candidate.class_name.clone());
-    let mut param_types = Vec::with_capacity(candidate.target.params.len() + 1);
-    param_types.push(receiver_ty.clone());
-    param_types.extend(
-        candidate
-            .target
-            .params
-            .iter()
-            .map(|param| param.codegen_repr()),
-    );
-    let mut ref_params = Vec::with_capacity(candidate.target.ref_params.len() + 1);
-    ref_params.push(false);
-    ref_params.extend(candidate.target.ref_params.iter().copied());
-    guard_mixed_method_candidate_object_arguments(ctx, inst, candidate)?;
     // Arguments past this candidate's parameters are not passed, and those past its fixed
     // parameters are packed into a trailing variadic (see `mixed_method_candidates`).
     let fixed_abi = if candidate.variadic_last {
@@ -808,6 +797,31 @@ pub(super) fn lower_mixed_method_candidate_call(
             ctx.value_php_type(inst.operands[fixed_abi])?.codegen_repr(),
             PhpType::Array(_) | PhpType::AssocArray { .. }
         );
+    match emit_argument_checks(ctx, inst, candidate, site_packed_tail, exits)? {
+        CheckedArm::AlwaysExits => return Ok(()),
+        CheckedArm::Checked => {}
+        CheckedArm::Unchecked => {
+            abi::emit_push_reg(ctx.emitter, receiver_reg);
+            super::method_resolution::emit_method_literal_parameter_guards(
+                ctx, &candidate.target, &inst.operands[1..],
+            )?;
+            abi::emit_pop_reg(ctx.emitter, receiver_reg);
+            guard_mixed_method_candidate_object_arguments(ctx, inst, candidate)?;
+        }
+    }
+    let receiver_ty = PhpType::Object(candidate.class_name.clone());
+    let mut param_types = Vec::with_capacity(candidate.target.params.len() + 1);
+    param_types.push(receiver_ty.clone());
+    param_types.extend(
+        candidate
+            .target
+            .params
+            .iter()
+            .map(|param| param.codegen_repr()),
+    );
+    let mut ref_params = Vec::with_capacity(candidate.target.ref_params.len() + 1);
+    ref_params.push(false);
+    ref_params.extend(candidate.target.ref_params.iter().copied());
     let (passed, variadic_tail) = if site_packed_tail || !candidate.variadic_last {
         (inst.operands.len().min(candidate.target.params.len() + 1), None)
     } else {
@@ -1216,12 +1230,15 @@ fn emit_narrowed_interface_class_dispatch(
         })
         .collect::<Vec<_>>();
     emit_mixed_method_class_dispatch(ctx, receiver_reg, candidates, &match_labels, no_match_label);
+    let mut exits = CheckedExits::new(ctx);
     for (candidate, label) in candidates.iter().zip(match_labels.iter()) {
         ctx.emitter.label(label);
-        lower_mixed_method_candidate_call(ctx, inst, receiver_reg, candidate, method_name)?;
+        lower_mixed_method_candidate_call(
+            ctx, inst, receiver_reg, candidate, method_name, &mut exits,
+        )?;
         abi::emit_jump(ctx.emitter, done_label);
     }
-    Ok(())
+    emit_exits(ctx, inst, receiver_reg, exits, no_match_label, done_label)
 }
 
 /// Moves a bare object result into the register reserved for runtime class dispatch.
@@ -1549,6 +1566,29 @@ fn emit_class_table(ctx: &mut FunctionContext<'_>, table: &str, mut targets: Vec
     for (class_id, target) in targets {
         ctx.emitter.raw(&format!("    .long {}, {} - {}", class_id, target, table));
     }
+}
+
+/// Branches to the label paired with the receiver's class, or to `no_match_label`: a shared table
+/// search for many classes, a compare per class otherwise. Control never falls through.
+pub(super) fn emit_class_branches(
+    ctx: &mut FunctionContext<'_>,
+    receiver_reg: &str,
+    candidates: &[MixedMethodCandidate],
+    labels: &[String],
+    no_match_label: &str,
+) {
+    if candidates.len() < TABLE_DISPATCH_MIN_ARMS {
+        emit_mixed_method_class_dispatch(ctx, receiver_reg, candidates, labels, no_match_label);
+        return;
+    }
+    let table = ctx.next_label("method_class_table");
+    emit_mixed_method_table_dispatch(ctx, receiver_reg, candidates.len(), &table, no_match_label);
+    let targets = candidates
+        .iter()
+        .zip(labels)
+        .map(|(candidate, label)| (candidate.class_id as u32, label.clone()))
+        .collect();
+    emit_class_table(ctx, &table, targets);
 }
 
 /// Emits class-id branches for every method candidate discovered for a `Mixed` receiver.

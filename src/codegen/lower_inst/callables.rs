@@ -58,7 +58,8 @@ mod selector_tables;
 mod shared_selector;
 use scope::{factory_method_visible, inherits_lexical_private_static};
 pub(in crate::codegen) use scope_probe::{
-    emit_scope_is_callable_probe, emit_scope_match_helper, emit_scope_stamp_helper,
+    emit_scope_is_callable_probe, emit_scope_judge_helper, emit_scope_match_helper,
+    emit_scope_stamp_helper, request_scope_judge, scope_reaches_static_method_name, ScopeProbeValue,
 };
 pub(in crate::codegen) use shared_selector::{emit_pending_callable_selectors, SharedCallableSelectorKey};
 use shared_selector::SelectorPolicy;
@@ -5389,10 +5390,30 @@ fn build_runtime_static_method_descriptor_cases(
 pub(super) fn build_scope_only_static_cases(
     ctx: &mut FunctionContext<'_>,
 ) -> Vec<callable_dispatch::RuntimeStaticMethodCallableCase> {
+    let rows = scope_only_static_rows(ctx);
+    let mut cases = Vec::new();
+    for (class_name, method_name, impl_class, class_id, sig) in rows {
+        let method_key = php_symbol_key(&method_name);
+        if let Some(case) = build_static_method_descriptor_case(
+            ctx, &class_name, &method_name, &method_key, &impl_class, class_id, &sig, true,
+        ) {
+            push_static_method_case(ctx, &mut cases, case);
+        }
+    }
+    cases
+}
+
+/// The `(class, method, implementing class, class id, signature)` rows behind
+/// [`build_scope_only_static_cases`], in emission order.
+///
+/// Reads metadata only. Asking whether a scope has any must not build a descriptor: the invoker
+/// of a method with a `callable` parameter asks that very question about its own class.
+pub(super) fn scope_only_static_rows(
+    ctx: &FunctionContext<'_>,
+) -> Vec<(String, String, String, u64, crate::types::FunctionSig)> {
     let Some(scope) = ctx.lexical_class().map(str::to_string) else {
         return Vec::new();
     };
-    // (class name, method name, impl class, class id, signature) rows to build, in emit order.
     let mut rows: Vec<(String, String, String, u64, crate::types::FunctionSig)> = Vec::new();
     let base = ctx.shared.non_public_static_base(|| non_public_static_base(ctx.module));
     // Which scopes reach a method is decided by its declaring class (private) or by the root of
@@ -5451,21 +5472,12 @@ pub(super) fn build_scope_only_static_cases(
     }
     rows.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
     rows.dedup_by(|left, right| left.0 == right.0 && left.1 == right.1);
-    let mut cases = Vec::new();
-    for (class_name, method_name, impl_class, class_id, sig) in rows {
-        let method_key = php_symbol_key(&method_name);
-        if !class_method_already_emitted(ctx, &impl_class, &method_key, true)
-            && !super::super::intrinsic_static_descriptor_entry_supported(&impl_class, &method_key)
-        {
-            continue;
-        }
-        if let Some(case) = build_static_method_descriptor_case(
-            ctx, &class_name, &method_name, &method_key, &impl_class, class_id, &sig, true,
-        ) {
-            push_static_method_case(ctx, &mut cases, case);
-        }
-    }
-    cases
+    rows.retain(|(_, method_name, impl_class, _, _)| {
+        let method_key = php_symbol_key(method_name);
+        class_method_already_emitted(ctx, impl_class, &method_key, true)
+            || super::super::intrinsic_static_descriptor_entry_supported(impl_class, &method_key)
+    });
+    rows
 }
 
 /// The `Closure::fromCallable` row: `Closure` is no compiled class, so its one static method a
@@ -7316,7 +7328,7 @@ fn emit_runtime_receiver_descriptor(
 }
 
 /// Captures a saved object receiver into a runtime-selected descriptor template.
-fn emit_selected_template_with_saved_receiver_capture(
+pub(super) fn emit_selected_template_with_saved_receiver_capture(
     ctx: &mut FunctionContext<'_>,
     receiver_payload_offset: usize,
 ) {
@@ -7687,6 +7699,24 @@ pub(super) fn emit_descriptor_reg_invoker_mixed_result_with_args(
     op_name: &str,
     release_runtime_descriptor: bool,
 ) -> Result<()> {
+    emit_descriptor_reg_invoker_mixed_result_with(
+        ctx,
+        descriptor_reg,
+        op_name,
+        release_runtime_descriptor,
+        |ctx| emit_invoker_arg_mixed(ctx, visible_args),
+    )
+}
+
+/// Calls a loaded descriptor invoker with the boxed argument array `arguments` leaves in the
+/// result register. The descriptor occupies one temporary stack slot while it runs.
+pub(super) fn emit_descriptor_reg_invoker_mixed_result_with<'m>(
+    ctx: &mut FunctionContext<'m>,
+    descriptor_reg: &str,
+    op_name: &str,
+    release_runtime_descriptor: bool,
+    arguments: impl FnOnce(&mut FunctionContext<'m>) -> Result<()>,
+) -> Result<()> {
     let invoker_reg = abi::symbol_scratch_reg(ctx.emitter);
     callable_descriptor::emit_load_invoker_from_descriptor(
         ctx.emitter,
@@ -7699,7 +7729,7 @@ pub(super) fn emit_descriptor_reg_invoker_mixed_result_with_args(
 
     ctx.emitter.label(&ready_label);
     abi::emit_push_reg(ctx.emitter, descriptor_reg);
-    emit_invoker_arg_mixed(ctx, visible_args)?;
+    arguments(ctx)?;
     abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter)); // preserve the boxed Mixed argument array across descriptor register setup
     abi::emit_load_temporary_stack_slot(ctx.emitter, descriptor_reg, 16);
     move_reg_to_arg(ctx, descriptor_reg, 0);
@@ -8214,6 +8244,27 @@ pub(super) fn emit_invoker_arg_mixed(ctx: &mut FunctionContext<'_>, args: &[Valu
     Ok(())
 }
 
+/// [`emit_invoker_arg_mixed`] where `marker` may supply an argument itself: it leaves an owned
+/// boxed cell in the result register and answers true. The array under construction occupies one
+/// temporary stack slot while it runs.
+pub(super) fn emit_invoker_arg_mixed_with<'m>(
+    ctx: &mut FunctionContext<'m>,
+    args: &[ValueId],
+    marker: impl Fn(&mut FunctionContext<'m>, usize, ValueId) -> Result<bool>,
+) -> Result<()> {
+    emit_new_invoker_arg_array(ctx, args.len());
+    abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
+    for (index, arg) in args.iter().enumerate() {
+        if !marker(ctx, index, *arg)? {
+            emit_box_invoker_arg(ctx, *arg)?;
+        }
+        emit_append_boxed_result_as_invoker_arg(ctx);
+    }
+    abi::emit_pop_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
+    emit_box_current_owned_value_as_mixed(ctx.emitter, &PhpType::Array(Box::new(PhpType::Mixed)));
+    Ok(())
+}
+
 /// Builds `trigger_error`'s handler arguments, replacing the baked file and line with the
 /// caller location when the call was compiled from injected prelude code.
 ///
@@ -8400,7 +8451,7 @@ pub(super) fn release_invoker_arg_preserving_result(ctx: &mut FunctionContext<'_
 }
 
 /// Stores the Mixed descriptor-invoker result using the EIR result type.
-fn store_descriptor_invoker_result(
+pub(super) fn store_descriptor_invoker_result(
     ctx: &mut FunctionContext<'_>,
     inst: &Instruction,
 ) -> Result<()> {

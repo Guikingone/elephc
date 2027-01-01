@@ -701,3 +701,80 @@ echo (new ReflectionProperty($n, 'query'))->getType(), "\n";
     );
     assert_eq!(out, "string query\n?string action\n?Dep dep\nstring|int id\narray items\nstring\n");
 }
+
+/// A `ReflectionProperty` of a hooked property holds no hook reflector: php builds one on each
+/// `getHook()` / `getHooks()` call, and the next object ids show it (Symfony's error page prints
+/// the ids of objects created after `Request` reflected its own hooked properties).
+#[test]
+fn test_reflection_property_builds_hook_reflectors_per_call() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class Req {
+    public array $q { set { $this->q = $value; } }
+    public int $b = 1 { get => $this->b; set(int $v) { $this->b = $v; } }
+}
+function next_id() { return spl_object_id(new stdClass); }
+$n = $argc > 0 ? 'q' : 'b';
+echo next_id(), "\n";
+$p = new ReflectionProperty(Req::class, $n); echo next_id(), "\n";
+var_dump($p->hasHooks(), $p->hasHook(PropertyHookType::Set), $p->hasHook(PropertyHookType::Get)); echo next_id(), "\n";
+$s = $p->getHook(PropertyHookType::Set); echo $s->getName(), ' ', $s->class, ' ', spl_object_id($s), "\n";
+$t = $p->getHook(PropertyHookType::Set); var_dump($s === $t, $s == $t); echo next_id(), "\n";
+unset($t); echo next_id(), "\n";
+$b = new ReflectionProperty(Req::class, 'b');
+foreach ($b->getHooks() as $k => $m) { echo $k, ' ', get_class($m), ' ', $m->getName(), ' ', $m->getNumberOfParameters(), "\n"; }
+unset($m);
+$c = (new ReflectionClass('Req'))->getProperties(); echo count($c), ' ', next_id(), "\n";
+echo count($c[1]->getHooks()), ' ', $c[1]->getHook(PropertyHookType::Get)->getName(), ' ', next_id(), "\n";
+var_dump((new ReflectionProperty(Exception::class, 'message'))->getHooks());
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        r#"1
+2
+bool(true)
+bool(true)
+bool(false)
+4
+$q::set Req 4
+bool(false)
+bool(true)
+6
+5
+get ReflectionMethod $b::get 0
+set ReflectionMethod $b::set 1
+2 7
+2 $b::get 9
+array(0) {
+}
+rc=0
+"#
+    );
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}
+
+/// php accepts `__get(): void`: the read answers null once the method returned.
+#[test]
+fn test_magic_get_declared_void_answers_null() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class A { public function __get(string $name): void { throw new Exception($name); } }
+try { (new A)->x; } catch (Exception $e) { echo $e->getMessage(), "\n"; }
+class B { public function __get(string $name): void { echo "g\n"; } }
+var_dump((new B)->x);
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    // php -n output
+    assert_eq!(
+        out.stdout,
+        r#"x
+g
+NULL
+"#
+    );
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

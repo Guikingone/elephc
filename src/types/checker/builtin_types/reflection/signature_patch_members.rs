@@ -14,7 +14,7 @@ pub(super) fn patch_reflection_property(class_name: &str, class_info: &mut Class
             if class_name == "ReflectionProperty" {
                 for (property_name, property_type) in &mut class_info.properties {
                     if property_name == "__hooks" {
-                        *property_type = reflection_property_hook_map_type();
+                        *property_type = reflection_property_hook_filler_map_type();
                     }
                 }
                 for method_name in [
@@ -50,9 +50,6 @@ pub(super) fn patch_reflection_property(class_name: &str, class_info: &mut Class
                     if let Some(sig) = class_info.methods.get_mut(&php_symbol_key(method_name)) {
                         sig.return_type = PhpType::Mixed;
                     }
-                }
-                if let Some(sig) = class_info.methods.get_mut(&php_symbol_key("getHooks")) {
-                    sig.return_type = reflection_property_hook_map_type();
                 }
                 if let Some(sig) = class_info.methods.get_mut(&php_symbol_key("hasHook")) {
                     sig.params = vec![(

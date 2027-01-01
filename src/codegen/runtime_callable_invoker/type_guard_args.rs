@@ -29,6 +29,8 @@ pub(in crate::codegen) struct ParameterTypeGuard {
     verdict_record: String,
     /// Whether any php callable binds.
     callable: bool,
+    /// Judges a callable only the callee's class reaches: php checks the parameter in its scope.
+    callable_judge: Option<String>,
     /// Whether the program links the interpreter, whose objects are callable only to it.
     eval_bridge: bool,
     /// Whether an accepted value can be replaced by a converted one.
@@ -123,12 +125,14 @@ fn declaration_converts(declared: &PhpType) -> bool {
 
 /// Builds the guard of one declared parameter type, asking `helpers` for the pair of verdict
 /// helpers of the part they judge. `collector` marks the element type of a variadic parameter;
-/// `eval_bridge` tells that the program links the interpreter.
+/// `eval_bridge` tells that the program links the interpreter, and `callable_judge` names the
+/// shared body that judges a callable from inside the callee's class.
 pub(in crate::codegen) fn parameter_type_guard(
     data: &mut DataSection,
     declared: &PhpType,
     collector: bool,
     eval_bridge: bool,
+    callable_judge: Option<&str>,
     helpers: impl FnOnce(&PhpType) -> (String, String),
 ) -> Option<ParameterTypeGuard> {
     // The scalar guard binds a plain scalar parameter; a collector has no guard of its own.
@@ -144,6 +148,7 @@ pub(in crate::codegen) fn parameter_type_guard(
         helpers: judged.as_ref().map(helpers),
         verdict_record: data.add_words(crate::codegen::lower_inst::verdict_only_refusal_record()),
         callable,
+        callable_judge: callable_judge.filter(|_| callable).map(str::to_string),
         eval_bridge,
         converts,
         declared: declared.clone(),
@@ -198,6 +203,11 @@ pub(super) fn emit_guard(
         abi::emit_load_temporary_stack_slot(emitter, result, 0);
         abi::emit_call_label(emitter, "__rt_is_callable_mixed");
         abi::emit_branch_if_int_result_nonzero(emitter, &accept);
+        if let Some(judge) = &guard.callable_judge {
+            abi::emit_load_temporary_stack_slot(emitter, result, 0);
+            abi::emit_call_label(emitter, judge);
+            abi::emit_branch_if_int_result_nonzero(emitter, &accept);
+        }
         if guard.eval_bridge {
             emit_accept_eval_callable(emitter, &accept, &ctx.next_label("type_guard_not_eval"));
         }

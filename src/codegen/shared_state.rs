@@ -428,6 +428,8 @@ pub(crate) struct SharedCodegenState {
 #[derive(Clone, Debug)]
 pub(crate) struct MethodCallHelperTemplate {
     pub(crate) op: crate::ir::Op,
+    /// What the helper's call stands for: a call the program wrote, and its `strict_types`.
+    pub(crate) origin: Option<crate::ir::PassOrigin>,
     pub(crate) immediate: Option<crate::ir::Immediate>,
     pub(crate) operands: Vec<(crate::ir::IrType, PhpType)>,
     pub(crate) result_type: crate::ir::IrType,
@@ -479,6 +481,8 @@ pub(crate) enum DynamicPropHelperKind {
     MixedCallableArrayLookup(CallableResolverMiss),
     /// The scope-only method table scan of one class scope's `is_callable()` probe.
     ScopeIsCallableMatch,
+    /// The whole judgement of a boxed value from inside one class scope.
+    ScopeIsCallableJudge,
     /// The module-wide stamp dispatch of a runtime-rebound closure's `is_callable()` probe.
     ScopeIsCallableStamp,
 }
@@ -1460,6 +1464,7 @@ impl SharedCodegenState {
                 pending.kind,
                 DynamicPropHelperKind::MixedCallableArrayLookup(_)
                     | DynamicPropHelperKind::ScopeIsCallableMatch
+                    | DynamicPropHelperKind::ScopeIsCallableJudge
                     | DynamicPropHelperKind::ScopeIsCallableStamp
             )
     }

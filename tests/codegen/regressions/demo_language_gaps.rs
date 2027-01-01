@@ -2076,3 +2076,113 @@ echo h(), h(), h(), "\n";
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// Verifies the array builtins whose own path cannot judge a boxed or `iterable` operand refuse an
+/// object with php's TypeError, and still take an array, from a parameter and from a property.
+#[test]
+fn test_array_builtins_judge_mixed_and_iterable_operands_at_the_call() {
+    let out = compile_and_run(
+        r#"<?php
+class Held {
+    public iterable $p;
+    public mixed $m;
+    public function __construct(mixed $v) { $this->p = $v; $this->m = $v; }
+}
+function calls(mixed $m, iterable $v, Held $h): void {
+    try { echo json_encode(array_diff([1], $m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_diff_key($m, [1])), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_intersect([1], [2], $m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_intersect_key([1], $m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_replace([1], $m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_replace_recursive([1], $m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_fill_keys($m, 1)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_slice($m, 0, 1)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_column($m, 'a')), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_key_exists(0, $m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_is_list($m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_udiff([1], $m, 'strcmp')), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_diff([1], $v)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_diff_key($v, [1])), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_intersect([1], [2], $v)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_intersect_key([1], $v)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_replace([1], $v)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_replace_recursive([1], $v)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_fill_keys($v, 1)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_slice($v, 0, 1)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_column($v, 'a')), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_key_exists(0, $v)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_is_list($v)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_udiff([1], $v, 'strcmp')), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_diff([1], $h->p)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_diff_key($h->p, [1])), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_intersect([1], [2], $h->p)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_intersect_key([1], $h->p)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_replace([1], $h->p)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_replace_recursive([1], $h->p)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_fill_keys($h->p, 1)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_slice($h->p, 0, 1)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_column($h->p, 'a')), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_key_exists(0, $h->p)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_is_list($h->p)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_udiff([1], $h->p, 'strcmp')), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_diff([1], $h->m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_diff_key($h->m, [1])), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_intersect([1], [2], $h->m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_intersect_key([1], $h->m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_replace([1], $h->m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_replace_recursive([1], $h->m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_fill_keys($h->m, 1)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_slice($h->m, 0, 1)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_column($h->m, 'a')), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_key_exists(0, $h->m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_is_list($h->m)), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+    try { echo json_encode(array_udiff([1], $h->m, 'strcmp')), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+}
+$bad = new ArrayIterator([1]);
+calls($bad, $bad, new Held($bad));
+$good = ["a" => 1, 1 => 2];
+calls($good, $good, new Held($good));
+"#,
+    );
+    let refused = r#"array_diff(): Argument #2 must be of type array, ArrayIterator given
+array_diff_key(): Argument #1 ($array) must be of type array, ArrayIterator given
+array_intersect(): Argument #3 must be of type array, ArrayIterator given
+array_intersect_key(): Argument #2 must be of type array, ArrayIterator given
+array_replace(): Argument #2 must be of type array, ArrayIterator given
+array_replace_recursive(): Argument #2 must be of type array, ArrayIterator given
+array_fill_keys(): Argument #1 ($keys) must be of type array, ArrayIterator given
+array_slice(): Argument #1 ($array) must be of type array, ArrayIterator given
+array_column(): Argument #1 ($array) must be of type array, ArrayIterator given
+array_key_exists(): Argument #2 ($array) must be of type array, ArrayIterator given
+array_is_list(): Argument #1 ($array) must be of type array, ArrayIterator given
+array_udiff(): Argument #2 must be of type array, ArrayIterator given
+"#;
+    let accepted = r#"[]
+{"a":1,"1":2}
+[]
+[]
+{"0":1,"a":1,"1":2}
+{"0":1,"a":1,"1":2}
+{"1":1,"2":1}
+{"a":1}
+[]
+false
+false
+[]
+"#;
+    assert_eq!(out, format!("{}{}", refused.repeat(4), accepted.repeat(4)));
+}
+
+/// Verifies `array_merge(...$generator)` walks the generator once and merges what it yields.
+#[test]
+fn test_array_merge_spread_consumes_a_generator_once() {
+    let out = compile_and_run(
+        r#"<?php
+function rows() { echo "s"; yield [1]; yield ['k' => 2]; echo "e"; }
+function id(mixed $x): mixed { return $x; }
+echo json_encode(array_merge(...id(rows()))), "\n";
+echo json_encode(array_merge(id([5]), ...id(rows()))), "\n";
+"#,
+    );
+    assert_eq!(out, "se{\"0\":1,\"k\":2}\nse{\"0\":5,\"1\":1,\"k\":2}\n");
+}

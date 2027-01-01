@@ -297,6 +297,12 @@ pub(super) fn add_reflection_member_flag_methods(
             empty_array(),
         ));
         properties.push(builtin_property(
+            "__hook_object",
+            Visibility::Private,
+            Some(mixed_type()),
+            null_expr(),
+        ));
+        properties.push(builtin_property(
             "__default_value",
             Visibility::Private,
             Some(mixed_type()),
@@ -345,11 +351,8 @@ pub(super) fn add_reflection_member_flag_methods(
             "hasHooks",
             "__has_hooks",
         ));
-        methods.push(builtin_reflection_class_array_method(
-            "getHooks",
-            "__hooks",
-            array_type(),
-        ));
+        methods.push(builtin_reflection_property_get_hooks_method());
+        methods.push(builtin_reflection_property_build_hook_method());
         methods.push(builtin_reflection_property_has_hook_method());
         methods.push(builtin_reflection_property_get_hook_method());
         properties.push(builtin_property(

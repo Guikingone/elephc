@@ -19,6 +19,7 @@ use crate::intrinsics::{IntrinsicCall, IntrinsicCallKind};
 use crate::ir::{
     BlockId, Builder, CmpPredicate, Function, FunctionParam, Immediate, InstId,
     Instruction, IrType, LocalKind, LocalSlotId, NominalObjectBoundary, Op, Ownership,
+    PassOrigin,
     Terminator, ValueDef, ValueId,
 };
 use crate::names::{
@@ -134,6 +135,7 @@ mod local_loads;
 pub(in crate::codegen) mod local_stores;
 pub(in crate::codegen) mod method_call_types;
 pub(in crate::codegen) mod arm_dedup;
+mod checked_method_arguments;
 mod method_dispatch;
 mod method_dispatch_errors;
 mod method_intrinsics;

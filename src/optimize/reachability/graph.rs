@@ -129,6 +129,7 @@ pub fn compute(
         options.inventory.groups.values().cloned().collect(),
         check_result,
     );
+    state.trace_raised_hazards(&executable_usage, true, "", "{main}");
     state.apply_usage(executable_usage, true);
     for target in static_class_alias_targets {
         state.keep_class_alias_target_methods(&target, true);
@@ -675,7 +676,25 @@ impl GraphState {
                 if self.array_iteration_only.contains(&(String::new(), name.clone(), false)) {
                     drop_iterator_protocol_wildcards(&mut usage);
                 }
+                self.trace_raised_hazards(&usage, behavioral, "", &name);
                 self.apply_usage(usage, behavioral);
+            }
+        }
+    }
+
+    /// Names, under `ELEPHC_HAZARD_TRACE`, the body that first makes the program raise a hazard.
+    fn trace_raised_hazards(&self, usage: &Usage, behavioral: bool, class: &str, body: &str) {
+        if !behavioral || std::env::var_os("ELEPHC_HAZARD_TRACE").is_none() {
+            return;
+        }
+        let (now, held) = (&usage.hazards, &self.reach.hazards);
+        for (name, raises, known) in [
+            ("dynamic_function", now.dynamic_function, held.dynamic_function),
+            ("dynamic_method", now.dynamic_method, held.dynamic_method),
+            ("dynamic_class", now.dynamic_class, held.dynamic_class),
+        ] {
+            if raises && !known {
+                eprintln!("[hazard] {class}::{body} raises {name}");
             }
         }
     }
@@ -1290,6 +1309,7 @@ impl GraphState {
                 }
             }
             if let Some(usage) = usage {
+                self.trace_raised_hazards(&usage, behavioral, &key.0, &key.1);
                 self.apply_usage(usage, behavioral);
             }
         }

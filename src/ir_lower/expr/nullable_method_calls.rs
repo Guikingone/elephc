@@ -850,6 +850,15 @@ fn lower_method_call_with_binding(
     let result_staging = prepublish_user_call_result(
         ctx, sig.as_ref(), &return_alias, &result_type, expr.span,
     );
+    let call_reference_sig = reference_sig.cloned();
+    let reference_sig = call_reference_sig.as_ref();
+    let sig = if selected_enum || direct_class.is_some() {
+        sig
+    } else {
+        super::method_metadata::open_receiver_argument_signature(
+            ctx, object.value, dispatch_method, args, sig,
+        )
+    };
     // A nullable receiver (`?C`, as `C::parse()` returns) still names `C` in the scalar
     // parameter guard's `TypeError`, as PHP does.
     let receiver_class =
@@ -943,6 +952,9 @@ fn lower_method_call_with_binding(
         op.default_effects(),
         Some(expr.span),
     );
+    if ctx.php_strict_types {
+        ctx.builder.tag_last_instruction(crate::ir::PassOrigin::StrictCall);
+    }
     let call = finish_reference_return_call(
         ctx, call, reference_sig, reference_staging.as_ref(), expr.span,
     );

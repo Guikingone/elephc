@@ -3291,11 +3291,11 @@ echo implode('#', $parts);"#;
     let _ = child.wait();
 
     let shared_count = core_ini::DIRECTIVES.len() + mbstring_ini::DIRECTIVES.len();
-    // The dynamic `memory_limit`, `include_path`, `max_execution_time` and `ignore_user_abort`
-    // Core rows join the static shared rows, and so do the six assertion directives (`zend.assertions` and the
+    // The dynamic `memory_limit`, `include_path`, `max_execution_time`, `ignore_user_abort`
+    // and `error_reporting` Core rows join the static shared rows, and so do the six assertion directives (`zend.assertions` and the
     // five `assert.*` of `standard`).
     // The session directives are among the ones of the modules the program loads.
-    let all_count = 54 + shared_count + 4 + 6
+    let all_count = 54 + shared_count + 5 + 6
         + registered_ini::DIRECTIVES.iter().filter(|row| registered_ini::visible(row, 80500, "bcmath,iconv,phar")).count();
     let expected = format!("1440,PHPSESSID,,files,nocache,180,0,/,,0,0,1,0,1,1,0,1,100,32,4,0,php,\
 #1440>9999#XF#F:0:31:{all_count}:Y:{}#PHPSESSID|PHPSESSID|7#2\

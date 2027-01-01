@@ -88,7 +88,7 @@ pub(super) fn emit_guard(
     emit_branch_if_strict_caller(emitter, &strict);
     let converted = match parameter.declared {
         PhpType::Int | PhpType::Float => {
-            emit_numeric(emitter, parameter, &strict, &accept, &refuse);
+            emit_numeric(emitter, parameter, ctx.decl_line != 0, &strict, &accept, &refuse);
             Some(parameter.declared.clone())
         }
         _ => {
@@ -188,11 +188,7 @@ fn emit_nullable_guard(
     branch_tag(emitter, 8, &null_value);
     match target {
         PhpType::Int | PhpType::Float => {
-            abi::emit_load_temporary_stack_slot(emitter, result, 0);
-            abi::emit_call_label(
-                emitter,
-                if *target == PhpType::Float { INVOKER_FLOAT_PARAM_HELPER } else { INVOKER_INT_PARAM_HELPER },
-            );
+            emit_numeric_helper_call(emitter, *target == PhpType::Float, ctx.decl_line != 0);
             let status = invoker_numeric_status_reg(emitter.target.arch);
             match emitter.target.arch {
                 Arch::AArch64 => {
@@ -414,10 +410,28 @@ fn emit_nullable_accept_value(
     abi::emit_jump(emitter, accept);
 }
 
+/// Calls the coercive numeric helper on the boxed argument on top of the stack.
+///
+/// The precision deprecation an `int` parameter raises names the callee's declaration, as php's
+/// does. The converted value and the helper's status survive putting the caller's site back.
+fn emit_numeric_helper_call(emitter: &mut Emitter, float: bool, names_declaration: bool) {
+    let sited = !float && names_declaration;
+    if sited {
+        emit_decl_site_enter(emitter);
+    }
+    let argument = abi::int_result_reg(emitter);
+    abi::emit_load_temporary_stack_slot(emitter, argument, if sited { 16 } else { 0 });
+    abi::emit_call_label(emitter, if float { INVOKER_FLOAT_PARAM_HELPER } else { INVOKER_INT_PARAM_HELPER });
+    if sited {
+        emit_decl_site_leave(emitter);
+    }
+}
+
 /// Emits the `int`/`float` checks: the coercive module helper, or the exact strict tags.
 fn emit_numeric(
     emitter: &mut Emitter,
     parameter: &ScalarParameter,
+    names_declaration: bool,
     strict: &str,
     accept: &str,
     refuse: &str,
@@ -427,8 +441,7 @@ fn emit_numeric(
     let float = parameter.declared == PhpType::Float;
     let status = invoker_numeric_status_reg(emitter.target.arch);
     // -- coercive: PHP's numeric binding rules, in the shared module helper --
-    abi::emit_load_temporary_stack_slot(emitter, result, 0);
-    abi::emit_call_label(emitter, if float { INVOKER_FLOAT_PARAM_HELPER } else { INVOKER_INT_PARAM_HELPER });
+    emit_numeric_helper_call(emitter, float, names_declaration);
     match emitter.target.arch {
         Arch::AArch64 => {
             emitter.instruction(&format!("cbnz {status}, {refuse}"));           // the helper refused the value

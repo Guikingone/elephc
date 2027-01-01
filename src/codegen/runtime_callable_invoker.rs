@@ -2120,7 +2120,7 @@ fn push_loaded_indexed_array_ref_arg(
     let storage_reg = abi::symbol_scratch_reg(emitter);
     abi::emit_load_from_address(emitter, storage_reg, result_reg, 8);
     abi::emit_load_from_address(emitter, tag_reg, result_reg, 16);
-    push_invoker_ref_storage_address(storage_reg, tag_reg, target_ty, emitter, ctx);
+    push_invoker_ref_storage_address(storage_reg, tag_reg, target_ty, emitter, ctx, data);
     abi::emit_jump(emitter, &done_label);
 
     emitter.label(&php_reference_label);
@@ -2161,6 +2161,7 @@ fn push_invoker_ref_storage_address(
     target_ty: Option<&PhpType>,
     emitter: &mut Emitter,
     ctx: &mut InvokerEmitContext,
+    data: &mut DataSection,
 ) {
     let result_reg = abi::int_result_reg(emitter);
     let matching_layout = ctx.next_label("invoker_ref_tagged_layout_checked");
@@ -2242,7 +2243,10 @@ fn push_invoker_ref_storage_address(
     }
     emit_invoker_ref_heap_layout_guard(storage_reg, source_tag_reg, false, emitter, ctx);
     emit_boxed_mixed_object_ref_layout_guard(storage_reg, target_ty, emitter, ctx);
-    abi::emit_load_from_address(emitter, result_reg, storage_reg, 0);
+    abi::emit_reg_move(emitter, result_reg, storage_reg);
+    abi::emit_call_label(emitter, "__rt_invoker_own_boxed_payload");
+    emit_convert_boxed_reference_payload(target_ty, emitter, ctx, data);
+    abi::emit_load_from_address(emitter, result_reg, result_reg, 0);
     match emitter.target.arch {
         Arch::AArch64 => emitter.instruction(&format!("add {}, {}, #8", result_reg, result_reg)), // address the mutable payload inside the Mixed cell
         Arch::X86_64 => emitter.instruction(&format!("add {}, 8", result_reg)), // address the mutable payload inside the Mixed cell
@@ -2255,6 +2259,54 @@ fn push_invoker_ref_storage_address(
     abi::emit_reg_move(emitter, result_reg, storage_reg);
     abi::emit_push_result_value(emitter, &PhpType::Int);
     emitter.label(&done_label);
+}
+
+/// Converts the value of the box in the slot the result register names to the scalar a concrete
+/// by-reference parameter declares, as php converts the caller's VARIABLE when it binds it. A box
+/// that already holds that scalar is left alone. Keeps the slot address in the result register.
+///
+/// The callee stores through the payload address only, so a box still tagged `int` would show the
+/// `string` it wrote as a number.
+fn emit_convert_boxed_reference_payload(
+    target_ty: Option<&PhpType>,
+    emitter: &mut Emitter,
+    ctx: &mut InvokerEmitContext,
+    data: &mut DataSection,
+) {
+    let Some(target) = target_ty.map(PhpType::codegen_repr) else { return };
+    if !matches!(target, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool) {
+        return;
+    }
+    let converted = ctx.next_label("invoker_ref_payload_converted");
+    let result = abi::int_result_reg(emitter);
+    let scratch = abi::secondary_scratch_reg(emitter);
+    abi::emit_load_from_address(emitter, scratch, result, 0);
+    abi::emit_load_from_address(emitter, scratch, scratch, 0);
+    let tag = crate::codegen::runtime_value_tag(&target);
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction(&format!("cmp {scratch}, #{tag}"));             // does the caller's box already hold the declared scalar?
+            emitter.instruction(&format!("b.eq {converted}"));                  // then the callee can use its payload as it is
+        }
+        Arch::X86_64 => {
+            emitter.instruction(&format!("cmp {scratch}, {tag}"));              // does the caller's box already hold the declared scalar?
+            emitter.instruction(&format!("je {converted}"));                    // then the callee can use its payload as it is
+        }
+    }
+    abi::emit_push_reg(emitter, result);
+    abi::emit_load_from_address(emitter, result, result, 0);
+    let (value_ty, boxed) = owned_value_args::coerce(emitter, ctx, data, &PhpType::Mixed, target_ty);
+    if !boxed {
+        emit_box_current_owned_value_as_mixed(emitter, &value_ty);
+    }
+    abi::emit_load_temporary_stack_slot(emitter, scratch, 0);
+    let previous = abi::tertiary_scratch_reg(emitter);
+    abi::emit_load_from_address(emitter, previous, scratch, 0);
+    abi::emit_store_to_address(emitter, result, scratch, 0);
+    abi::emit_reg_move(emitter, result, previous);
+    abi::emit_call_label(emitter, "__rt_decref_mixed");
+    abi::emit_pop_reg(emitter, result);
+    emitter.label(&converted);
 }
 
 /// Rejects boxed generic storage when a concrete reference expects a narrower heap layout.
@@ -2284,7 +2336,10 @@ fn emit_boxed_mixed_object_ref_layout_guard(
     let compatible = ctx.next_label("invoker_ref_object_compatible");
     let incompatible = ctx.next_label("invoker_ref_object_incompatible");
     let result = abi::int_result_reg(emitter);
+    abi::emit_push_reg(emitter, storage_reg);
     abi::emit_load_from_address(emitter, result, storage_reg, 0);
+    abi::emit_call_label(emitter, "__rt_mixed_deref");
+    abi::emit_pop_reg(emitter, storage_reg);
     abi::emit_load_from_address(emitter, result, result, 0);
     match emitter.target.arch {
         Arch::AArch64 => {
@@ -3322,7 +3377,7 @@ fn push_loaded_mixed_hash_value_ref_arg(
         Arch::X86_64 => emitter.instruction("mov rdi, QWORD PTR [r8 + 24]"),    // load the managed reference from its hash entry
     }
     abi::emit_load_int_immediate(emitter, raw_hi_reg, 7);                       // hash reference cells own one boxed Mixed payload
-    push_invoker_ref_storage_address(raw_lo_reg, raw_hi_reg, target_ty, emitter, ctx);
+    push_invoker_ref_storage_address(raw_lo_reg, raw_hi_reg, target_ty, emitter, ctx, data);
     abi::emit_jump(emitter, &done_label);
 
     // -- an invoker marker names the caller's variable. call_user_func*() passes it by value:
@@ -3336,16 +3391,16 @@ fn push_loaded_mixed_hash_value_ref_arg(
     reference_args::push_owned_boxed_value(emitter, ctx, data, owner_index, target_ty);
     abi::emit_jump(emitter, &done_label);
     emitter.label(&invoker_marker_keep_label);
-    push_invoker_ref_storage_address(raw_lo_reg, raw_hi_reg, target_ty, emitter, ctx);
+    push_invoker_ref_storage_address(raw_lo_reg, raw_hi_reg, target_ty, emitter, ctx, data);
     abi::emit_jump(emitter, &done_label);
 
     emitter.label(&direct_marker_label);
-    push_invoker_ref_storage_address(raw_lo_reg, raw_hi_reg, target_ty, emitter, ctx);
+    push_invoker_ref_storage_address(raw_lo_reg, raw_hi_reg, target_ty, emitter, ctx, data);
     abi::emit_jump(emitter, &done_label);
 
     emitter.label(&boxed_marker_label);
     load_boxed_invoker_ref_cell_to_raw_regs(raw_lo_reg, raw_hi_reg, emitter);
-    push_invoker_ref_storage_address(raw_lo_reg, raw_hi_reg, target_ty, emitter, ctx);
+    push_invoker_ref_storage_address(raw_lo_reg, raw_hi_reg, target_ty, emitter, ctx, data);
     abi::emit_jump(emitter, &done_label);
 
     emitter.label(&ordinary_label);
@@ -5273,6 +5328,7 @@ mod tests {
                 Some(&PhpType::Int),
                 &mut concrete,
                 &mut concrete_ctx,
+                &mut DataSection::new(),
             );
             let concrete_asm = concrete.output();
             assert!(concrete_asm.contains(mixed_compare), "{name}: {concrete_asm}");
@@ -5290,6 +5346,7 @@ mod tests {
                 Some(&PhpType::Mixed),
                 &mut mixed,
                 &mut mixed_ctx,
+                &mut DataSection::new(),
             );
             let mixed_asm = mixed.output();
             assert!(mixed_asm.contains(mixed_compare), "{name}: {mixed_asm}");
@@ -5323,6 +5380,7 @@ mod tests {
                 Some(&PhpType::Object("PAYLOAD".to_string())),
                 &mut emitter,
                 &mut ctx,
+                &mut DataSection::new(),
             );
 
             let assembly = emitter.output();
@@ -5358,7 +5416,7 @@ mod tests {
                 let mut emitter = Emitter::new(target);
                 let owners = InvokerArgumentOwners::new(INVOKER_BOUNDARY_FRAME_SIZE, 1);
                 let mut ctx = InvokerEmitContext::new("layout_guard", owners, false, false, Vec::new(), target);
-                push_invoker_ref_storage_address(storage, source_tag, Some(&ty), &mut emitter, &mut ctx);
+                push_invoker_ref_storage_address(storage, source_tag, Some(&ty), &mut emitter, &mut ctx, &mut DataSection::new());
                 let assembly = emitter.output();
                 assert!(assembly.find(scalar_compare).unwrap()
                     < assembly.find("__rt_tagged_reference_argument_error").unwrap(), "{name}: {ty:?}");

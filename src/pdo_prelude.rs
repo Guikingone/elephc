@@ -6969,6 +6969,10 @@ fn inject_if_used_for_version_on_compiler_stack(
     ] {
         inventory.record_internal_callable_method("pdo", class, method, false);
     }
+    // This one runs what `setNoticeCallback(?callable)` received, scanned at that call.
+    inventory.record_internal_callable_method(
+        "pdo", "Pdo\\Pgsql", "__elephcDrainPgsqlNotices", false,
+    );
     combined.extend(program);
     // The extern block lives in its own shared fragment (`bridge_externs`) so a
     // second PHP surface (mysqli) can declare the same bridge symbols; prepend it

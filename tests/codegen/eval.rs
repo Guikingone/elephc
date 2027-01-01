@@ -37085,6 +37085,28 @@ eval($code);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
+/// A global no code wrote yet reads as null in a compiled function that code known at run time
+/// calls: alone, as an array element, and again once the variable was written then unset.
+#[test]
+fn test_eval_calls_compiled_functions_reading_a_never_written_global() {
+    let _eval = with_eval();
+    let out = compile_and_run(
+        r#"<?php
+function rows(int $n): array { global $never, $flag; return ["k" => ["v" => $flag ? (string)$n : $never, "n" => $n]]; }
+function raw() { global $never; return $never; }
+function set() { global $never; $never = "set"; }
+$code = $argc > 0 ? '$a = raw(); var_dump($a); foreach (rows(3) as $key => $row) { $v = $row["v"]; var_dump($key, $v); }
+set(); var_dump($never); foreach (rows(4) as $row) { var_dump($row["v"]); } unset($never); var_dump(isset($never), raw());' : '';
+eval($code);
+var_dump(raw(), rows(5)["k"]["v"]);
+"#,
+    );
+    assert_eq!(
+        out,
+        "NULL\nstring(1) \"k\"\nNULL\nstring(3) \"set\"\nstring(3) \"set\"\nbool(false)\nNULL\nNULL\nNULL\n"
+    );
+}
+
 /// `phpinfo()` named only by code known at run time prints the compiled program's own page, called
 /// directly or through `call_user_func()`.
 #[test]

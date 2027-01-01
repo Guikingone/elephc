@@ -392,6 +392,13 @@ fn flush_eval_scope_locals_with_mask(
 
 /// Marks one statically named local as absent from the materialized eval scope.
 pub(super) fn emit_eval_scope_unset_name(ctx: &mut FunctionContext<'_>, name: &str) {
+    emit_scope_unset_name(ctx, name, load_eval_scope_to_arg);
+}
+
+/// Removes `name` from the scope `load_scope` passes as the first argument.
+fn emit_scope_unset_name(
+    ctx: &mut FunctionContext<'_>, name: &str, load_scope: fn(&mut FunctionContext<'_>, usize),
+) {
     // `__elephc_eval_scope_unset` is the bridge's adapter. A scope-only program (every fragment
     // compiled ahead of time) links the runtime's own scope helpers instead, which keep no
     // unset entry: the name was never written to a scope that is built fresh for the barrier.
@@ -399,7 +406,7 @@ pub(super) fn emit_eval_scope_unset_name(ctx: &mut FunctionContext<'_>, name: &s
         return;
     }
     let (name_label, name_len) = ctx.data.add_string(name.as_bytes());
-    load_eval_scope_to_arg(ctx, 0);
+    load_scope(ctx, 0);
     abi::emit_symbol_address(
         ctx.emitter,
         abi::int_arg_reg_name(ctx.emitter.target, 1),
@@ -552,11 +559,9 @@ fn flush_eval_global_scope_with_mask(
             emit_branch_if_eval_name_unaccessed(ctx.emitter, &global.name, offset, &skip);
             skip
         });
-        load_global_to_result(ctx, global);
-        emit_owned_eval_scope_value(ctx.emitter, &global.ty);
-        let result_reg = abi::int_result_reg(ctx.emitter);
-        abi::emit_store_to_sp(ctx.emitter, result_reg, EVAL_TEMP_CELL_OFFSET);
-        emit_eval_global_scope_set(ctx, global, flags);
+        publish_global(ctx, global, load_eval_global_scope_to_arg, |ctx| {
+            emit_eval_global_scope_set(ctx, global, flags);
+        });
         if let Some(skip) = skip {
             ctx.emitter.label(&skip);
         }
@@ -599,17 +604,45 @@ fn eval_scope_name_mask(name: &str) -> u64 {
     1_u64 << (hash & 63)
 }
 
+/// Hands the fragment's scope its own share of one program global through `set`.
+///
+/// A boxed global nothing wrote yet is a zero word, which is no PHP value: its name is removed
+/// from the scope, so the fragment sees an undefined variable. Publishing the zero as a value let
+/// the reload build a reference cell around it, and `global $x; return [$x];` in a compiled
+/// function then put that zero word in the array as a boxed element.
+fn publish_global(
+    ctx: &mut FunctionContext<'_>,
+    global: &EvalSyncGlobal,
+    load_scope: fn(&mut FunctionContext<'_>, usize),
+    set: impl FnOnce(&mut FunctionContext<'_>),
+) {
+    load_global_to_result(ctx, global);
+    let boxed = matches!(global.ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_));
+    let labels = boxed.then(|| (ctx.next_label("eval_global_written"), ctx.next_label("eval_global_published")));
+    if let Some((written, published)) = &labels {
+        abi::emit_branch_if_int_result_nonzero(ctx.emitter, written);
+        emit_scope_unset_name(ctx, &global.name, load_scope);
+        abi::emit_jump(ctx.emitter, published);
+        ctx.emitter.label(written);
+    }
+    emit_owned_eval_scope_value(ctx.emitter, &global.ty);
+    let result_reg = abi::int_result_reg(ctx.emitter);
+    abi::emit_store_to_sp(ctx.emitter, result_reg, EVAL_TEMP_CELL_OFFSET);
+    set(ctx);
+    if let Some((_, published)) = &labels {
+        ctx.emitter.label(published);
+    }
+}
+
 /// Gives scope-read EIR AOT an independent owner for every synchronized global cell.
 pub(super) fn flush_eval_globals_to_local_scope(ctx: &mut FunctionContext<'_>, globals: &[EvalSyncGlobal]) {
     for global in globals {
         if main_eval_local_supplies_global(ctx, &global.name) {
             continue;
         }
-        load_global_to_result(ctx, global);
-        emit_owned_eval_scope_value(ctx.emitter, &global.ty);
-        let result_reg = abi::int_result_reg(ctx.emitter);
-        abi::emit_store_to_sp(ctx.emitter, result_reg, EVAL_TEMP_CELL_OFFSET);
-        emit_eval_scope_set_name(ctx, &global.name, EVAL_SCOPE_FLAG_OWNED);
+        publish_global(ctx, global, load_eval_scope_to_arg, |ctx| {
+            emit_eval_scope_set_name(ctx, &global.name, EVAL_SCOPE_FLAG_OWNED);
+        });
     }
 }
 

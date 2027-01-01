@@ -5262,14 +5262,11 @@ fn test_ini_get_all_knows_every_loaded_extension() {
 foreach (get_loaded_extensions() as $name) {
     if (!is_array(ini_get_all(strtolower($name)))) { echo $name, "\n"; }
 }
+set_error_handler(function (int $level, string $message, string $file, int $line) { echo $level, ":", $message, ":", $line, "\n"; return true; });
 var_dump(ini_get_all("nope"));
 "#,
     );
-    assert!(
-        out.starts_with("\nWarning: ini_get_all(): Extension \"nope\" cannot be found in ")
-            && out.ends_with(" on line 5\nbool(false)\n"),
-        "{out:?}"
-    );
+    assert_eq!(out, "2:ini_get_all(): Extension \"nope\" cannot be found:6\nbool(false)\n");
 }
 
 /// `phpinfo(0)` prints only the page header, as php-src's zero flag selects no section.

@@ -694,6 +694,11 @@ pub(in crate::codegen) fn emit_pending_dynamic_property_helpers(
                     module, emitter, data, shared, &pending.label, pending.scope.as_deref(),
                 )
             }
+            DynamicPropHelperKind::ScopeIsCallableJudge => {
+                crate::codegen::lower_inst::callables::emit_scope_judge_helper(
+                    module, emitter, data, shared, &pending.label, pending.scope.as_deref(),
+                )
+            }
             DynamicPropHelperKind::ScopeIsCallableStamp => {
                 crate::codegen::lower_inst::callables::emit_scope_stamp_helper(
                     module, emitter, data, shared, &pending.label,

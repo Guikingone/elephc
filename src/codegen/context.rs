@@ -22,6 +22,7 @@ use crate::codegen::emit::Emitter;
 use crate::codegen::platform::Arch;
 use crate::ir::{
     BlockId, DataId, Function, Immediate, InstId, LocalKind, LocalSlotId, Module, Op, Ownership,
+    PassOrigin,
     RuntimeCallTarget, RuntimeFnId, ValueDef, ValueId,
 };
 use crate::ir_passes::Allocation;
@@ -350,7 +351,7 @@ impl<'a> FunctionContext<'a> {
 
     /// Whether the current instruction belongs to a class php implements internally
     /// (`CallbackFilterIterator`, `ArrayObject::uasort()`): the call it makes is php's own.
-    fn runs_in_an_internal_class(&self) -> bool {
+    pub(super) fn runs_in_an_internal_class(&self) -> bool {
         self.lexical_class()
             .and_then(|class| self.module.class_infos.get(class))
             .is_some_and(|class| class.is_internal)
@@ -386,6 +387,22 @@ impl<'a> FunctionContext<'a> {
                 matches!(inst.immediate, Some(Immediate::I64(profile)) if profile & 2 != 0)
                     || matches!(inst.immediate, Some(Immediate::ProfiledData { .. }))
             });
+        // A method call the receiver's class checks at run time carries its strictness as a tag.
+        let method_call = self.current_inst
+            .and_then(|id| self.function.instruction(id))
+            .filter(|inst| matches!(inst.op, Op::MethodCall | Op::NullsafeMethodCall));
+        let strict = strict || method_call.is_some_and(|inst| matches!(
+            inst.origin,
+            Some(PassOrigin::StrictCall | PassOrigin::SharedProgramCall { strict: true })
+        ));
+        if method_call.is_some_and(|inst| {
+            matches!(inst.origin, Some(PassOrigin::SharedProgramCall { .. }))
+                || (self.calls_are_written_in_the_program() && !self.runs_in_an_internal_class())
+        }) {
+            let scope = self.lexical_class_id();
+            let profile = if strict { -scope - 3 } else { scope };
+            return (profile << 2) | super::runtime_callable_invoker::CALLABLE_PROFILE_LANGUAGE_CALL;
+        }
         let scope = self.lexical_class_id();
         let profile = if strict { -scope - 3 } else { scope };
         // The descriptor-invoker ABI carries one word, so the private warning request lives in

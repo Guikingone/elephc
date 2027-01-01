@@ -80,16 +80,18 @@ fn closure_needs_runtime_scope_capture(
                 } => parentless_class,
                 // `call_user_func_array([$this, $name], ...)`: php resolves the callback from the
                 // scope a later bind gives the closure, so a private method of that scope's
-                // class is reachable only through the stamp.
+                // class is reachable only through the stamp. `is_callable($c)` asks the same
+                // question whatever its argument holds.
                 ExprKind::FunctionCall { name, args } => {
                     name.parts.last().is_some_and(|part| {
                         matches!(
                             php_symbol_key(part.as_str()).as_str(),
                             "call_user_func" | "call_user_func_array" | "is_callable"
-                        )
-                    }) && args
-                        .first()
-                        .is_some_and(|arg| matches!(arg.kind, ExprKind::ArrayLiteral(_)))
+                        ) && (php_symbol_key(part.as_str()) == "is_callable"
+                            || args.first().is_some_and(|arg| {
+                                matches!(arg.kind, ExprKind::ArrayLiteral(_))
+                            }))
+                    })
                 }
                 // `$this->p` included: outside a class the closure has no lexical scope, so a
                 // `$this` member is reachable only through the scope a later bind gives it

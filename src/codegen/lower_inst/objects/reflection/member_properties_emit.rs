@@ -48,7 +48,7 @@ pub(super) fn emit_reflection_member_array_property_by_name(
     Ok(())
 }
 
-/// Replaces a ReflectionProperty private slot with string-keyed hook ReflectionMethod objects.
+/// Replaces a ReflectionProperty private slot with the map of its hooks' filler addresses.
 pub(super) fn emit_reflection_property_hook_array_property_by_name(
     ctx: &mut FunctionContext<'_>,
     owner_class_name: &str,
@@ -94,12 +94,22 @@ pub(super) fn emit_reflection_constructor_property(
     owner_class_name: &str,
     member: Option<&ReflectionListedMember>,
 ) -> Result<()> {
+    emit_reflection_method_object_property(ctx, owner_class_name, "__constructor", member)
+}
+
+/// Replaces the boxed private slot `slot` with a new `ReflectionMethod` of `member`, or null.
+pub(super) fn emit_reflection_method_object_property(
+    ctx: &mut FunctionContext<'_>,
+    owner_class_name: &str,
+    slot: &str,
+    member: Option<&ReflectionListedMember>,
+) -> Result<()> {
     let class_info = ctx
         .module
         .class_infos
         .get(owner_class_name)
         .ok_or_else(|| CodegenIrError::missing_entry("class", 0))?;
-    let low_offset = reflection_property_offset(class_info, "__constructor")?;
+    let low_offset = reflection_property_offset(class_info, slot)?;
     let high_offset = low_offset + 8;
     let result_reg = abi::int_result_reg(ctx.emitter);
     let object_reg = abi::symbol_scratch_reg(ctx.emitter);

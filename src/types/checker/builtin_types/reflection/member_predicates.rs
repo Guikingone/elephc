@@ -345,16 +345,18 @@ pub(super) fn builtin_reflection_property_has_hook_method() -> ClassMethod {
     }
 }
 
-/// Returns `ReflectionProperty::getHook()` backed by the retained hook method map.
+/// Private `ReflectionProperty` method that builds the reflector of one declared hook.
+const BUILD_HOOK: &str = "__build_hook";
+
+/// Returns `ReflectionProperty::getHook()`: null, or a reflector built by this call as in php.
 pub(super) fn builtin_reflection_property_get_hook_method() -> ClassMethod {
     let dummy_span = crate::span::Span::dummy();
     let hook_kind = reflection_property_hook_type_value(dummy_span);
     let hooks = reflection_this_property("__hooks", dummy_span);
-    let hook_method = Expr::new(
-        ExprKind::ArrayAccess {
-            array: Box::new(hooks.clone()),
-            index: Box::new(hook_kind.clone()),
-        },
+    let hook_method = method_call_expr(
+        Expr::new(ExprKind::This, dummy_span),
+        BUILD_HOOK,
+        vec![hook_kind.clone()],
         dummy_span,
     );
     let has_hook = function_call("array_key_exists", vec![hook_kind, hooks], dummy_span);
@@ -394,6 +396,62 @@ pub(super) fn builtin_reflection_property_get_hook_method() -> ClassMethod {
         span: dummy_span,
         attributes: Vec::new(),
     }
+}
+
+/// Returns `ReflectionProperty::getHooks()`, which builds one reflector per declared hook.
+pub(super) fn builtin_reflection_property_get_hooks_method() -> ClassMethod {
+    use crate::synthetic_class::{e_method_call, e_this, e_this_prop, e_var, s_array_assign, s_assign, s_foreach, s_return};
+    let mut method = builtin_reflection_class_array_method("getHooks", "__hooks", array_type());
+    method.body = vec![
+        s_assign("hooks", empty_array_expr()),
+        s_foreach(e_this_prop("__hooks"), Some("kind"), "filler", vec![
+            s_array_assign("hooks", e_var("kind"), e_method_call(e_this(), BUILD_HOOK, vec![e_var("kind")])),
+        ]),
+        s_return(e_var("hooks")),
+    ];
+    method
+}
+
+/// Returns the private method that runs the filler of hook `$kind` and hands over the reflector
+/// it stored, leaving the slot empty so the property reflector keeps no object alive.
+pub(super) fn builtin_reflection_property_build_hook_method() -> ClassMethod {
+    use crate::synthetic_class::{e_call, e_cast, e_index, e_null, e_this, e_this_prop, e_var, s_assign, s_expr, s_return};
+    let span = crate::span::Span::dummy();
+    let mut method = builtin_reflection_property_get_hook_shell(BUILD_HOOK, "kind");
+    method.visibility = Visibility::Private;
+    method.body = vec![
+        s_expr(e_call(
+            "__elephc_reflection_fill_members",
+            vec![
+                e_cast(crate::parser::ast::CastType::Int, e_index(e_this_prop("__hooks"), e_var("kind"))),
+                e_this(),
+            ],
+        )),
+        s_assign("method", e_this_prop("__hook_object")),
+        Stmt::new(
+            StmtKind::PropertyAssign {
+                object: Box::new(Expr::new(ExprKind::This, span)),
+                property: "__hook_object".to_string(),
+                value: e_null(),
+            },
+            span,
+        ),
+        s_return(e_var("method")),
+    ];
+    method
+}
+
+/// An empty `method_name(mixed $param): ?ReflectionMethod`.
+fn builtin_reflection_property_get_hook_shell(method_name: &str, param: &str) -> ClassMethod {
+    let mut method = builtin_reflection_class_mixed_method(method_name, "__hook_object");
+    method.params = vec![(param.to_string(), Some(mixed_type()), None, false)];
+    method.return_type = Some(nullable_object_type("ReflectionMethod"));
+    method
+}
+
+/// `[]`.
+fn empty_array_expr() -> Expr {
+    Expr::new(ExprKind::ArrayLiteral(Vec::new()), crate::span::Span::dummy())
 }
 
 /// Builds `$type->value` for `PropertyHookType` arguments accepted by hook APIs.

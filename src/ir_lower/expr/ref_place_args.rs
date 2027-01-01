@@ -69,6 +69,9 @@ pub(super) struct RefPlacePlan {
     place_label: String,
     /// Pre-call snapshot taken at the argument's source position, for typed property places.
     snapshot: Option<String>,
+    /// `temp` is a reference to the place itself (`$temp = &$place`): nothing is written back,
+    /// and only the reference ends with the call.
+    bound: bool,
 }
 
 /// One rewritten call: arguments that now name hidden locals plus the write-back plans.
@@ -346,6 +349,7 @@ fn rewrite_property_ref_args(
             temp_type: value_type,
             promoted,
             snapshot: Some(snapshot),
+            bound: false,
         });
     }
     if plans.is_empty() {
@@ -941,6 +945,14 @@ fn prepare_ref_place_args_for(
         // into a by-reference parameter, and the checker already reports that.
         return None;
     }
+    let bound = (!builtin_callee && !mb_variables)
+        .then(|| bind_open_receiver_properties(ctx, sig, args))
+        .flatten();
+    let (args, references) = match bound {
+        Some((bound_args, references)) => (std::borrow::Cow::Owned(bound_args), references),
+        None => (std::borrow::Cow::Borrowed(args), Vec::new()),
+    };
+    let args = args.as_ref();
     let rewrite_indices: Vec<usize> = args
         .iter()
         .enumerate()
@@ -963,7 +975,7 @@ fn prepare_ref_place_args_for(
         })
         .map(|(index, _)| index)
         .collect();
-    if rewrite_indices.is_empty() {
+    if rewrite_indices.is_empty() && references.is_empty() {
         return None;
     }
     let mut call_args: Vec<Expr> = args.to_vec();
@@ -973,31 +985,7 @@ fn prepare_ref_place_args_for(
     // their effects on a place are then in the place's read, and not overwritten by the
     // write-back.
     if !builtin_callee && !mb_variables {
-        let last = rewrite_indices.iter().copied().max().unwrap_or(0);
-        for index in 0..last {
-            if rewrite_indices.contains(&index) || ref_param_binding(sig, index, &args[index]).is_some() {
-                continue;
-            }
-            let (named, value) = match &args[index].kind {
-                ExprKind::NamedArg { name, value } => (Some(name.clone()), value.as_ref()),
-                _ => (None, &args[index]),
-            };
-            if !argument_has_effects(value) {
-                continue;
-            }
-            let lowered = lower_expr(ctx, value);
-            let value_type = normalize_value_php_type(ctx.builder.value_php_type(lowered.value));
-            let temp = ctx.declare_synthetic_php_local(value_type.clone());
-            ctx.store_local(&temp, lowered, value_type, Some(value.span));
-            let variable = Expr::new(ExprKind::Variable(temp), value.span);
-            call_args[index] = match named {
-                Some(name) => Expr::new(
-                    ExprKind::NamedArg { name, value: Box::new(variable) },
-                    args[index].span,
-                ),
-                None => variable,
-            };
-        }
+        stage_effects_before_places(ctx, sig, &mut call_args, &rewrite_indices);
     }
     let mut plans: Vec<RefPlacePlan> = Vec::with_capacity(rewrite_indices.len());
     for index in rewrite_indices {
@@ -1105,8 +1093,11 @@ fn prepare_ref_place_args_for(
             temp_type: value_type,
             promoted: false,
             snapshot,
+            bound: false,
         });
     }
+    // An adapter above may write back through one of these references, so they end last.
+    plans.extend(references);
     // Every rewritten argument now names a plain local, directly or as a named argument's
     // value, so recursive direct-call lowering cannot trigger this rewrite again.
     debug_assert!(plans.iter().all(|plan| {
@@ -1118,6 +1109,102 @@ fn prepare_ref_place_args_for(
         matches!(place.kind, ExprKind::Variable(_))
     }));
     Some((call_args, plans))
+}
+
+/// Evaluates into hidden locals the by-value arguments with effects that are written before the
+/// last of the by-reference `places`.
+fn stage_effects_before_places(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    args: &mut [Expr],
+    places: &[usize],
+) {
+    let last = places.iter().copied().max().unwrap_or(0);
+    for index in 0..last {
+        if places.contains(&index) || ref_param_binding(sig, index, &args[index]).is_some() {
+            continue;
+        }
+        let (named, value) = match &args[index].kind {
+            ExprKind::NamedArg { name, value } => (Some(name.clone()), value.as_ref()),
+            _ => (None, &args[index]),
+        };
+        if !argument_has_effects(value) {
+            continue;
+        }
+        let lowered = lower_expr(ctx, value);
+        let value_type = normalize_value_php_type(ctx.builder.value_php_type(lowered.value));
+        let temp = ctx.declare_synthetic_php_local(value_type.clone());
+        ctx.store_local(&temp, lowered, value_type, Some(value.span));
+        let variable = Expr::new(ExprKind::Variable(temp), value.span);
+        args[index] = with_argument_name(named, variable, args[index].span);
+    }
+}
+
+/// Puts back the name of a named argument whose value was replaced by `value`.
+fn with_argument_name(name: Option<String>, value: Expr, span: crate::span::Span) -> Expr {
+    match name {
+        Some(name) => Expr::new(ExprKind::NamedArg { name, value: Box::new(value) }, span),
+        None => value,
+    }
+}
+
+/// Binds each by-reference argument that is a property of an object whose class is only known at
+/// run time to a hidden reference (`$temp = &$object->property`), and passes that reference.
+///
+/// No static slot names such a property, so it was read as a value and what a user callee wrote
+/// was lost. The reference goes through the same run-time property lookup as an assignment by
+/// reference in the program. Returns `None` when no argument has that shape.
+fn bind_open_receiver_properties(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    args: &[Expr],
+) -> Option<(Vec<Expr>, Vec<RefPlacePlan>)> {
+    let indices: Vec<usize> = args
+        .iter()
+        .enumerate()
+        .filter(|(index, arg)| {
+            ref_param_binding(sig, *index, arg)
+                .is_some_and(|(_, place)| open_receiver_property(ctx, place))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if indices.is_empty() {
+        return None;
+    }
+    let mut call_args = args.to_vec();
+    stage_effects_before_places(ctx, sig, &mut call_args, &indices);
+    let mut plans = Vec::with_capacity(indices.len());
+    for index in indices {
+        let (_, place) = ref_param_binding(sig, index, &args[index])?;
+        let temp = ctx.next_synthetic_place_local_name();
+        super::property_access::lower_property_argument_reference(ctx, &temp, place, place.span);
+        let name = match &args[index].kind {
+            ExprKind::NamedArg { name, .. } => Some(name.clone()),
+            _ => None,
+        };
+        let variable = Expr::new(ExprKind::Variable(temp.clone()), place.span);
+        call_args[index] = with_argument_name(name, variable, args[index].span);
+        plans.push(RefPlacePlan {
+            index,
+            place_label: String::new(),
+            place: place.clone(),
+            temp_type: ctx.local_type(&temp),
+            temp,
+            promoted: false,
+            snapshot: None,
+            bound: true,
+        });
+    }
+    Some((call_args, plans))
+}
+
+/// Whether `place` is a property read through a receiver that no single class describes.
+fn open_receiver_property(ctx: &LoweringContext<'_, '_>, place: &Expr) -> bool {
+    let ExprKind::PropertyAccess { object, .. } = &place.kind else { return false; };
+    place_object_class_name(ctx, object).is_none()
+        && !property_through_nullable_property_receiver(ctx, place)
+        && static_place_type(ctx, object)
+            .is_some_and(|ty| matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_)))
 }
 
 /// Returns whether evaluating an argument can run user code or write a variable, so that its
@@ -1151,6 +1238,12 @@ pub(super) fn write_back_ref_place_args(
     plans: Vec<RefPlacePlan>,
 ) {
     for plan in plans {
+        if plan.bound {
+            let reference = Expr::new(ExprKind::Variable(plan.temp.clone()), plan.place.span);
+            let null = super::lower_null(ctx, &reference);
+            ctx.unset_local(&plan.temp, null, Some(plan.place.span));
+            continue;
+        }
         let writeback = |ctx: &mut LoweringContext<'_, '_>| {
             let value_type = ctx.local_type(&plan.temp);
             widen_local_container_place(ctx, &plan.place, value_type.clone());

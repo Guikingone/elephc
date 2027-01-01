@@ -256,3 +256,26 @@ class GC7 implements GI7 { public function make(): ?\ArrayIterator { return null
         EvalStatus::RuntimeFatal,
     );
 }
+
+/// Verifies a child may return `iterable` where the parent declares `array|Traversable`, the
+/// spelling a compiled parent's `iterable` has in its signature.
+#[test]
+fn iterable_narrows_array_or_traversable_from_the_parent() {
+    assert_eq!(
+        out(
+            br#"class IterParent { public function rows(): array|\Traversable { return []; } }
+class IterChild extends IterParent { public function rows(): iterable { return [1, 2]; } }
+echo count((new IterChild())->rows());"#
+        ),
+        "2"
+    );
+}
+
+/// Verifies `iterable` is still refused where the parent declares only `array`.
+#[test]
+fn iterable_does_not_narrow_array_alone() {
+    err(
+        br#"class ArrayParent { public function rows(): array { return []; } }
+class WideChild extends ArrayParent { public function rows(): iterable { return []; } }"#,
+    );
+}

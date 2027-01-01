@@ -18,7 +18,7 @@
 //!   errors, exception propagation -- runs unchanged inside it. Inside the helper `lower_method_call`
 //!   skips the eval-owner probe (see `inside_mixed_method_call_helper`).
 //! - Key: the method name as written at the site (it appears in error messages), the strict-types
-//!   profile of the site, and each operand's IR and PHP type plus the result type. The candidate
+//!   profile of the site, whether the program wrote the call, and each operand's IR and PHP type plus the result type. The candidate
 //!   set is a function of the module, the name and the operand count, and it does not consult the
 //!   lexical scope (visibility is the checker's job), so no scope enters the key.
 //! - Calling convention: the same as a direct call to a user function with those parameter types;
@@ -141,7 +141,18 @@ pub(super) fn try_lower_outlined_mixed_method_call(
         return Ok(false);
     }
     let strict_php = instruction_strict_php_profile(inst);
+    // An argument the receiver's class refuses names the caller's line, and converts under the
+    // caller's `strict_types`: both belong to the site, so both enter the key.
+    let strict_types = inst.origin == Some(PassOrigin::StrictCall);
+    let origin = if ctx.calls_are_written_in_the_program() && !ctx.runs_in_an_internal_class() {
+        Some(PassOrigin::SharedProgramCall { strict: strict_types })
+    } else {
+        strict_types.then_some(PassOrigin::StrictCall)
+    };
     let mut key = format!("{}:{}:{}", METHOD_CALL_PREFIX, method_name, strict_php);
+    if let Some(origin) = origin {
+        key.push_str(&format!(":{}", origin.name()));
+    }
     for (ir_type, php_type) in &operands {
         key.push_str(&format!(":{:?}/{:?}", ir_type, php_type));
     }
@@ -160,6 +171,7 @@ pub(super) fn try_lower_outlined_mixed_method_call(
         .entry(key)
         .or_insert_with(|| MethodCallHelperTemplate {
             op: inst.op,
+            origin,
             immediate: inst.immediate.clone(),
             operands: operands.clone(),
             result_type: inst.result_type.clone(),
@@ -259,6 +271,9 @@ pub(in crate::codegen) fn emit_mixed_method_call_helper(
             template.op.default_effects() - Effects::MAY_WARN,
             None,
         );
+        if let Some(origin) = template.origin {
+            builder.tag_last_instruction(origin);
+        }
         builder.terminate(Terminator::Return { value });
     }
     crate::codegen::block_emit::emit_synthetic_function_with_label(

@@ -198,21 +198,30 @@ fn spread_dispatch(first: Option<&str>, spread: &str, refs_name: &str, params: &
     };
     vec![
         s_assign("refs", initial),
-        s_foreach(
-            e_var(spread),
-            None,
-            "operand",
-            vec![s_if(
-                e_call("is_array", vec![e_var("operand")]),
-                vec![s_if(
-                    e_call("__elephc_array_has_refs", vec![e_var("operand")]),
-                    vec![s_assign("refs", e_bool(true))],
-                    vec![],
+        // Only an array can be walked here and again by the merge: a Traversable spread is
+        // consumed by its first walk, so it goes straight to the merge.
+        s_if(
+            e_call("is_array", vec![e_var(spread)]),
+            vec![
+                s_foreach(
+                    e_var(spread),
                     None,
-                )],
-                vec![],
-                None,
-            )],
+                    "operand",
+                    vec![s_if(
+                        e_call("is_array", vec![e_var("operand")]),
+                        vec![s_if(
+                            e_call("__elephc_array_has_refs", vec![e_var("operand")]),
+                            vec![s_assign("refs", e_bool(true))],
+                            vec![],
+                            None,
+                        )],
+                        vec![],
+                        None,
+                    )],
+                )
+            ],
+            vec![],
+            None,
         ),
         s_if(
             e_var("refs"),
@@ -279,6 +288,7 @@ pub fn inject_if_used(program: Program, inventory: &mut PreludeInventory) -> Pro
     }
     let mut combined = declarations();
     inventory.record_program("array_merge", &combined);
+    inventory.record_array_iteration_only("array_merge");
     // An unpacked call argument reaches the two-operand helper from EIR lowering only, so no AST
     // node names it; root it for every program that unpacks one.
     if usage.references(crate::ast_usage::SPREAD_RENUMBER_REFERENCE) {

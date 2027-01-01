@@ -161,6 +161,13 @@ fn lower_signature_argument(
                 given,
             } = &info.kind
             {
+                // php names the call site for a callee of the program only.
+                let suffix = if sig.decl_site.line > 0 {
+                    let line = ctx.call_site_span.map_or(place_arg.span.line, |call| call.line);
+                    ctx.called_in(place_arg.span, line)
+                } else {
+                    String::new()
+                };
                 if !*conditional {
                     // A concrete property type that cannot satisfy the parameter has no
                     // compatible current value. Read the place for its side effects now, but
@@ -175,13 +182,14 @@ fn lower_signature_argument(
                     let guard = crate::ir_lower::context::PendingPropertyTypeGuard {
                         place: None,
                         prefix: prefix.clone(),
+                        suffix: String::new(),
                         expected: expected.clone(),
                         coerces_weakly: false,
                         temp: None,
                         callee_temp: None,
                         callee_temp_ty: None,
                         span: place_arg.span,
-                        unconditional_message: Some(format!("{prefix}{given} given")),
+                        unconditional_message: Some(format!("{prefix}{given} given{suffix}")),
                         param_index: index,
                     };
                     if !defer_property_type_guard(ctx, guard.clone()) {
@@ -211,6 +219,7 @@ fn lower_signature_argument(
                 let guard = crate::ir_lower::context::PendingPropertyTypeGuard {
                     place: Some(place),
                     prefix: prefix.clone(),
+                    suffix,
                     expected: expected.clone(),
                     coerces_weakly: *coerces_weakly,
                     temp: Some(temp),
@@ -1270,9 +1279,12 @@ fn defer_union_object_param_check(
 /// runs, for a binding the checker recorded as `ThrowAccessKind::CallArgumentIntCoercion`: a
 /// numeric string binds, anything else throws php's `TypeError` naming the call site. The probe
 /// reads the string in place, so the throw path has nothing of its own to release.
+///
+/// A deprecation the conversion raises names the declaration of parameter `index`, as php's does.
 fn coerce_weak_int_argument(
     ctx: &mut LoweringContext<'_, '_>,
     value: LoweredValue,
+    index: usize,
     arg: &Expr,
 ) -> Option<LoweredValue> {
     let scope = ctx.loop_storage_scope.clone();
@@ -1338,13 +1350,14 @@ fn coerce_weak_int_argument(
         ctx.builder.position_at_end(accepted_block);
     }
     let data = ctx.intern_string(&message);
+    let site = argument_declaration_span_at(ctx, arg.span, index).unwrap_or(arg.span);
     Some(ctx.emit_value(
         Op::ArgumentStringToInt,
         vec![value.value],
         Some(Immediate::Data(data)),
         PhpType::Int,
         Op::ArgumentStringToInt.default_effects(),
-        Some(arg.span),
+        Some(site),
     ))
 }
 
@@ -1810,7 +1823,7 @@ fn coerce_scalar_arg_to_param_storage_at_call(
         return coerce_to_string(ctx, value, arg);
     }
     if bindable && param_ty == PhpType::Int && source_ty == PhpType::Str {
-        if let Some(coerced) = coerce_weak_int_argument(ctx, value, arg) {
+        if let Some(coerced) = coerce_weak_int_argument(ctx, value, index, arg) {
             return coerced;
         }
     }
@@ -1822,12 +1835,30 @@ fn coerce_scalar_arg_to_param_storage_at_call(
         && (param_ty == PhpType::Int
             || crate::types::param_binding::is_nullable_int(declared_param_ty))
     {
-        if let Some(coerced) = coerce_weak_int_argument(ctx, value, arg) {
+        if let Some(coerced) = coerce_weak_int_argument(ctx, value, index, arg) {
             if param_ty == PhpType::Int {
                 return coerced;
             }
             return coerce_scalar_arg_to_param_storage(ctx, sig, index, coerced, arg);
         }
+    }
+    // A scalar of another type the checker never compared with this parameter: only the lowering
+    // knows the callee (`$name = 'f'; $name(2.5)`). Binding it is the run-time check's, or the
+    // callee reads the raw word of one type as another.
+    let scalar = |ty: &PhpType| {
+        matches!(ty, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool | PhpType::False)
+    };
+    if bindable
+        && scalar(declared_param_ty)
+        && scalar(&source_ty)
+        && source_ty != param_ty
+        && arg.span.identifies_a_node()
+        && !bound_at_run_time(ctx, arg)
+        && (ctx.php_strict_types || scalar_param_cast.is_none())
+    {
+        ctx.forwarded_arg_spans.insert(arg.span);
+        let boxed = ctx.box_value_as_mixed(value, PhpType::Mixed, Some(arg.span));
+        return coerce_scalar_arg_to_param_storage(ctx, sig, index, boxed, arg);
     }
     if (bindable || matches!(source_ty, PhpType::Object(_)))
         && !param_accepts_object_without_string_coercion(ctx, declared_param_ty, &source_ty)
@@ -3602,13 +3633,27 @@ pub(super) fn run_deferred_param_check(
     let lowered = lowered_value_from_id(ctx, value);
     if check.callable {
         let (prefix, suffix) = param_error_text(ctx, sig, index, &param_ty, check.span);
+        let first = ctx.builder.instruction_count();
         super::guard_declared_callable_value(ctx, lowered, &param_ty, prefix, &suffix, check.span);
+        if let Some(class) = callee_scope_class(ctx) {
+            ctx.builder.judge_callables_in_class_since(first, &class);
+        }
         return value;
     }
     let boundary = crate::types::object_boundary::declared_param_boundary(&param_ty)
         .expect("deferred object parameter check names a class-like or array parameter");
     let guarded = emit_object_param_guard(ctx, sig, index, lowered, &boundary, check.span);
     root_evaluated_call_argument(ctx, guarded, Span::dummy()).value
+}
+
+/// Returns the class whose scope the method being called runs in: the one that declares it.
+fn callee_scope_class(ctx: &LoweringContext<'_, '_>) -> Option<String> {
+    let (class, method) = ctx.call_description.as_deref()?.rsplit_once("::")?;
+    let (name, info) = ctx.classes.get_key_value(class.trim_start_matches('\\'))?;
+    let method = php_symbol_key(method);
+    let declaring = info.method_impl_classes.get(&method)
+        .or_else(|| info.static_method_impl_classes.get(&method));
+    Some(declaring.unwrap_or(name).clone())
 }
 
 /// Returns whether the call being lowered at the current depth already deferred a parameter
@@ -6484,7 +6529,7 @@ pub(super) fn emit_property_type_guard(
         );
         let given_value = super::enum_argument_guards::concat(
             value_type,
-            Expr::new(ExprKind::StringLiteral(" given".to_string()), guard.span),
+            Expr::new(ExprKind::StringLiteral(format!(" given{}", guard.suffix)), guard.span),
             guard.span,
         );
         let message = super::enum_argument_guards::concat(

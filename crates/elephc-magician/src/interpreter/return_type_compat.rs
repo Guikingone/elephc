@@ -377,6 +377,20 @@ fn eval_return_type_accepts_actual_variant(
     pending_class: Option<&EvalClass>,
     context: &ElephcEvalContext,
 ) -> bool {
+    let accepts = |actual: &EvalParameterTypeVariant| {
+        eval_return_type_accepts_actual_variant(
+            expected_type, expected_owner, actual, actual_owner, pending_class, context,
+        )
+    };
+    // `iterable` is `array|Traversable`, which is how a compiled signature spells it.
+    if matches!(actual_variant, EvalParameterTypeVariant::Iterable)
+        && !expected_type.is_intersection()
+        && expected_type.variants().iter().any(|variant| matches!(variant, EvalParameterTypeVariant::Class(_)))
+        && !expected_type.variants().contains(actual_variant)
+    {
+        return accepts(&EvalParameterTypeVariant::Array)
+            && accepts(&EvalParameterTypeVariant::Class("Traversable".to_string()));
+    }
     if expected_type.is_intersection() {
         return expected_type.variants().iter().all(|expected_variant| {
             eval_return_variant_accepts_actual_variant(

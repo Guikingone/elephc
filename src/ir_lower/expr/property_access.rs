@@ -112,6 +112,38 @@ pub(crate) fn lower_ref_assign_property(
     source: &Expr,
     span: Span,
 ) {
+    lower_property_reference(ctx, target, source, span, MissingCell::Throw);
+}
+
+/// Binds `$target` to a property passed by reference (`f($any->prop)`), as
+/// [`lower_ref_assign_property`] does, except for an object whose class keeps no shared cell for
+/// it (readonly, hooked, undeclared): `$target` then holds a copy of the property's value.
+pub(super) fn lower_property_argument_reference(
+    ctx: &mut LoweringContext<'_, '_>,
+    target: &str,
+    source: &Expr,
+    span: Span,
+) {
+    lower_property_reference(ctx, target, source, span, MissingCell::CopyValue);
+}
+
+/// What a run-time receiver whose class stores no reference cell for the property means.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MissingCell {
+    /// The program asked for a reference: raise an `Error`.
+    Throw,
+    /// The reference is an argument binding: pass the value.
+    CopyValue,
+}
+
+/// Binds `$target` to the cell of the property `source` names.
+fn lower_property_reference(
+    ctx: &mut LoweringContext<'_, '_>,
+    target: &str,
+    source: &Expr,
+    span: Span,
+    missing: MissingCell,
+) {
     let ExprKind::PropertyAccess { object, property } = &source.kind else {
         return;
     };
@@ -126,12 +158,12 @@ pub(crate) fn lower_ref_assign_property(
     // `$ref` replace only that independent cell and leave the XML tree untouched.
     if reference_targets_native_xml_property(ctx, object.value, property) {
         lower_native_xml_property_reference(
-            ctx, target, object, property, source, span, stable_object.as_ref(),
+            ctx, target, object, property, source, span, stable_object.as_ref(), missing,
         );
         return;
     }
     bind_property_reference_cell(
-        ctx, target, object, property, source, span, stable_object.as_ref(),
+        ctx, target, object, property, source, span, stable_object.as_ref(), missing,
     );
 }
 
@@ -157,9 +189,10 @@ fn reference_targets_native_xml_property(
 }
 
 /// Binds the target to the XML reference selection or to the ordinary shared property cell.
+#[allow(clippy::too_many_arguments)]
 fn lower_native_xml_property_reference(
     ctx: &mut LoweringContext<'_, '_>, target: &str, object: LoweredValue,
-    property: &str, source: &Expr, span: Span, stable_object: Option<&Expr>,
+    property: &str, source: &Expr, span: Span, stable_object: Option<&Expr>, missing: MissingCell,
 ) {
     let method = elephc_builtin_contract::lookup_class("SimpleXMLElement")
         .and_then(|class| class.operators)
@@ -203,7 +236,7 @@ fn lower_native_xml_property_reference(
     let native_initialized = ctx.initialized_slots_snapshot();
     ctx.builder.position_at_end(regular);
     ctx.restore_initialized_slots(initial.clone());
-    bind_property_reference_cell(ctx, target, object, property, source, span, stable_object);
+    bind_property_reference_cell(ctx, target, object, property, source, span, stable_object, missing);
     branch_to(ctx, merge);
     let regular_initialized = ctx.initialized_slots_snapshot();
     ctx.builder.position_at_end(merge);
@@ -222,9 +255,10 @@ fn bind_independent_property_reference(
 }
 
 /// Binds the target to the object's shared reference-property cell.
+#[allow(clippy::too_many_arguments)]
 fn bind_property_reference_cell(
     ctx: &mut LoweringContext<'_, '_>, target: &str, object: LoweredValue,
-    property: &str, source: &Expr, span: Span, stable_object: Option<&Expr>,
+    property: &str, source: &Expr, span: Span, stable_object: Option<&Expr>, missing: MissingCell,
 ) {
     let receiver_repr = ctx.builder.value_php_type(object.value).codegen_repr();
     let dynamic_receiver = matches!(receiver_repr, PhpType::Mixed | PhpType::Union(_));
@@ -292,12 +326,16 @@ fn bind_property_reference_cell(
         ctx.typed_property_cell_aliases.remove(target);
     }
     let data = ctx.intern_string(property);
+    let copies_missing = missing == MissingCell::CopyValue
+        && dynamic_receiver
+        && value_type.codegen_repr() == PhpType::Mixed;
     let cell_ptr = if dynamic_receiver {
         ctx.emit_value(
             Op::LoadPropRefCellChecked,
             vec![object.value],
             Some(Immediate::Data(data)),
-            value_type.clone(),
+            // A possibly null cell is tested as the plain address it is.
+            if copies_missing { PhpType::Pointer(None) } else { value_type.clone() },
             Op::LoadPropRefCellChecked.default_effects(),
             Some(span),
         )
@@ -311,6 +349,8 @@ fn bind_property_reference_cell(
             Some(span),
         )
     };
+    // Both arms leave `$target` a reference to one boxed cell: the property's, or its own.
+    let fallback = copies_missing.then(|| begin_missing_cell_fallback(ctx, target, object, cell_ptr, property, source, span));
     // A later write-back re-reads this alias source for a *borrowed* property cell. Snapshot a
     // stable receiver now so a subsequent `$object = ...` cannot redirect the write to a
     // different object's property. An owned cell is written directly through the alias, so it
@@ -361,6 +401,43 @@ fn bind_property_reference_cell(
         );
     }
     ctx.mark_property_cell_local(target);
+    if let Some((initial, copied, merge)) = fallback {
+        branch_to(ctx, merge);
+        let bound = ctx.initialized_slots_snapshot();
+        ctx.builder.position_at_end(merge);
+        ctx.restore_initialized_slots(merge_initialized_slots_for_expr(
+            &initial, copied, true, bound, true,
+        ));
+    }
+}
+
+/// Emits the arm of a null cell pointer, which copies the property's value into a cell of
+/// `$target`'s own, and leaves the builder in the arm of a real one. Returns the slots
+/// initialized before the branch and after the copy, and the block both arms continue in.
+fn begin_missing_cell_fallback(
+    ctx: &mut LoweringContext<'_, '_>, target: &str, object: LoweredValue, cell: LoweredValue,
+    property: &str, source: &Expr, span: Span,
+) -> (HashSet<LocalSlotId>, HashSet<LocalSlotId>, crate::ir::BlockId) {
+    ctx.builder.tag_last_instruction(crate::ir::PassOrigin::OptionalReferenceCell);
+    let initial = ctx.initialized_slots_snapshot();
+    let bind = ctx.builder.create_named_block("property_reference.cell", Vec::new());
+    let copy = ctx.builder.create_named_block("property_reference.copy", Vec::new());
+    let merge = ctx.builder.create_named_block("property_reference.merge", Vec::new());
+    ctx.builder.terminate(Terminator::CondBr {
+        cond: cell.value,
+        then_target: bind,
+        then_args: Vec::new(),
+        else_target: copy,
+        else_args: Vec::new(),
+    });
+    ctx.builder.position_at_end(copy);
+    let value = lower_property_get_from_value(ctx, object, property, Op::PropGet, source);
+    bind_independent_property_reference(ctx, target, value, span);
+    branch_to(ctx, merge);
+    let copied = ctx.initialized_slots_snapshot();
+    ctx.builder.position_at_end(bind);
+    ctx.restore_initialized_slots(initial.clone());
+    (initial, copied, merge)
 }
 
 /// Reports whether every class that declares `$property` stores it as a heap reference cell the

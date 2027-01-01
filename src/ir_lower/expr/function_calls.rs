@@ -288,7 +288,9 @@ pub(super) fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, na
             return lower_function_call_unviewed(ctx, name, &plain, expr);
         }
     }
-    super::array_builtin_args::guard_iterable_variable_builtin_args(ctx, name.as_str(), args);
+    if let Some(value) = super::array_builtin_args::lower_checked_array_args(ctx, name, args, expr) {
+        return value;
+    }
     super::array_builtin_args::guard_ord_empty_string(ctx, name.as_str(), args, expr.span);
     // A run-time helper binds its argument itself; a check here would report it twice.
     let builtin_key = php_symbol_key(name.as_str().trim_start_matches('\\'));

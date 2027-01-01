@@ -184,11 +184,13 @@ fn test_repl_recovers_reported_eval_failures() {
     assert_eq!(output.status.code(), Some(1));
     let out = String::from_utf8_lossy(&output.stdout);
     let error = String::from_utf8_lossy(&output.stderr);
-    // The E_USER_ERROR display copy is a diagnostic on stdout, so compare the submission
-    // RESULTS as a sequence with the display lines removed.
+    // The display copies of the parse error and the E_USER_ERROR are diagnostics on stdout, as
+    // with php, so compare the submission RESULTS as a sequence with those lines removed.
     let results: String = out
         .lines()
-        .filter(|line| !line.starts_with("Fatal error:"))
+        .filter(|line| {
+            !line.is_empty() && !line.starts_with("Fatal error:") && !line.starts_with("Parse error:")
+        })
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
@@ -198,7 +200,7 @@ fn test_repl_recovers_reported_eval_failures() {
     assert!(out.ends_with("int(1)\nalive"), "{out}");
     assert!(out.contains("Fatal error: recover user fatal"), "{out}");
     for diagnostic in ["unsupported construct", "fragment is invalid",
-        "runtime failed", "ArgumentCountError", "TypeError"] {
+        "Class \"MissingReplClass\" not found", "ArgumentCountError", "TypeError"] {
         assert!(error.contains(diagnostic), "missing {diagnostic}: {error}");
     }
     assert!(!error.contains("use-after-free") && !error.contains("double free"), "{error}");

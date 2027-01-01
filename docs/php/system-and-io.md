@@ -305,10 +305,12 @@ margin, answers correctly either way.
 
 ### `ini_restore()`
 
-`ini_restore()` returns `void` (reference PHP returns `void` too). Every
-compiled INI value is baked into the binary at compile time and cannot change at
-runtime, so restoring one is an exact no-op rather than an approximation.
-`memory_limit` is the exception: it is runtime-mutable through `ini_set()`, and
+`ini_restore()` returns `void`, as in PHP. A binary knows the directives of Core, `standard`,
+`date` and `session`, and those of each other module it contains. `ini_set()` follows each
+directive's access level, and `ini_restore()` puts a changed directive back to its startup value,
+which is php's default or the one `--ini` gave at compile time.
+
+`ini_set('memory_limit', …)` moves the heap ceiling, and
 `ini_restore('memory_limit')` reinstalls the startup raw string and ceiling. A startup or
 runtime limit above 1 GiB is reported verbatim, but the reserved arena is capped at 1 GiB,
 the largest layout every supported target can address; an attempt to grow past the arena
@@ -392,7 +394,6 @@ The differences from php-src:
 - the deprecations of startup values (`--ini assert.exception=0`) are printed by the compiler,
   not by the program at startup;
 - the stack trace of an uncaught `AssertionError` has no `#0 … assert(…)` frame;
-- `ini_get_all('standard')` lists only the `assert.*` directives;
 - `ini_alter()` names `ini_set()` in its deprecation;
 - a callback an error handler installs while the `assert.callback` deprecation runs is
   released when `ini_set()` stores its own value; php-src overwrites it without releasing it,
@@ -404,6 +405,26 @@ The differences from php-src:
   `eval()` is converted instead of refused when it has no `__toString()`;
 - `assert.callback` and `assert_options(ASSERT_CALLBACK)` store the callback but `assert()`
   does not call it yet.
+
+### `phpinfo()`
+
+`phpinfo()` prints php's page for the running binary: the same sections, headings and rows as
+php's, selected by the same `INFO_*` flags, as plain text in a CLI binary and as html under
+`--web`. The values are the binary's own: its modules and their directives (local and master
+values), its environment and its superglobals. A module the binary does not contain is not listed.
+Inside `eval()` it prints the same page.
+
+What differs from php's page comes from what the binary is:
+
+- the general section has no "Build Date" nor "Configure Command" row; "Build System" is the
+  compilation target and "Compiler" is elephc;
+- a binary reads no `php.ini` and loads no extension at run time, so those rows are empty and
+  "Dynamic Library Support" is disabled. The OPcache section reports a disabled status;
+- the library versions are those of the libraries elephc links. Rows describing a library elephc
+  does not use (timelib, libmbfl, the iconv implementation) are absent;
+- the registered stream wrappers, transports and filters are those elephc implements;
+- `INFO_CREDITS` and `INFO_LICENSE` print elephc's own credits and licence, and the page holds no
+  embedded logo.
 
 ### Availability
 

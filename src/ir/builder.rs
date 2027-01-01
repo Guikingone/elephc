@@ -244,6 +244,23 @@ impl<'f> Builder<'f> {
         self.current = Some(block);
     }
 
+    /// Makes the `is_callable()` verdicts emitted since instruction `first` answer from inside
+    /// `class`: php judges a `callable` parameter in the class of the callee.
+    pub fn judge_callables_in_class_since(&mut self, first: usize, class: &str) {
+        use crate::ir::{RuntimeCallTarget as Target, RuntimeFnId};
+        for index in first..self.func.instructions.len() {
+            if matches!(
+                self.func.instructions[index].immediate,
+                Some(Immediate::RuntimeCall(
+                    Target::Function(RuntimeFnId::IsCallable)
+                    | Target::ProfiledFunction { target: RuntimeFnId::IsCallable, .. }
+                ))
+            ) {
+                self.func.inlined_scopes.insert(InstId::from_raw(index as u32), class.to_string());
+            }
+        }
+    }
+
     /// Returns how many instructions the function holds, the start of the next emitted window.
     pub fn instruction_count(&self) -> usize {
         self.func.instructions.len()

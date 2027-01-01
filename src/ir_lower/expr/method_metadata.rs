@@ -922,6 +922,68 @@ pub(super) fn boxed_receiver_source_signature(
     )
 }
 
+/// The signature a call's ARGUMENTS are lowered against when its receiver's class is only known at
+/// run time: the by-reference positions of `sig`, and nothing that converts a value.
+///
+/// The signature found for such a receiver is the one every compiled class with the method shares.
+/// Converting to its types here decided the call before the class was known: `$a->s(5)` on a
+/// `mixed` receiver passed "5" to a `string` parameter under `strict_types`, and an object died in
+/// the string conversion instead of raising the argument's `TypeError`. The class-id dispatch
+/// checks each candidate's own parameters (`checked_method_arguments`) and words the error with
+/// the class it found. `None` leaves every argument as written. A method no source class declares
+/// keeps the shared signature, whose types its runtime body relies on.
+pub(super) fn open_receiver_argument_signature(
+    ctx: &LoweringContext<'_, '_>,
+    object: crate::ir::ValueId,
+    method: &str,
+    args: &[Expr],
+    sig: Option<FunctionSig>,
+) -> Option<FunctionSig> {
+    let signature = sig?;
+    let receiver = ctx.builder.value_php_type(object);
+    let open = dynamic_method_receiver_needs_mixed_fallback(&receiver)
+        && crate::types::checker::single_object_class_name(&receiver)
+            .is_none_or(|class| class.is_empty());
+    let key = php_symbol_key(method);
+    let declared_in_source = || {
+        classes_with_method(ctx, &key).into_iter().any(|class| {
+            ctx.classes
+                .get(class)
+                .and_then(|info| info.methods.get(&key))
+                .is_some_and(|sig| sig.decl_site.line > 0)
+        })
+    };
+    if !open || args.iter().any(is_spread_arg) || !declared_in_source() {
+        return Some(signature);
+    }
+    if !signature.ref_params.iter().any(|by_ref| *by_ref) {
+        return None;
+    }
+    let mut signature = signature;
+    for index in 0..crate::types::call_args::regular_param_count(&signature) {
+        // An element, a property or a boxed variable is bound through its own boxed cell: the callee's storage type
+        // is the dispatch's to stage.
+        let boxed_place = args.get(index).is_some_and(|arg| match &arg.kind {
+            ExprKind::ArrayAccess { .. }
+            | ExprKind::PropertyAccess { .. }
+            | ExprKind::StaticPropertyAccess { .. } => true,
+            ExprKind::Variable(name) => ctx.local_type(name).codegen_repr() == PhpType::Mixed,
+            _ => false,
+        });
+        if signature.ref_params.get(index).copied().unwrap_or(false) && !boxed_place {
+            continue;
+        }
+        signature.params[index].1 = PhpType::Mixed;
+        if let Some(declared) = signature.declared_params.get_mut(index) {
+            *declared = false;
+        }
+        if let Some(type_expr) = signature.param_type_exprs.get_mut(index) {
+            *type_expr = None;
+        }
+    }
+    Some(signature)
+}
+
 /// Returns the number of arguments a method-call expression passes, when it is one.
 fn method_call_argument_count(expr: &Expr) -> Option<usize> {
     match &expr.kind {

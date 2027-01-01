@@ -311,6 +311,15 @@ fn emit_runtime_callable_invoker_inline_impl(
     // 0: no checks, 1: checks, 2: strict-mode checks only (an internal URI method).
     let scalar_guarded = scalar_guards.as_ref().map_or(0, |guards| if guards.strict_only { 2 } else { 1 });
     let guard_callee = scalar_guards.as_ref().and_then(|guards| guards.callee.clone());
+    // A `callable` parameter is judged in the callee's class, whose judge the body calls: two
+    // classes cannot share one invoker then.
+    let callable_judge = current_class
+        .filter(|_| php_return_status && !internal_callee && sig.params.iter().any(|(_, ty)| type_names_callable(ty)))
+        .and_then(|class| super::callables::request_scope_judge(ctx, class));
+    let guard_key = match &callable_judge {
+        Some(judge) => Some(format!("{}|{judge}", guard_callee.as_deref().unwrap_or(""))),
+        None => guard_callee.clone(),
+    };
     if !catch_native_throws {
         if let Some(label) = ctx.shared.runtime_callable_invoker(
             sig,
@@ -319,7 +328,7 @@ fn emit_runtime_callable_invoker_inline_impl(
             php_return_status,
             &defaults,
             scalar_guarded,
-            guard_callee.as_deref(),
+            guard_key.as_deref(),
         ) {
             return label;
         }
@@ -330,10 +339,10 @@ fn emit_runtime_callable_invoker_inline_impl(
     let key = format!(
         "callable_invoker:{}:{:?}:{:?}:{}:{}:{:?}:{}:{:?}",
         if catch_native_throws { "boundary" } else { "plain" },
-        sig, captures, owns_string_return, php_return_status, defaults, scalar_guarded, guard_callee
+        sig, captures, owns_string_return, php_return_status, defaults, scalar_guarded, guard_key
     );
     let label = ctx.keyed_global_label(&key, "callable_invoker");
-    let type_guards = invoker_type_guards(ctx, sig, php_return_status && !internal_callee);
+    let type_guards = invoker_type_guards(ctx, sig, php_return_status && !internal_callee, callable_judge.as_deref());
     let invoker = super::super::runtime_callable_invoker::RuntimeCallableInvoker {
         internal_arity: None,
         label: &label,
@@ -379,13 +388,23 @@ fn emit_runtime_callable_invoker_inline_impl(
             php_return_status,
             &defaults,
             scalar_guarded,
-            guard_callee.as_deref(),
+            guard_key.as_deref(),
             &label,
         );
     }
     label
 }
 
+
+/// Whether php's `callable` is, or is a member of, a declared parameter type.
+fn type_names_callable(ty: &PhpType) -> bool {
+    match ty {
+        PhpType::Callable | PhpType::DeclaredCallable => true,
+        PhpType::Union(members) => members.iter().any(type_names_callable),
+        PhpType::Array(element) => type_names_callable(element),
+        _ => false,
+    }
+}
 
 /// Reports whether a declared scalar parameter needs the shared invoker numeric helpers.
 ///
@@ -441,6 +460,7 @@ fn invoker_type_guards(
     ctx: &mut FunctionContext<'_>,
     sig: &FunctionSig,
     checks: bool,
+    callable_judge: Option<&str>,
 ) -> Vec<Option<crate::codegen::runtime_callable_invoker::ParameterTypeGuard>> {
     if !checks {
         return Vec::new();
@@ -465,7 +485,7 @@ fn invoker_type_guards(
         };
         let shared = &mut *ctx.shared;
         guards.push(if judged {
-            crate::codegen::runtime_callable_invoker::parameter_type_guard(ctx.data, declared, variadic == Some(index), eval_bridge, |part| {
+            crate::codegen::runtime_callable_invoker::parameter_type_guard(ctx.data, declared, variadic == Some(index), eval_bridge, callable_judge, |part| {
                 super::declaration_verdict_helpers(shared, part)
             })
         } else {

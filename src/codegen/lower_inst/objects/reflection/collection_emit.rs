@@ -56,20 +56,38 @@ pub(super) fn emit_reflection_member_array(
     Ok(())
 }
 
-/// Allocates a string-keyed hook map with populated ReflectionMethod objects.
+/// Allocates the string-keyed map of a property's hooks: each value is the address of the shared
+/// filler that builds the hook's `ReflectionMethod` into the reflector's `__hook_object` slot.
+///
+/// php builds these objects on each `getHook()` / `getHooks()` call, and their handles are
+/// visible, so a property reflector must not hold any.
 pub(super) fn emit_reflection_property_hook_array(
     ctx: &mut FunctionContext<'_>,
     members: &[(String, ReflectionListedMember)],
 ) -> Result<()> {
-    emit_reflection_assoc_array_to_result(
-        ctx,
-        &PhpType::Object("ReflectionMethod".to_string()),
-        members.len(),
-    );
+    emit_reflection_assoc_array_to_result(ctx, &PhpType::Mixed, members.len());
     for (key, member) in members {
-        abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
-        emit_reflection_member_object(ctx, "ReflectionMethod", member)?;
-        emit_reflection_method_hash_insert(ctx, key);
+        let identity = format!(
+            "{}::{}",
+            member.declaring_class_name.as_deref().unwrap_or(""),
+            member.name
+        );
+        let filler = member_extras_label(
+            ctx,
+            crate::codegen::shared_reflection::ReflectionOwnerKind::Property,
+            "ReflectionProperty",
+            &identity,
+            |helper_ctx| {
+                emit_reflection_method_object_property(
+                    helper_ctx, "ReflectionProperty", "__hook_object", Some(member),
+                )
+            },
+        )?;
+        let result = abi::int_result_reg(ctx.emitter);
+        abi::emit_push_reg(ctx.emitter, result);
+        abi::emit_symbol_address(ctx.emitter, result, &filler);
+        emit_box_current_owned_value_as_mixed(ctx.emitter, &PhpType::Int);
+        emit_reflection_constant_hash_insert(ctx, key);
     }
     Ok(())
 }
@@ -156,44 +174,11 @@ pub(super) fn emit_reflection_class_hash_insert(ctx: &mut FunctionContext<'_>, k
     }
 }
 
-/// Inserts the current ReflectionMethod object into the stacked associative array.
-pub(super) fn emit_reflection_method_hash_insert(ctx: &mut FunctionContext<'_>, key: &str) {
-    let (key_label, key_len) = ctx.data.add_string(key.as_bytes());
-    match ctx.emitter.target.arch {
-        Arch::AArch64 => {
-            ctx.emitter.instruction("mov x3, x0");                              // pass the ReflectionMethod object as the hook hash payload
-            ctx.emitter.instruction("mov x4, xzr");                             // object hook hash payloads do not use the high word
-            abi::emit_pop_reg(ctx.emitter, "x0");
-            abi::emit_symbol_address(ctx.emitter, "x1", &key_label);
-            abi::emit_load_int_immediate(ctx.emitter, "x2", key_len as i64);
-            abi::emit_load_int_immediate(
-                ctx.emitter,
-                "x5",
-                runtime_value_tag(&PhpType::Object("ReflectionMethod".to_string())) as i64,
-            );
-            abi::emit_call_label(ctx.emitter, "__rt_hash_set");
-        }
-        Arch::X86_64 => {
-            ctx.emitter.instruction("mov rcx, rax");                            // pass the ReflectionMethod object as the hook hash payload
-            ctx.emitter.instruction("xor r8, r8");                              // object hook hash payloads do not use the high word
-            abi::emit_pop_reg(ctx.emitter, "rdi");
-            abi::emit_symbol_address(ctx.emitter, "rsi", &key_label);
-            abi::emit_load_int_immediate(ctx.emitter, "rdx", key_len as i64);
-            abi::emit_load_int_immediate(
-                ctx.emitter,
-                "r9",
-                runtime_value_tag(&PhpType::Object("ReflectionMethod".to_string())) as i64,
-            );
-            abi::emit_call_label(ctx.emitter, "__rt_hash_set");
-        }
-    }
-}
-
 /// Returns the associative map type used by `ReflectionProperty::getHooks()`.
 pub(super) fn reflection_property_hook_map_type() -> PhpType {
     PhpType::AssocArray {
         key: Box::new(PhpType::Str),
-        value: Box::new(PhpType::Object("ReflectionMethod".to_string())),
+        value: Box::new(PhpType::Mixed),
     }
 }
 

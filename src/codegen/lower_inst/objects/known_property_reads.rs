@@ -558,7 +558,12 @@ pub(in crate::codegen::lower_inst) fn lower_load_prop_ref_cell_checked(
 ) -> Result<()> {
     let object = expect_operand(inst, 0)?;
     let property = property_name_immediate(ctx, inst)?.to_string();
-    let expected = inst.result_php_type.clone();
+    // The optional form is typed as the bare address; only a boxed cell can be bound through it.
+    let expected = if inst.origin == Some(crate::ir::PassOrigin::OptionalReferenceCell) {
+        PhpType::Mixed.into()
+    } else {
+        inst.result_php_type.clone()
+    };
     if matches!(ctx.value_php_type(object)?.codegen_repr(), PhpType::Mixed | PhpType::Union(_)) {
         return lower_mixed_load_prop_ref_cell_checked(ctx, inst, object, &property, &expected);
     }
@@ -698,7 +703,13 @@ fn lower_mixed_load_prop_ref_cell_checked(
     let candidates = declared_mixed_reference_property_candidates(ctx, property, inst)?;
     let stdclass_id = stdclass_class_id(ctx)
         .filter(|_| matches!(expected.codegen_repr(), PhpType::Mixed));
+    // A call argument falls back to the property's value, so no outcome of this load may throw.
+    let optional = inst.origin == Some(crate::ir::PassOrigin::OptionalReferenceCell);
     if candidates.is_empty() && stdclass_id.is_none() {
+        if optional {
+            abi::emit_load_int_immediate(ctx.emitter, abi::int_result_reg(ctx.emitter), 0);
+            return store_ref_cell_pointer_result(ctx, inst);
+        }
         return Err(CodegenIrError::unsupported(format!(
             "load_prop_ref_cell_checked on Mixed receiver for property ${} with no \
              reference-property class",
@@ -748,6 +759,10 @@ fn lower_mixed_load_prop_ref_cell_checked(
         // php refuses the access from this scope, so no cell is published at all. The arm exists
         // precisely so this runtime class cannot fall into the shared no-cell path.
         if let Some(message) = &candidate.refusal {
+            if optional {
+                abi::emit_jump(ctx.emitter, &null_label);
+                continue;
+            }
             let message = message.clone();
             super::super::exceptions::emit_error(ctx, &message);
             continue;
@@ -763,6 +778,13 @@ fn lower_mixed_load_prop_ref_cell_checked(
         abi::emit_jump(ctx.emitter, &done_label);
     }
 
+    if optional {
+        ctx.emitter.label(&mismatch_label);
+        ctx.emitter.label(&null_label);
+        abi::emit_load_int_immediate(ctx.emitter, int_reg, 0);
+        ctx.emitter.label(&done_label);
+        return store_ref_cell_pointer_result(ctx, inst);
+    }
     if any_mismatch {
         ctx.emitter.label(&mismatch_label);
         // No pointer has been published yet, so the throw leaves the caller with no cell at all

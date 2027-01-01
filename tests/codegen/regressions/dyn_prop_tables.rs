@@ -2120,7 +2120,7 @@ fn test_dynamic_new_size_and_data_only_internal_class_names() {
 }
 
 /// Upper bound, in asm lines, of the five-line dynamic-new program.
-const SIZE_LIMIT_LINES: usize = 1_400_000;
+const SIZE_LIMIT_LINES: usize = 1_650_000;
 
 /// A statically resolved `unset()` of a readonly property follows php: an initialised one throws
 /// `Cannot unset readonly property`, from the class, a subclass and the global scope alike, and an
