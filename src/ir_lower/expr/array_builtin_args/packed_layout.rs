@@ -218,6 +218,94 @@ pub(super) fn reindex_usort_receiver_after_arguments(
     });
 }
 
+/// Converts a local list or hash of one concrete value type to boxed values, in place.
+///
+/// Any other local is left as it is.
+pub(in crate::ir_lower::expr) fn box_container_local_values(
+    ctx: &mut LoweringContext<'_, '_>,
+    name: &str,
+    span: Span,
+) {
+    if matches!(ctx.local_type(name).codegen_repr(),
+        PhpType::Array(element) if element.codegen_repr() != PhpType::Mixed)
+    {
+        let target = PhpType::Array(Box::new(PhpType::Mixed));
+        let source = ctx.load_local(name, Some(span));
+        let boxed = ctx.emit_value(
+            Op::ArrayToMixed,
+            vec![source.value],
+            None,
+            target.clone(),
+            Op::ArrayToMixed.default_effects(),
+            Some(span),
+        );
+        ctx.store_call_normalized_local(name, boxed, target, Some(span));
+        return;
+    }
+    let PhpType::AssocArray { key, value } = ctx.local_type(name).codegen_repr() else {
+        return;
+    };
+    if value.codegen_repr() == PhpType::Mixed {
+        return;
+    }
+    let source = ctx.load_local(name, Some(span));
+    // `HashToMixed` consumes its input owner, and a reference-bound local's load is borrowed.
+    let source = if ctx.is_ref_bound_local(name) {
+        crate::ir_lower::ownership::acquire_if_refcounted(ctx, source, Some(span))
+    } else {
+        source
+    };
+    let boxed_ty = PhpType::AssocArray { key, value: Box::new(PhpType::Mixed) };
+    let boxed = ctx.emit_value(
+        Op::HashToMixed,
+        vec![source.value],
+        None,
+        boxed_ty.clone(),
+        Op::HashToMixed.default_effects(),
+        Some(span),
+    );
+    // The slot may still be declared as the list this hash was promoted from: both are one raw
+    // pointer, and only the flow-sensitive view changes.
+    ctx.store_retyped_container_local(name, boxed, boxed_ty, Some(span));
+}
+
+/// Boxes the values of a hash receiver of `array_unshift` once its other arguments ran.
+///
+/// The prepend merges the new values and the hash into a fresh table of boxed values, so a hash
+/// of one concrete value type (`['k' => 'v']`) takes that layout first. An argument can also have
+/// boxed the whole local by capturing it by reference: the receiver is then the current cell, not
+/// the hash read before that argument ran.
+pub(super) fn box_unshift_hash_values(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: Option<&FunctionSig>,
+    args: &[Expr],
+    operands: &mut [crate::ir::ValueId],
+) {
+    if operands.len() < 2 {
+        return;
+    }
+    let PhpType::AssocArray { value, .. } = ctx.builder.value_php_type(operands[0]).codegen_repr() else {
+        return;
+    };
+    if value.codegen_repr() == PhpType::Mixed {
+        return;
+    }
+    let Some(receiver) = visible_array_receiver(sig, args) else {
+        return;
+    };
+    let ExprKind::Variable(name) = &receiver.kind else {
+        return;
+    };
+    let span = receiver.span;
+    let stale = crate::ir_lower::context::LoweredValue {
+        value: operands[0],
+        ir_type: ctx.builder.value_type(operands[0]),
+    };
+    crate::ir_lower::ownership::release_if_owned(ctx, stale, Some(span));
+    box_container_local_values(ctx, name, span);
+    operands[0] = ctx.load_local(name, Some(span)).value;
+}
+
 /// Returns the checker result for the call currently being lowered.
 ///
 /// Direct calls are filed in `builtin_call_types`. A first-class call such as

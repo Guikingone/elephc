@@ -13,10 +13,6 @@ use elephc::codegen_support::platform::{Arch, Target};
 use elephc_builtin_contract::mbstring_abi::{exception::{encode, Exception}, RESULT_ERROR, RESULT_VALUE_ERROR,
     RESULT_EXCEPTION_CHAIN};
 
-/// The native Throwable `previous` slot (`throwable_layout::PREVIOUS_OFFSET`, crate-private):
-/// header word plus six 16-byte properties (message, code, file, line, trace come first).
-const PREVIOUS: usize = 8 + 6 * 16;
-
 /// Checks native class/message/previous fields and releases the entire chain under heap debugging.
 #[test]
 fn test_mbstring_exception_chain_native_materialization() {
@@ -51,18 +47,14 @@ fn test_mbstring_exception_chain_native_materialization() {
         emitter.instruction("mov QWORD PTR [rsp], r11");                        // retain the latest Throwable owning all earlier errors
     }
     assert_record(&mut emitter, "_spl_error_class_id", b"new\0\xfe");
-    if arm {
-        emitter.instruction(&format!("ldr x11, [x11, #{PREVIOUS}]"));           // follow the latest error's raw previous pointer
-    } else {
-        emitter.instruction(&format!("mov r11, QWORD PTR [r11 + {PREVIOUS}]")); // follow the previous owner without retaining another reference
-    }
+    load_previous(&mut emitter);
     assert_record(&mut emitter, "_spl_value_error_class_id", b"older\0\xff");
+    load_previous(&mut emitter);
     if arm {
-        emitter.instruction(&format!("ldr x9, [x11, #{PREVIOUS}]"));            // inspect the oldest error's previous slot
-        emitter.instruction("cbnz x9, __mb_exception_test_fail");               // reject reversed, cyclic, or extra exception links
+        emitter.instruction("cbnz x11, __mb_exception_test_fail");              // reject reversed, cyclic, or extra exception links
         emitter.instruction("ldr x0, [sp]");                                    // consume the complete chain through its single root owner
     } else {
-        emitter.instruction(&format!("cmp QWORD PTR [r11 + {PREVIOUS}], 0"));   // require an exact two-error chain
+        emitter.instruction("test r11, r11");                                   // require an exact two-error chain
         emitter.instruction("jne __mb_exception_test_fail");                    // reject an extra or cyclic previous link
         emitter.instruction("mov rax, QWORD PTR [rsp]");                        // consume the complete chain's single root owner
     }
@@ -109,6 +101,20 @@ fn test_mbstring_exception_chain_native_materialization() {
     emitter.label("__mb_exception_test_done");
     assert_eq!(compile_harness_and_run_with_heap_debug(
         "<?php echo mb_regex_set_options(), \"\\n\";", 65_536, &emitter.output()), "pr\n");
+}
+
+/// Moves the x11/r11 chain cursor to the borrowed previous Throwable, which the declared slot
+/// stores in a `mixed` cell.
+fn load_previous(emitter: &mut Harness) {
+    if emitter.target.arch == Arch::AArch64 {
+        emitter.instruction("mov x0, x11");                                     // read the link of the current chain element
+        call_label(emitter, "__rt_throwable_previous");
+        emitter.instruction("mov x11, x0");                                     // borrow the unboxed earlier exception
+    } else {
+        emitter.instruction("mov rax, r11");                                    // read the link of the current chain element
+        call_label(emitter, "__rt_throwable_previous");
+        emitter.instruction("mov r11, rax");                                    // borrow the unboxed earlier exception
+    }
 }
 
 /// Requires complete message and previous ownership cleanup rather than only intact heap headers.

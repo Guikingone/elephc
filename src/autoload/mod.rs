@@ -29,6 +29,7 @@ pub(crate) mod lazy_init;
 mod registry;
 mod rule;
 pub(crate) mod parents_first;
+pub(crate) mod preload_compiled;
 mod walk;
 
 use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};

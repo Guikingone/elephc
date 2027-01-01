@@ -71,7 +71,7 @@ show(10, ...[]);
 }
 
 /// Verifies that a spread-only call with too few elements for a required parameter produces a fatal error
-/// "Fatal error: too few arguments for spread call".
+/// php's `ArgumentCountError`.
 #[test]
 fn test_spread_only_rejects_missing_required_param() {
     let err = compile_and_run_expect_failure(
@@ -82,7 +82,8 @@ function show($a, $b) {
 show(...[10]);
 "#,
     );
-    assert!(err.contains("Fatal error: too few arguments for spread call"));
+    assert!(err.contains("Uncaught ArgumentCountError: Too few arguments to function show(), 1 passed in"), "{err}");
+    assert!(err.contains("and exactly 2 expected"), "{err}");
 }
 
 /// Verifies an associative spread literal with string keys maps them to named arguments;
@@ -323,7 +324,7 @@ echo $total->value;
 }
 
 /// Verifies that a spread with too few elements followed by a named argument produces a fatal error
-/// "Fatal error: named argument spread length mismatch".
+/// php's `ArgumentCountError` for the parameter left unbound.
 #[test]
 fn test_named_arguments_after_spread_rejects_short_spread() {
     let err = compile_and_run_expect_failure(
@@ -335,7 +336,7 @@ $args = [10];
 echo sum3(...$args, c: 30);
 "#,
     );
-    assert!(err.contains("Fatal error: named argument spread length mismatch"));
+    assert!(err.contains("Uncaught ArgumentCountError: sum3(): Argument #2 ($b) not passed"), "{err}");
 }
 
 /// Verifies that a spread with too many elements followed by a named argument reports the

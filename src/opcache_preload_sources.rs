@@ -596,7 +596,7 @@ pub(crate) fn units_for_paths(
 }
 
 /// Folds a path built from string literals and `.`; `__DIR__` is a literal by this point.
-fn fold_literal_path(expr: &Expr) -> Option<String> {
+pub(crate) fn fold_literal_path(expr: &Expr) -> Option<String> {
     match &expr.kind {
         ExprKind::StringLiteral(value) => Some(value.clone()),
         ExprKind::BinaryOp {
@@ -1145,8 +1145,8 @@ fn retain_declarations_in(body: Program, out: &mut Program) {
             // The event is what gives a class-like its activation cell, and the include table the
             // file to raise it for. Without it an interface kept a cell nothing could raise:
             // `interface_exists()` stayed false after the autoloader had included its file. It
-            // starts inactive, because only the preload script's own run (or an autoload)
-            // declares the name; php under a CLI SAPI leaves Symfony's script at its first `if`.
+            // starts inactive, because only the preload script's own run (or an autoload) declares
+            // the name (`autoload::preload_compiled` for its `opcache_compile_file()` calls); php under a CLI SAPI leaves Symfony's script at its first `if`.
             StmtKind::ClassLikeActivate { name, kind, source_path, .. }
                 if kind != crate::parser::ast::ClassLikeKind::Function =>
             {

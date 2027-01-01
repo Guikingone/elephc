@@ -2041,7 +2041,9 @@ fn collect_foreach_sources<'a>(statements: &'a [Stmt], out: &mut HashSet<&'a str
 /// A write names its array by a plain local name (`$a[] = v`, `$a[k] = v`), not by a value
 /// expression, so writes are not reads here. `count()`/`sizeof()` read only the length, which
 /// does not depend on the element representation, so an accumulator measured inside its own loop
-/// keeps its precise element type.
+/// keeps its precise element type. The receiver of `array_push($a, v)` is the same append as
+/// `$a[] = v` spelled as a call (`collect_growth_calls_from_expr` records its values), so it is
+/// not a read either; an unpacked argument runs through the boxed append and keeps the old answer.
 fn collect_element_read_sources<'a>(statements: &'a [Stmt], out: &mut HashSet<&'a str>) {
     use crate::fast_hash::FastMap as HashMap;
     let mut reads: HashMap<&'a str, usize> = HashMap::default();
@@ -2056,7 +2058,10 @@ fn collect_element_read_sources<'a>(statements: &'a [Stmt], out: &mut HashSet<&'
                 if name
                     .last_segment()
                     .is_some_and(|segment| {
-                        segment.eq_ignore_ascii_case("count") || segment.eq_ignore_ascii_case("sizeof")
+                        segment.eq_ignore_ascii_case("count")
+                            || segment.eq_ignore_ascii_case("sizeof")
+                            || (segment.eq_ignore_ascii_case("array_push")
+                                && !args.iter().any(|arg| matches!(arg.kind, ExprKind::Spread(_))))
                     }) =>
             {
                 if let Some(ExprKind::Variable(name)) = args.first().map(|arg| &arg.kind) {

@@ -5,6 +5,8 @@
 //! - The descriptor invoker after classifying its normalized argument container.
 //!
 //! Key details:
+//! - Every reference-marker tag (an invoker argument, a shared global or local element) supplies
+//!   caller storage, so none of them warns.
 //! - Borrowed cells preserve actual arity, omitted defaults, and original PHP types.
 //! - The shared coordinator owns conversion and returns a single owned Mixed result.
 
@@ -127,13 +129,11 @@ pub(super) fn warn_assoc_nonreference_roots(
             emitter.instruction("cmp x24, #2");                                 // the first two positional entries are encodings
             emitter.instruction(&format!("b.lt {accepted_label}"));             // only variable roots require references
             emitter.label(&named_root_label);
-            emitter.instruction("cmp x5, #11");                                 // raw hash references already own caller storage
-            emitter.instruction(&format!("b.eq {accepted_label}"));             // keep the original reference cell
+            super::emit_branch_if_invoker_ref_cell_tag("x5", &accepted_label, emitter);
             emitter.instruction("cmp x5, #7");                                  // a boxed value may hide a reference marker
             emitter.instruction(&format!("b.ne {warn_label}"));                 // ordinary raw values need a warning
             emitter.instruction("ldr x9, [x3]");                                // inspect the boxed cell without dereferencing it
-            emitter.instruction("cmp x9, #11");                                 // boxed PHP reference marker
-            emitter.instruction(&format!("b.eq {accepted_label}"));             // pass its original cell
+            super::emit_branch_if_invoker_ref_cell_tag("x9", &accepted_label, emitter);
             emitter.instruction("cmp x9, #7");                                  // persistent reference wrapper kind
             emitter.instruction(&format!("b.ne {warn_label}"));                 // other nested boxes are ordinary values
             emitter.instruction("ldr x9, [x3, #16]");                           // inspect the persistent reference flag
@@ -162,13 +162,11 @@ pub(super) fn warn_assoc_nonreference_roots(
             emitter.instruction("cmp r15, 2");                                  // the first two positional entries are encodings
             emitter.instruction(&format!("jl {accepted_label}"));               // only variable roots require references
             emitter.label(&named_root_label);
-            emitter.instruction("cmp r9, 11");                                  // raw hash references already own caller storage
-            emitter.instruction(&format!("je {accepted_label}"));               // keep the original reference cell
+            super::emit_branch_if_invoker_ref_cell_tag("r9", &accepted_label, emitter);
             emitter.instruction("cmp r9, 7");                                   // a boxed value may hide a reference marker
             emitter.instruction(&format!("jne {warn_label}"));                  // ordinary raw values need a warning
             emitter.instruction("mov r10, QWORD PTR [rcx]");                    // inspect the boxed cell without dereferencing it
-            emitter.instruction("cmp r10, 11");                                 // boxed PHP reference marker
-            emitter.instruction(&format!("je {accepted_label}"));               // pass its original cell
+            super::emit_branch_if_invoker_ref_cell_tag("r10", &accepted_label, emitter);
             emitter.instruction("cmp r10, 7");                                  // persistent reference wrapper kind
             emitter.instruction(&format!("jne {warn_label}"));                  // other nested boxes are ordinary values
             emitter.instruction("cmp QWORD PTR [rcx + 16], 1");                 // flag one denotes a live reference

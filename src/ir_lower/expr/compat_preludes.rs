@@ -938,6 +938,10 @@ pub(super) fn lower_backend_gap_builtin_shape(
                         expr.span,
                     );
                     let helper_args = vec![receiver.clone(), leading, spread.as_ref().clone()];
+                    // The helper writes back an array of boxed values.
+                    if let ExprKind::Variable(name) = &receiver.kind {
+                        super::array_builtin_args::box_container_local_values(ctx, name, receiver.span);
+                    }
                     return Some(lower_function_call(
                         ctx,
                         &crate::names::Name::unqualified(
@@ -1019,7 +1023,18 @@ pub(super) fn lower_backend_gap_builtin_shape(
         super::array_builtin_args::promote_indexed_local_to_hash(ctx, &args[0]);
     }
     let gradual_sort_operand = || {
-        matches!(
+        // Building the comparator boxes a receiver it captures by reference, after which no native
+        // sorter of the hash's own layout can store the result.
+        let captures_receiver = matches!(
+            (&args[0].kind, args.get(1).map(|arg| &arg.kind)),
+            (ExprKind::Variable(name), Some(ExprKind::Closure { capture_refs, .. }))
+                if capture_refs.contains(name)
+        );
+        let receiver_is_hash = matches!(
+            materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr(),
+            PhpType::AssocArray { .. }
+        );
+        (captures_receiver && receiver_is_hash) || matches!(
             materialized_expr_type_for_merge(ctx, &args[0]).codegen_repr(),
             PhpType::Mixed | PhpType::Union(_)
         ) || matches!(
@@ -1863,10 +1878,6 @@ fn native_array_column_reads_rows(array_ty: &PhpType) -> bool {
     )
 }
 
-/// Returns whether `implode()`'s array operand holds elements only the prelude joins correctly.
-///
-/// The native renderers take string, int and bool slots, and boxed ones (objects included, through
-/// `__toString()`). An unboxed object, float or nested-array slot has no renderer.
 /// Puts a builtin call's arguments in `params` order: positional ones first, then each named
 /// one in its parameter's slot. `None` for a spread, an unknown or repeated name, or a hole (a
 /// named argument after a parameter nobody passed), which keep the call's original shape.
@@ -1896,7 +1907,11 @@ fn named_args_in_order(args: &[Expr], params: &[&str]) -> Option<Vec<Expr>> {
     slots.into_iter().take(passed).collect()
 }
 
-fn implode_elements_need_prelude(array_ty: &PhpType) -> bool {
+/// Returns whether `implode()`'s array operand holds elements only the prelude joins correctly.
+///
+/// The native renderers take string, int and bool slots, and boxed ones (objects included, through
+/// `__toString()`). An unboxed object, float or nested-array slot has no renderer.
+pub(super) fn implode_elements_need_prelude(array_ty: &PhpType) -> bool {
     let element = match array_ty {
         PhpType::Array(element) => element,
         PhpType::AssocArray { value, .. } => value,

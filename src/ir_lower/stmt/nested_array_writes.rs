@@ -1131,6 +1131,12 @@ pub(super) fn lower_property_parent_fetch_for_write(
         _ => false,
     };
     if !handled {
+        // The fallback evaluates the receiver again, so the owner this evaluation holds ends here.
+        // A local whose slot is boxed (an `eval()` may rebind it) retains its object on each load:
+        // `$a->h['x'][] = 'a'` kept one reference to `$a` per write.
+        if ctx.value_is_owning_temporary(object) {
+            crate::ir_lower::ownership::release_if_owned(ctx, object, Some(span));
+        }
         return None;
     }
     let data = ctx.intern_string(property);
@@ -1195,6 +1201,13 @@ pub(super) fn lower_property_parent_fetch_for_write(
         crate::ir_lower::ownership::release_if_owned(ctx, key, Some(span));
     } else {
         release_persisted_string_operand(ctx, key, span);
+    }
+    // The slot keeps the object, and with it the borrowed parent cell, alive past this release. Any
+    // other receiver may be the last owner of that cell, so it is left to its statement.
+    if ctx.builder.value_defining_op(object.value) == Some(Op::LoadLocal)
+        && ctx.value_is_owning_temporary(object)
+    {
+        crate::ir_lower::ownership::release_if_owned(ctx, object, Some(span));
     }
     Some(parent)
 }

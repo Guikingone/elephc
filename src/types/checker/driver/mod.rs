@@ -819,6 +819,18 @@ fn check_types_pass(
     check_bodies(checker, program, errors, &flattened_classes, &flattened_enums, &class_map, trace, start, mark)
 }
 
+/// Moves every variadic a recorded call may hand names to onto storage that keeps them.
+///
+/// Runs once the functions have signatures; the declared element type stays the one each
+/// argument is checked and converted against.
+fn promote_keyed_unpack_collectors(checker: &mut Checker, errors: &mut Vec<CompileError>) {
+    for name in checker.keyed_unpack_functions.clone() {
+        if let Err(error) = checker.promote_descriptor_variadic_container(&name) {
+            errors.extend(error.flatten());
+        }
+    }
+}
+
 /// The body phase of one checker pass: everything after the declarations are registered.
 ///
 /// Widened by-reference parameters, the exception summaries, the first top-level walk, free
@@ -887,6 +899,7 @@ fn check_bodies(
             errors.extend(error.flatten());
         }
     }
+    promote_keyed_unpack_collectors(checker, &mut errors);
     if checker.eval_native_callables_reachable {
         if let Err(error) = checker.promote_eval_native_variadic_containers() {
             errors.extend(error.flatten());
@@ -903,6 +916,8 @@ fn check_bodies(
     methods_to_check.extend(flatten_enum_methods(program, flattened_enums));
     lap("collect_method_units", &mut mark);
     checker.type_check_methods_until_stable(&methods_to_check, &mut errors)?;
+    // A method body can be the only caller that unpacks names into a function.
+    promote_keyed_unpack_collectors(checker, &mut errors);
     // A free function is resolved at its first call, BEFORE any method body is checked, so a
     // function returning a method's result (`function f(Fluent $f) { return $f->name; }` over
     // `__get`) kept the method's placeholder `int` as its own return type and handed its caller

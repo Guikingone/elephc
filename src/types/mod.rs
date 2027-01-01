@@ -172,6 +172,19 @@ pub fn check_with_options(
     result::check_with_options(program, options)
 }
 
+/// Names the predicate that proves a boxed hash value has the declared scalar `value` type.
+///
+/// Returns `None` for a type a boxed hash value is never narrowed to.
+pub(crate) fn checked_hash_value_predicate(value: &PhpType) -> Option<&'static str> {
+    match value {
+        PhpType::Int => Some("is_int"),
+        PhpType::Float => Some("is_float"),
+        PhpType::Bool => Some("is_bool"),
+        PhpType::Str => Some("is_string"),
+        _ => None,
+    }
+}
+
 /// Whether `class_name` can be a userspace stream filter: it or an ancestor is a class
 /// `stream_filter_register()` names, or extends `php_user_filter`. With a registration that names
 /// its class at run time (`registered` is `None`), any class can. The checker and the EIR metadata

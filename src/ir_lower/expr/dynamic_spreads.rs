@@ -448,6 +448,7 @@ fn lower_source(ctx: &mut LoweringContext<'_, '_>, sig: &FunctionSig, state: &Sp
     let lease_slot = initialize_owned_slot(ctx, PhpType::Mixed, &Expr::new(ExprKind::Null, state.span));
     ctx.store_local(&lease_slot, source, PhpType::Mixed, Some(state.span));
     let source = ctx.load_local(&lease_slot, Some(state.span));
+    super::descriptor_unpack::reject_non_iterable_source(ctx, source, state.span);
     let (iterator, iterator_owner, _) = ctx.emit_iter_start(source, false, state.span);
     let key_slot = initialize_owned_slot(
         ctx,

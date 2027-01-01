@@ -631,7 +631,7 @@ fn reject_duplicate_name(
 }
 
 /// Rejects a source PHP cannot unpack, before any iteration state is created.
-fn reject_non_iterable_source(
+pub(super) fn reject_non_iterable_source(
     ctx: &mut LoweringContext<'_, '_>,
     source: LoweredValue,
     span: Span,
@@ -675,7 +675,7 @@ fn reject_non_iterable_source(
         ),
         span,
     );
-    super::enum_argument_guards::throw_message(ctx, "Error", message, span);
+    super::enum_argument_guards::throw_message(ctx, "TypeError", message, span);
     ctx.builder.position_at_end(ok);
 }
 

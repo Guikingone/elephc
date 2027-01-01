@@ -92,6 +92,9 @@ pub(super) fn coerce_to_return_type(
     {
         return coerce_to_callable_return(ctx, value, span);
     }
+    if let Some(value) = narrow_mixed_hash_to_declared_return(ctx, value, span) {
+        return value;
+    }
     if let Some(value) = coerce_container_to_return_type(ctx, value, span) {
         return value;
     }
@@ -626,6 +629,67 @@ pub(super) fn coerce_container_to_return_type(
     }
     let acquired = crate::ir_lower::ownership::acquire_if_refcounted(ctx, value, span);
     coerce_owned_container_to_return_type(ctx, acquired, span)
+}
+
+/// Narrows a returned hash of `mixed` values to a declared scalar value type, checking each value.
+///
+/// `: array<int, int>` may return a hash whose values are boxed: an entry bound by reference, or
+/// the result of `array_diff()`. Callers read the values by the declared type, so a value of
+/// another type throws a `TypeError` here; the runtime conversion then moves every payload out
+/// of its box. Entries bound by reference keep their cell.
+fn narrow_mixed_hash_to_declared_return(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    span: Option<Span>,
+) -> Option<LoweredValue> {
+    use crate::synthetic_class::{e_call, e_new_fq, e_not, e_str, e_var, s_foreach, s_if, s_throw};
+    let return_ty = ctx.return_php_type.clone();
+    let PhpType::AssocArray { value: declared, .. } = &return_ty else {
+        return None;
+    };
+    let predicate = crate::types::checked_hash_value_predicate(declared)?;
+    let PhpType::AssocArray { value: actual, .. } = ctx.builder.value_php_type(value.value) else {
+        return None;
+    };
+    if *actual != PhpType::Mixed {
+        return None;
+    }
+    let boxed = ctx.emit_owned_value(
+        Op::MixedBox,
+        vec![value.value],
+        None,
+        PhpType::Mixed,
+        Op::MixedBox.default_effects(),
+        span,
+    );
+    // The box holds its own reference; a property or static keeps the one it lent.
+    if ctx.value_is_owning_temporary(value) {
+        crate::ir_lower::ownership::release_if_owned(ctx, value, span);
+    }
+    let source = ctx.declare_synthetic_php_local(PhpType::Mixed);
+    ctx.store_local(&source, boxed, PhpType::Mixed, span);
+    let entry = ctx.declare_synthetic_php_local(PhpType::Mixed);
+    let message = format!(
+        "{}(): Return value must be of type {}, array with a value of another type returned",
+        crate::ir_lower::object_boundaries::callable_label(ctx),
+        return_ty,
+    );
+    let check = s_foreach(e_var(&source), None, &entry, vec![s_if(
+        e_not(e_call(predicate, vec![e_var(&entry)])),
+        vec![s_throw(e_new_fq("TypeError", vec![e_str(&message)]))],
+        Vec::new(),
+        None,
+    )]);
+    crate::ir_lower::stmt::lower_stmt(ctx, &check);
+    let checked = ctx.load_local(&source, span);
+    Some(ctx.emit_owned_value(
+        Op::RuntimeCall,
+        vec![checked.value],
+        None,
+        return_ty,
+        effects_lookup::runtime_effects(),
+        span,
+    ))
 }
 
 /// Relabels a concrete array or object as an `iterable` return without converting it.

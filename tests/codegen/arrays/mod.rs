@@ -58,6 +58,7 @@ mod widened_signatures;
 mod write_evaluation_order;
 mod generic_array_contract;
 mod hash_positional_mutators;
+mod keyed_storage;
 mod promoted_list;
 mod promoted_list_operands;
 mod register_convention_regressions;

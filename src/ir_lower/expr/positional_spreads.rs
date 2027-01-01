@@ -102,15 +102,21 @@ pub(super) fn lower_positional_spread_args_with_signature(
     // A hash-typed variable spread ahead of a variadic reads like a gradual source: its string
     // keys name parameters, which an indexed reading would drop (`k(...$hash)` into
     // `k($a, ...$v)` reached codegen with one operand for two parameters).
-    let known_spread_type = indexed_spread_source_type(ctx, inner).or_else(|| {
-        let ExprKind::Variable(name) = &inner.kind else { return None };
-        (sig.variadic.is_some()
-            && regular_param_count > 0
-            && matches!(ctx.local_type(name).codegen_repr(), PhpType::AssocArray { .. }))
-        .then_some(PhpType::Mixed)
-    });
+    // So does a hash any other expression answers, unless its values already have the one scalar
+    // type every parameter the spread fills takes.
     let converts = spread_scalar_element(sig, spread_idx, regular_param_count)
         .is_some_and(|element| proven_scalar_hash(ctx, inner, &element));
+    let known_spread_type = indexed_spread_source_type(ctx, inner).or_else(|| {
+        let source_type = match &inner.kind {
+            ExprKind::Variable(name) => ctx.local_type(name),
+            _ if converts => return None,
+            _ => array_literal_element_type_for_ir(ctx, inner),
+        };
+        (sig.variadic.is_some()
+            && regular_param_count > 0
+            && matches!(source_type.codegen_repr(), PhpType::AssocArray { .. }))
+        .then_some(PhpType::Mixed)
+    });
     if known_spread_type.is_none()
         && !converts
         && !(sig.variadic.is_some() && spread_idx >= regular_param_count)
@@ -192,6 +198,7 @@ pub(super) fn lower_positional_spread_args_with_signature(
     store_value_into_temp(ctx, &temp_name, spread_type, spread, args[spread_idx].span);
     let spread_expr = Expr::new(ExprKind::Variable(temp_name), inner.span);
     let spread_value = lower_expr(ctx, &spread_expr);
+    reject_missing_element_source(ctx, inner, spread_value, args[spread_idx].span);
     // The prefix parameters come before the unpacked ones, so their checks run before the
     // unpacked count is checked, as PHP's parameter-order binding does.
     if (!capture_values || !prefix_object_checks.is_empty()) && spread_idx > 0 {
@@ -234,6 +241,10 @@ pub(super) fn lower_positional_spread_args_with_signature(
     if !capture_values {
         ctx.scalar_guard_deferral = Some((ctx.expression_depth, true));
     }
+    // The class checks of the unpacked values wait with their scalar checks. They belong to this
+    // pass even inside a call that collects its own (named arguments after an unpack): the
+    // operands returned below are already converted, and a second check would unbox them again.
+    super::call_arg_coercion::begin_deferred_object_param_checks(ctx);
     for param_idx in first_spread_param_idx..regular_param_count {
         let element_idx = param_idx - first_spread_param_idx;
         let default = sig.defaults.get(param_idx).and_then(|default| default.as_ref());
@@ -264,7 +275,9 @@ pub(super) fn lower_positional_spread_args_with_signature(
             && element_idx >= required_len
             && default.is_some_and(|default| !super::call_arg_coercion::default_is_inert(default))
         {
-            check_bound_operands_before_default(ctx, sig, &mut operands, args[spread_idx].span);
+            let checks = super::call_arg_coercion::finish_deferred_object_param_checks(ctx);
+            check_bound_operands_before_default(ctx, sig, &mut operands, &checks, args[spread_idx].span);
+            super::call_arg_coercion::begin_deferred_object_param_checks(ctx);
         }
         let expr = if let Some(default) = default {
             if element_idx < required_len {
@@ -297,6 +310,7 @@ pub(super) fn lower_positional_spread_args_with_signature(
         operands.push(lower_arg_with_signature_options(ctx, sig, param_idx, &expr, capture_values));
     }
     ctx.scalar_guard_deferral = previous_deferral;
+    let mut object_checks = super::call_arg_coercion::finish_deferred_object_param_checks(ctx);
 
     if sig.variadic.is_some() {
         // Collecting a typed tail can refuse a value: the regular parameters are bound first, as
@@ -305,7 +319,8 @@ pub(super) fn lower_positional_spread_args_with_signature(
             && !super::variadic_args::variadic_param_is_by_ref(sig)
             && super::variadic_args::variadic_collector(ctx, sig).constrains_elements()
         {
-            check_bound_operands_before_default(ctx, sig, &mut operands, args[spread_idx].span);
+            let checks = std::mem::take(&mut object_checks);
+            check_bound_operands_before_default(ctx, sig, &mut operands, &checks, args[spread_idx].span);
         }
         let tail_offset = regular_param_count.saturating_sub(spread_idx);
         let actual_count = positional_spread_actual_count_expr(
@@ -345,8 +360,50 @@ pub(super) fn lower_positional_spread_args_with_signature(
 
     Some({
         let sources = vec![super::scalar_param_guards::GuardSource::Unrecorded; operands.len()];
-        coerce_operands_to_params_guarded(ctx, sig, operands, Some(&sources), true)
+        super::call_arg_coercion::coerce_operands_to_params_with_checks(
+            ctx, sig, operands, Some(&sources), true, &object_checks,
+        )
     })
+}
+
+/// Refuses the null a typed container read answers for a missing key (`f(...$rows[7])`).
+///
+/// The read keeps the container's own storage, so no tag check stands between that null and the
+/// slot reads, and a callee that requires no argument has no length check either.
+fn reject_missing_element_source(
+    ctx: &mut LoweringContext<'_, '_>,
+    source: &Expr,
+    value: LoweredValue,
+    span: Span,
+) {
+    let mut read = source;
+    while let ExprKind::ErrorSuppress(inner) = &read.kind {
+        read = inner;
+    }
+    if !matches!(read.kind, ExprKind::ArrayAccess { .. })
+        || !matches!(
+            ctx.builder.value_php_type(value.value).codegen_repr(),
+            PhpType::Array(_) | PhpType::AssocArray { .. }
+        )
+    {
+        return;
+    }
+    let null = ctx.emit_value(
+        Op::IsNull,
+        vec![value.value],
+        None,
+        PhpType::Bool,
+        Op::IsNull.default_effects(),
+        Some(span),
+    );
+    super::array_push_spread::require(
+        ctx,
+        null,
+        "TypeError",
+        "Only arrays and Traversables can be unpacked, null given",
+        false,
+        span,
+    );
 }
 
 /// Checks the operands a positional spread call has bound so far, then roots them, before an
@@ -359,10 +416,13 @@ fn check_bound_operands_before_default(
     ctx: &mut LoweringContext<'_, '_>,
     sig: &FunctionSig,
     operands: &mut Vec<ValueId>,
+    object_checks: &[crate::ir_lower::context::DeferredObjectParamCheck],
     span: Span,
 ) {
     let sources = vec![super::scalar_param_guards::GuardSource::Unrecorded; operands.len()];
-    let checked = coerce_operands_to_params_guarded(ctx, sig, std::mem::take(operands), Some(&sources), true);
+    let checked = super::call_arg_coercion::coerce_operands_to_params_with_checks(
+        ctx, sig, std::mem::take(operands), Some(&sources), true, object_checks,
+    );
     *operands = checked;
     for index in 0..operands.len() {
         if sig.ref_params.get(index).copied().unwrap_or(false) {

@@ -117,6 +117,41 @@ impl Checker {
         })
     }
 
+    /// Records a call that may hand string keys of an unpacked array to `name`'s variadic.
+    ///
+    /// php binds such a key as a name, and a name no parameter has is collected with its key
+    /// (`s(...b())` into `function s(int $p, int ...$r)`), whatever position the unpacking has.
+    /// `check_bodies` moves the recorded collectors onto storage that holds keys. A compiler
+    /// supplied function takes no names.
+    fn record_keyed_unpack_into_variadic(&mut self, name: &str, args: &[Expr], env: &TypeEnv) {
+        let declaration = self
+            .function_variant_groups
+            .get(name)
+            .and_then(|variants| variants.first())
+            .map_or(name, String::as_str);
+        let collects_names = self.fn_decls.get(declaration).is_some_and(|decl| {
+            !decl.internal_prelude
+                && !decl.variadic_by_ref
+                && decl.variadic.as_deref().is_some_and(|variadic| variadic != crate::func_args::HIDDEN_ARGS_PARAM)
+        });
+        if !collects_names || self.keyed_unpack_functions.contains(name) {
+            return;
+        }
+        let may_hold_names = args.iter().any(|arg| {
+            let ExprKind::Spread(inner) = &arg.kind else { return false };
+            match self.infer_type(inner, env).map(|ty| ty.codegen_repr()) {
+                Ok(PhpType::AssocArray { key, .. }) => *key != PhpType::Int,
+                Ok(PhpType::Array(element)) => element.codegen_repr() == PhpType::Mixed
+                    && !matches!(inner.kind, ExprKind::ArrayLiteral(_)),
+                Ok(PhpType::Mixed | PhpType::Union(_) | PhpType::Iterable) => true,
+                _ => false,
+            }
+        });
+        if may_hold_names {
+            self.keyed_unpack_functions.insert(name.to_string());
+        }
+    }
+
     /// Resolves a function call by name, normalizes arguments (named, spread),
     /// validates arity and types, applies specialization if needed, and returns
     /// the function's return type.
@@ -309,6 +344,8 @@ impl Checker {
             self.record_by_ref_unpack_outputs(&sig, args, span, caller_env);
             return Ok(result);
         }
+
+        self.record_keyed_unpack_into_variadic(name, args, caller_env);
 
         self.refresh_completed_inferred_callee(name);
         if self.failed_body_rewalk_is_due(name) {

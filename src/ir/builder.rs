@@ -773,7 +773,12 @@ impl<'f> Builder<'f> {
         }
     }
 
-    /// Returns whether a store to `slot` follows instruction `inst_index` in its own block.
+    /// Returns whether a store to `slot` follows instruction `inst_index` in its own block, with
+    /// no read of the slot before it.
+    ///
+    /// A slot read after the release still holds its value: that release balanced the retain of
+    /// its own load (`array_unshift()` re-reads the receiver it is about to convert) and did not
+    /// retire the occupant.
     fn slot_store_follows(
         &self,
         position: &[Option<(usize, usize)>],
@@ -786,12 +791,18 @@ impl<'f> Builder<'f> {
         self.func.blocks[block_index].instructions[offset + 1..]
             .iter()
             .filter_map(|inst| self.func.instructions.get(inst.as_raw() as usize))
-            .any(|inst| {
+            .filter(|inst| inst.immediate == Some(Immediate::LocalSlot(slot)))
+            .find(|inst| {
                 matches!(
                     inst.op,
-                    Op::StoreLocal | Op::StoreStaticLocal | Op::StoreRefCell
-                ) && inst.immediate == Some(Immediate::LocalSlot(slot))
+                    Op::StoreLocal
+                        | Op::StoreStaticLocal
+                        | Op::StoreRefCell
+                        | Op::LoadLocal
+                        | Op::LoadStaticLocal
+                )
             })
+            .is_some_and(|inst| !matches!(inst.op, Op::LoadLocal | Op::LoadStaticLocal))
     }
 
     /// Neutralizes exception guards for provisional local owners that stayed borrowed.

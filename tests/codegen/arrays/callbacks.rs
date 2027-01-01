@@ -2913,8 +2913,9 @@ echo "\n";
     assert_eq!(out, "caught|caught\n");
 }
 
-/// A typed int callback makes `array_map` call the closure and its plain int map helper
-/// directly, with no per-element descriptor invocation.
+/// A typed int callback makes `array_map` hand the closure's own entry point to the plain int
+/// map helper, with no per-element descriptor invocation for packed storage. The descriptor
+/// wrapper serves only the arm taken when the array's storage is a hash at run time.
 #[test]
 fn test_array_map_typed_int_callback_uses_plain_runtime() {
     let source = r#"<?php
@@ -2926,11 +2927,15 @@ echo implode(",", array_map(fn(int $x): int => $x + 1, $a));
     let dir = make_cli_test_dir("elephc_array_map_typed_direct");
     let (user_asm, _runtime_asm, _required_libraries) =
         compile_source_to_asm_with_options(source, &dir, 8_388_608, false, false);
+    let lines: Vec<&str> = user_asm.lines().collect();
+    let call = lines
+        .iter()
+        .position(|line| line.trim_start().ends_with(" __rt_array_map"))
+        .expect("the packed arm calls the plain map helper");
+    let arguments = lines[call.saturating_sub(6)..call].join("\n");
     assert!(
-        user_asm.contains("__rt_array_map")
-            && !user_asm.contains("__rt_callable_invoke_owned_args"),
-        "typed int array_map callbacks should not use the descriptor invoker:\n{}",
-        user_asm
+        arguments.contains("closure") && !arguments.contains("descriptor_callback_wrapper"),
+        "typed int array_map callbacks should not use the descriptor invoker:\n{arguments}",
     );
 }
 
@@ -3114,20 +3119,23 @@ echo $n, '|', array_sum(array_map(fn(int $x): int => $x + 1, $negative)), "\n";
     );
 }
 
-/// Unsupported Stringable coercion keeps explode's diagnostic in the fused count shape.
+/// A Stringable subject is converted by its `__toString()` in the fused count shape, as php does.
 #[test]
-fn test_count_explode_fusion_preserves_diagnostic() {
+fn test_count_explode_fusion_converts_a_stringable_subject() {
     let source = r#"<?php
 class CountExplodeStringable {
     public function __toString(): string { return "a,b"; }
 }
 echo count(explode(",", new CountExplodeStringable()));
 "#;
-    for mode in ["--ir-opt=on", "--ir-opt=off"] {
-        let error = compile_cli_file_with_flags_expect_failure(source, &[mode]);
-        assert!(error.contains("explode string coercion"), "{error}");
-        assert!(!error.contains("substr_count"), "{error}");
-    }
+    let check = || {
+        let out = compile_and_run_with_heap_debug(source);
+        assert!(out.success, "{}", out.stderr);
+        assert_eq!(out.stdout, "2");
+        assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+    };
+    check();
+    without_ir_opt(check);
 }
 
 /// Refusing a mixed subject preserves its single evaluation and generic explode ownership.

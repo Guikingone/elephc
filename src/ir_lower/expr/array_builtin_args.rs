@@ -13,6 +13,7 @@ mod packed_layout;
 
 use packed_layout::*;
 pub(super) use packed_layout::{
+    box_container_local_values,
     int_keyed_hash_receiver_type, plan_key_sort_args, reindex_lowered_splice_receiver,
 };
 /// Boxes an `iterable` operand that reaches an array-only builtin parameter.
@@ -691,6 +692,28 @@ pub(super) fn lower_static_array_push(
     // call performs: `$a = [10]; array_push($a, 1, count($a));` appends `1`, not `2`.
     // Interleaving the two loops was invisible while the arity was pinned at one value.
     let values: Vec<LoweredValue> = args[1..].iter().map(|arg| lower_expr(ctx, arg)).collect();
+    // An argument that captures the receiver by reference boxes the local while it is evaluated,
+    // after which the values append through the `$array[] = $value` statement.
+    if !matches!(ctx.local_type(array_name).codegen_repr(), PhpType::Array(_)) {
+        let staged: Vec<String> = values
+            .into_iter()
+            .map(|value| {
+                let ty = ctx.builder.value_php_type(value.value);
+                let temp = ctx.declare_synthetic_php_local(ty.clone());
+                ctx.store_local(&temp, value, ty, Some(expr.span));
+                temp
+            })
+            .collect();
+        for temp in staged {
+            let append = crate::synthetic_class::s_array_push(
+                array_name,
+                crate::synthetic_class::e_var(&temp),
+            );
+            crate::ir_lower::stmt::lower_stmt(ctx, &append);
+        }
+        let count = crate::synthetic_class::e_call("count", vec![args[0].clone()]);
+        return Some(lower_expr(ctx, &count));
+    }
     for value in values {
         let appended = try_append_indexed_array_local_value(ctx, array_name, value, expr.span);
         debug_assert!(appended, "static array_push receiver stopped being an indexed array");
@@ -1612,6 +1635,7 @@ fn lower_planned_builtin_call_args(
             if int_values {
                 reindex_usort_receiver_after_arguments(ctx, sig, args, &mut operands);
             }
+            packed_layout::box_unshift_hash_values(ctx, sig, args, &mut operands);
             operands
         }
         _ if canonical == "array_walk" => {
@@ -1940,6 +1964,7 @@ fn lower_array_unshift_args(
     args: &[Expr],
 ) -> Vec<crate::ir::ValueId> {
     let mut operands = lower_positional_builtin_args_with_signature(ctx, sig, args);
+    packed_layout::box_unshift_hash_values(ctx, sig, args, &mut operands);
     let Some(sig) = sig else {
         return operands;
     };

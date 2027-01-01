@@ -82,6 +82,7 @@ impl Checker {
             allow_undefined_method_calls: false,
             internal_callback_binding: false,
             param_specialization_seen: HashSet::default(),
+            keyed_unpack_functions: Default::default(),
             constructor_param_sites_seen: HashSet::default(),
             class_children_index: None,
             method_impl_users_index: None,

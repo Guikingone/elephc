@@ -138,7 +138,10 @@ pub(super) fn emit_runtime_builtin_invoker_inline(
 /// The body is keyed by the function's name, since its message names it. Returns `None` when the
 /// program carries no arity helper or the signature has named-only shapes the check cannot cover.
 /// `from_contract` takes the bounds from the builtin's contract: the signature of a prelude
-/// wrapper also lists its hidden argument collector, which is no argument php counts.
+/// wrapper also lists its hidden argument collector, which is no argument php counts. Such a
+/// wrapper is a compiled PHP function, so its string result carries the return-ownership marker:
+/// `$f = 'implode'; $f(...)` copied the owned string into the result box and never freed it when
+/// only the static proof (`function_returns_owned_string`) was consulted.
 pub(super) fn emit_internal_arity_invoker(
     ctx: &mut FunctionContext<'_>,
     name: &str,
@@ -174,10 +177,10 @@ pub(super) fn emit_internal_arity_invoker(
     // The name rides in a marker "capture" so the per-worker cache tells two builtins of the same
     // signature apart; the invoker itself captures nothing.
     let marker = [(format!("internal:{name}"), PhpType::Void, false)];
-    if let Some(label) = ctx.shared.runtime_callable_invoker(sig, &marker, owns_string_return, false, &defaults, 0, None) {
+    if let Some(label) = ctx.shared.runtime_callable_invoker(sig, &marker, owns_string_return, from_contract, &defaults, 0, None) {
         return Some(label);
     }
-    let key = format!("callable_invoker:internal:{name}:{:?}:{owns_string_return}:{:?}", sig, defaults);
+    let key = format!("callable_invoker:internal:{name}:{:?}:{owns_string_return}:{from_contract}:{:?}", sig, defaults);
     let label = ctx.keyed_global_label(&key, "callable_invoker");
     let invoker = super::super::runtime_callable_invoker::RuntimeCallableInvoker {
         internal_arity: Some(super::super::runtime_callable_invoker::InternalArity {
@@ -192,7 +195,7 @@ pub(super) fn emit_internal_arity_invoker(
         mbstring_operation: None,
         mbstring_variable_ref_warnings: false,
         owns_string_return,
-        php_return_status: false,
+        php_return_status: from_contract,
         defaults: &defaults,
         scalar_guards: None,
         type_guards: &[],
@@ -206,7 +209,7 @@ pub(super) fn emit_internal_arity_invoker(
         );
     });
     ctx.emitter.end_out_of_line(scope);
-    ctx.shared.cache_runtime_callable_invoker(sig, &marker, owns_string_return, false, &defaults, 0, None, &label);
+    ctx.shared.cache_runtime_callable_invoker(sig, &marker, owns_string_return, from_contract, &defaults, 0, None, &label);
     Some(label)
 }
 

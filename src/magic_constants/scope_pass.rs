@@ -156,12 +156,11 @@ impl ScopePass {
     /// message is formatted with `%s`, so it stops at the NUL. `m` in `new class { ... }` is
     /// therefore `class@anonymous`, and a closure inside it `{closure:class@anonymous`.
     fn deprecation_owner_name(&self) -> String {
-        let name = self.method_name();
-        let full = self.scope.class.as_ref().and_then(|class| self.scope.anonymous_class_names.get(class));
-        match full {
-            Some(full) => name.replacen(full, crate::types::displayed_class_name(full), 1),
-            None => name,
+        let mut name = self.method_name();
+        if let Some(end) = name.find('\0') {
+            name.truncate(end);
         }
+        name
     }
 
     /// Resolves a class name written in this file the way php-src names it at compile time:

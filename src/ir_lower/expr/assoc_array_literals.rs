@@ -86,6 +86,7 @@ pub(super) fn lower_assoc_array_literal_as(
             }
             _ => value_operand,
         };
+        let value_operand = unbox_literal_object(ctx, value_operand, &hash_ty, value.span);
         let value = root_array_literal_item(ctx, value_operand, value.span, &mut roots);
         let hash = load_published_container(ctx, owner, hash_ty.clone(), expr.span);
         // A marker entry is stored as the reference itself; every other value replaces whatever
@@ -147,6 +148,7 @@ fn lower_assoc_array_literal_direct(
             }
             _ => value,
         };
+        let value = unbox_literal_object(ctx, value, &hash_ty, value_span);
         ctx.emit_void(
             Op::HashSet,
             vec![hash.value, key.value, value.value],
@@ -158,6 +160,29 @@ fn lower_assoc_array_literal_direct(
         release_key_after_hash_insert(ctx, key, expr.span);
     }
     hash
+}
+
+/// Unboxes a literal's value when the literal holds objects of one class or interface.
+///
+/// A call on a receiver of no single class (`['a' => $block->component()]` over a `foreach`
+/// element) is typed by the return type every declaring class shares, while its run-time
+/// dispatch answers a boxed value.
+fn unbox_literal_object(
+    ctx: &mut LoweringContext<'_, '_>,
+    value: LoweredValue,
+    hash_ty: &PhpType,
+    span: crate::span::Span,
+) -> LoweredValue {
+    match hash_ty {
+        PhpType::AssocArray { value: storage, .. }
+            if matches!(storage.codegen_repr(), PhpType::Object(_)) =>
+        {
+            crate::ir_lower::gradual_coercions::coerce_gradual_value_to_boundary(
+                ctx, value, storage, Some(span),
+            )
+        }
+        _ => value,
+    }
 }
 
 /// Releases an owned string a `HashSet` has just stored.

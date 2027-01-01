@@ -11,14 +11,14 @@
 //!   cells inline, and every exit is a tail jump, so no stack frame is built.
 //! - Empty containers and non-array Mixed payloads box `null` (tag 8), never `false`:
 //!   that is the one difference from `current()`/`reset()`/`end()`.
-//! - Boxing is delegated to the same audited ownership paths as `current()`: indexed
-//!   storage tail calls `__rt_array_get_mixed_key` (which understands every indexed
-//!   `value_type`), hash storage tail calls `__rt_mixed_from_value` (which retains
-//!   containers and persists strings). The returned cell is therefore independently owned.
+//! - Boxing is delegated to the audited keyed read: both storages tail call
+//!   `__rt_array_get_mixed_key` with the edge entry's key. It understands every stored value
+//!   form (raw, boxed, reference cell) and returns an independently owned cell, never a box
+//!   around an entry's box.
 //! - Hashes read the header's insertion-order head (`[+24]`) or tail (`[+32]`) slot and
 //!   address the entry through `hash_layout::emit_entry_address` (entries live in separate
-//!   storage), so both selectors are `O(1)`; a PHP reference entry (tag 11) is
-//!   dereferenced so the caller receives the value, not the reference cell.
+//!   storage), so both selectors are a selection and one lookup;
+//!   a PHP reference entry answers its value, not the reference cell.
 
 use crate::codegen_support::emit::Emitter;
 use crate::codegen_support::platform::Arch;
@@ -59,14 +59,11 @@ pub fn emit_array_edge_value(emitter: &mut Emitter) {
     emitter.instruction("cmn x9, #1");                                          // is the selected slot empty (index == -1)?
     emitter.instruction("b.eq __rt_aedge_val_null");                            // an inconsistent empty chain has no edge value
     hash_layout::emit_entry_address(emitter, "x10", "x0", "x9");
-    emitter.instruction("ldr x9, [x10, #24]");                                  // x9 = value_lo from the hash entry
-    emitter.instruction("ldr x13, [x10, #32]");                                 // x13 = value_hi from the hash entry
-    emitter.instruction("ldr x14, [x10, #40]");                                 // x14 = value_tag from the hash entry
-    emitter.instruction("mov x0, x14");                                         // value_tag = the entry's runtime tag
-    emitter.instruction("mov x1, x9");                                          // value_lo = the entry's low payload word
-    emitter.instruction("mov x2, x13");                                         // value_hi = the entry's high payload word
-    super::hash_entry_reference::emit_inline_entry_deref(emitter, "__rt_aedge_val_deref_done", "x0", "x1", "x2");
-    emitter.instruction("b __rt_mixed_from_value");                             // retain/persist the payload and return the box
+    // The keyed read answers the entry's own value: it copies a boxed entry instead of boxing its
+    // box (which `count()` took for a non-container) and reads through reference cells.
+    emitter.instruction("ldp x1, x2, [x10, #8]");                               // the entry's key words, an integer key marked by -1
+    emitter.instruction("mov x3, #0");                                          // never warn: the key is present
+    emitter.instruction("b __rt_array_get_mixed_key");                          // share the ordinary hash read path and return its box
     emitter.label("__rt_aedge_val_null");
     emitter.instruction("mov x0, #8");                                          // value_tag = 8 (null)
     emitter.instruction("mov x1, #0");                                          // canonical null has no low payload word
@@ -105,13 +102,11 @@ fn emit_array_edge_value_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("cmp rax, -1");                                         // is the selected slot empty (index == -1)?
     emitter.instruction("je __rt_aedge_val_null");                              // an inconsistent empty chain has no edge value
     hash_layout::emit_entry_address(emitter, "r10", "rdi", "rax");
-    emitter.instruction("mov r8, QWORD PTR [r10 + 24]");                        // r8 = value_lo from the hash entry
-    emitter.instruction("mov r9, QWORD PTR [r10 + 32]");                        // r9 = value_hi from the hash entry
-    emitter.instruction("mov rax, QWORD PTR [r10 + 40]");                       // rax = value_tag from the hash entry
-    emitter.instruction("mov rdi, r8");                                         // value_lo = the entry's low payload word
-    emitter.instruction("mov rsi, r9");                                         // value_hi = the entry's high payload word
-    super::hash_entry_reference::emit_inline_entry_deref(emitter, "__rt_aedge_val_deref_done", "rax", "rdi", "rsi");
-    emitter.instruction("jmp __rt_mixed_from_value");                           // retain/persist the payload and return the box
+    // As on AArch64: the keyed read answers the entry's own value.
+    emitter.instruction("mov rsi, QWORD PTR [r10 + 8]");                        // the entry's low key word
+    emitter.instruction("mov rdx, QWORD PTR [r10 + 16]");                       // the entry's high key word, -1 for an integer key
+    emitter.instruction("xor ecx, ecx");                                        // never warn: the key is present
+    emitter.instruction("jmp __rt_array_get_mixed_key");                        // share the ordinary hash read path and return its box
     emitter.label("__rt_aedge_val_null");
     emitter.instruction("xor edi, edi");                                        // canonical null has no low payload word
     emitter.instruction("xor esi, esi");                                        // value_hi unused

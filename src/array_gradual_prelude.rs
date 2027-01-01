@@ -616,12 +616,35 @@ fn decl_fn_elephc_array_pad_gradual(byref: bool) -> Stmt {
     } else {
         Vec::new()
     };
+    // A packed list padded with a value of its own kind is one typed native copy, as in
+    // `crate::array_pad_prelude`, tried before the argument check, whose boxed texts cost more
+    // than the copy; null leaves the array to what follows. An older profile's limit comes first.
+    let packed_copy = if byref || !length_limit.is_empty() {
+        Vec::new()
+    } else {
+        vec![s_if(
+            e_binop(e_call("is_array", vec![e_var("array")]), BinOp::And, e_call("is_int", vec![e_var("length")])),
+            vec![
+                s_assign("packed", e_call("__elephc_array_pad_packed", vec![
+                    e_var("array"), e_cast(CastType::Int, e_var("length")), e_var("value"),
+                ])),
+                s_if(
+                    e_not(e_call("is_null", vec![e_var("packed")])),
+                    vec![s_return(e_var("packed"))],
+                    vec![],
+                    None,
+                ),
+            ],
+            vec![],
+            None,
+        )]
+    };
     function(if byref { ARRAY_PAD_REFS_NAME } else { ARRAY_PAD_NAME })
         .param_untyped("array")
         .param_untyped("length")
         .param_untyped("value")
         .returns(t_array())
-        .body(vec![
+        .body(packed_copy.into_iter().chain([
             s_expr(e_call("__elephc_require_array", vec![e_var("array"), e_str("array_pad"), e_int(1), e_str("array")])),
             s_dispatch_unless(byref, "array", ARRAY_PAD_REFS_NAME, &["array", "length", "value"]),
             s_assign("size", e_call("count", vec![e_var("array")])),
@@ -634,8 +657,7 @@ fn decl_fn_elephc_array_pad_gradual(byref: bool) -> Stmt {
                 vec![],
                 None,
             ),
-        ]
-        .into_iter()
+        ])
         .chain(length_limit)
         .chain([
             s_assign("result", e_array(vec![])),

@@ -773,6 +773,15 @@ impl Checker {
         if expected_repr == actual_repr || matches!(**actual_elem, PhpType::Never) {
             return Ok(());
         }
+        // A hash of `mixed` values (an entry bound by reference, a builtin's boxed result) narrows
+        // to a declared scalar value type at the return: lowering checks every value there and
+        // throws a `TypeError` for one of another type. Each entry carries its runtime tag.
+        if matches!(expected, PhpType::AssocArray { .. })
+            && **actual_elem == PhpType::Mixed
+            && crate::types::checked_hash_value_predicate(expected_elem).is_some()
+        {
+            return Ok(());
+        }
         // A `null` element of a pointer array is the null pointer word, so `return [null]` from
         // `: array<ptr<T>|null>` shares the declared pointer storage.
         if matches!(expected_repr, PhpType::Pointer(_))

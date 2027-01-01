@@ -5591,15 +5591,28 @@ fn test_a_startup_declared_child_does_not_ask_loaders_for_its_parent() {
 /// A preload that compiles a child before its parent declares both, without any loader.
 #[test]
 fn test_a_preload_declares_a_child_compiled_before_its_parent() {
-    let dir = make_test_dir("a_preload_declares_a_child_compiled_before_its_parent");
-    let preload_script = "<?php\nopcache_compile_file(__DIR__ . '/vendor/lib/Link.php');\nopcache_compile_file(__DIR__ . '/vendor/lib/Stub.php');\n";
+    assert_preload_declares_both("a_preload_declares_a_child_compiled_before_its_parent", "Link", "Stub");
+}
+
+/// The other order declares both as well.
+#[test]
+fn test_a_preload_declares_a_child_compiled_after_its_parent() {
+    assert_preload_declares_both("a_preload_declares_a_child_compiled_after_its_parent", "Stub", "Link");
+}
+
+/// Preloads the two `Lib` files in the given order and checks both classes exist at startup.
+fn assert_preload_declares_both(name: &str, first: &str, second: &str) {
+    let dir = make_test_dir(name);
+    let preload_script = format!(
+        "<?php\nopcache_compile_file(__DIR__ . '/vendor/lib/{first}.php');\nopcache_compile_file(__DIR__ . '/vendor/lib/{second}.php');\n"
+    );
     let main = r#"<?php
 echo "start\n";
 var_dump(class_exists('Lib\\Link', false), class_exists('Lib\\Stub', false));
 require __DIR__ . '/autoload.php';
 echo (new Lib\Link())->hi(), "\n";
 "#;
-    for (path, body) in EAGER_CHILD_FILES.iter().copied().chain([("pre.php", preload_script), ("main.php", main)]) {
+    for (path, body) in EAGER_CHILD_FILES.iter().copied().chain([("pre.php", preload_script.as_str()), ("main.php", main)]) {
         let path = dir.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, body).unwrap();

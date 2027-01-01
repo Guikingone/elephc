@@ -673,8 +673,13 @@ fn lower_unpacked_named_variadic_args(
     args: &[Expr],
 ) -> Option<Vec<crate::ir::ValueId>> {
     use super::indexed_array_literals::SpreadItem;
+    // A literal that unpacks another source (`...[...$list, 4]`) is as unknown as that source.
     let runtime_source = args.iter().any(|arg| matches!(&arg.kind, ExprKind::Spread(inner)
-        if !matches!(inner.kind, ExprKind::ArrayLiteral(_) | ExprKind::ArrayLiteralAssoc(_))));
+        if match &inner.kind {
+            ExprKind::ArrayLiteral(items) => items.iter().any(super::is_spread_arg),
+            ExprKind::ArrayLiteralAssoc(_) => false,
+            _ => true,
+        }));
     if !runtime_source
         || !args.iter().any(|arg| match &arg.kind {
             ExprKind::NamedArg { .. } => true,
@@ -715,6 +720,13 @@ fn lower_unpacked_named_variadic_args(
     let mut unbound = sig.clone();
     unbound.variadic = None;
     let collected = super::variadic_args::lower_unpack_walk_variadic_tail(ctx, &unbound, entries, span);
+    // Boxed, each value read for a regular parameter is as unproven as a `mixed` argument, so a
+    // class-like parameter checks it and names itself in the `TypeError`.
+    let collected = if crate::types::call_args::regular_param_count(sig) == 0 {
+        collected
+    } else {
+        ctx.box_value_as_mixed(collected, PhpType::Mixed, Some(span))
+    };
     let collected = root_evaluated_call_argument(ctx, collected, span);
     let collected_type = ctx.builder.value_php_type(collected.value);
     let temp = ctx.declare_hidden_temp(collected_type.clone());

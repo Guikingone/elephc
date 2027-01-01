@@ -284,6 +284,9 @@ pub(crate) struct Checker {
     /// widen the parameter to `Mixed` (so e.g. a parameter called with both an int
     /// and a string is `Mixed`, not collapsed to one type).
     pub param_specialization_seen: HashSet<(String, usize)>,
+    /// Functions whose variadic a call may fill from an unpacked array with string keys: those
+    /// keys reach the variadic as names, so its storage must be able to hold them.
+    pub keyed_unpack_functions: std::collections::BTreeSet<String>,
     /// Constructor parameters (class, index) a `new` site has already typed. The first site
     /// replaces the seed, later ones join; see `propagate_constructor_arg_type`.
     pub constructor_param_sites_seen: HashSet<(String, usize)>,

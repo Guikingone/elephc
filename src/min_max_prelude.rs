@@ -44,6 +44,32 @@ fn decl_fn_min_max_mixed() -> Stmt {
         s_if(
             e_var("spread"),
             vec![
+                // What is not an array is a Traversable, whose values are the arguments, or is
+                // refused as any call refuses it.
+                s_if(
+                    e_not(e_call("is_array", vec![e_var("value")])),
+                    vec![
+                        s_if(
+                            e_not(e_call("is_iterable", vec![e_var("value")])),
+                            vec![s_throw(e_new(
+                                "TypeError",
+                                vec![e_concat_all(vec![
+                                    e_str("Only arrays and Traversables can be unpacked, "),
+                                    e_call("get_debug_type", vec![e_var("value")]),
+                                    e_str(" given"),
+                                ])],
+                            ))],
+                            vec![],
+                            None,
+                        ),
+                        s_assign(
+                            "value",
+                            e_call("iterator_to_array", vec![e_var("value"), e_bool(false)]),
+                        ),
+                    ],
+                    vec![],
+                    None,
+                ),
                 s_if(
                     e_binop(e_call("count", vec![e_var("value")]), BinOp::StrictEq, e_int(0)),
                     vec![s_throw(e_new(

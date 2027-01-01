@@ -322,11 +322,9 @@ try { echo cleanup($a), "\n"; } catch (TypeError $e) { echo $e->getMessage(), "\
     assert_eq!(out, "caught\nfinally|narrow(): Return value must be of type ?T, ArrayObject returned\n");
 }
 
-/// A `Closure` cannot live in elephc's raw `object` storage, so a bare `object` return or
-/// parameter rejects it with the boundary `TypeError` (PHP accepts it), as the `object`
-/// property store already does; boxed `?object` storage keeps it.
+/// A `Closure` is an object: a bare `object` return or parameter accepts it, as `?object` does.
 #[test]
-fn test_closure_is_rejected_at_raw_object_boundaries() {
+fn test_closure_is_accepted_at_object_boundaries() {
     let out = compile_and_run(
         r#"<?php
 function asObject(mixed $m): object { return $m; }
@@ -344,11 +342,11 @@ try { echo take($m), "\n"; } catch (TypeError $e) { echo msg($e), "\n"; }
 echo get_class(asObject(new ArrayObject([]))), "\n";
 "#,
     );
-    assert_eq!(out, r#"asObject(): Return value must be of type object, Closure returned
+    assert_eq!(out, r#"accepted
 bool(true)
-take(): Argument #1 ($o) must be of type object, Closure given
-take(): Argument #1 ($o) must be of type object, Closure given
-take(): Argument #1 ($o) must be of type object, Closure given
+Closure
+Closure
+Closure
 ArrayObject
 "#);
 }
@@ -554,6 +552,83 @@ echo take(...$args, t: getMixed(new T())), "\n";
 "#,
     );
     assert_eq!(out, "take(): Argument #1 ($t) must be of type ?T, int given\nT\n");
+}
+
+/// The same call with a parameter stored as a raw object: the unpacked value is checked and unboxed
+/// by the unpack pass alone, not again with the named arguments around it.
+#[test]
+fn test_named_class_argument_after_dynamic_spread_is_checked_once() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class T {} function take(T $t, mixed ...$rest): string { return $t === null ? "null" : get_class($t);
+} function getMixed(mixed $v): mixed { return $v;
+} $args = ['x' => 1];
+try { echo take(...$args, t: getMixed(42)), "\n";
+} catch (TypeError $e) { echo explode(", called", $e->getMessage())[0];
+unset($e);
+}
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "take(): Argument #1 ($t) must be of type T, int given");
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
+}
+
+/// Names supplied before and after the unpacked ones bind class, scalar and collected parameters,
+/// and a refused scalar names its parameter.
+#[test]
+fn test_named_arguments_after_dynamic_spread_bind_class_and_scalar_parameters() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class T {} function f(T $t, int $n, string ...$r) { return get_class($t) . json_encode([$n, $r]);
+} $args = ["n" => 5, "q" => "w"];
+echo f(...$args, t: new T, z: "k"), "\n";
+$args = ["t" => new T];
+try { echo f(...$args, n: "abc");
+} catch (TypeError $e) { echo explode(", called", $e->getMessage())[0];
+unset($e);
+}
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "T[5,{\"q\":\"w\",\"z\":\"k\"}]\nf(): Argument #2 ($n) must be of type int, string given");
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
+}
+
+/// An unpacked source of run-time keys followed by a name checks the class parameter before the
+/// scalar after it.
+#[test]
+fn test_spread_with_named_tail_checks_class_parameters_first() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class T {} function f(T $t, int $n = 5, mixed ...$r) { return $n . get_class($t) . count($r);
+} function g($a): array { return $a;
+} foreach ([["n" => "abc", "t" => 3], [new T, 2, 3], ["t" => new T], [4, "x"]] as $a) { try { echo f(...g($a), z: 1), "\n";
+} catch (TypeError $e) { echo explode(", called", $e->getMessage())[0], "\n";
+} } unset($a, $e);
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "f(): Argument #1 ($t) must be of type T, int given\n2T2\n5T1\nf(): Argument #1 ($t) must be of type T, int given\n");
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
+}
+
+/// A literal that itself unpacks a list (`...[...$list, 4]`) before a named argument supplies its
+/// plain values too.
+#[test]
+fn test_literal_unpacking_a_list_before_a_named_argument() {
+    let out = compile_and_run_with_heap_debug(
+        r#"<?php
+class T {} function take(?T $t, mixed ...$rest): string { return $t === null ? "null" : get_class($t);
+} function getMixed(mixed $v): mixed { return $v;
+} $args = [new T];
+echo take(...$args, x: getMixed(42)), "\n";
+echo take(...[...$args, 4], x: getMixed(42)), "\n";
+"#,
+    );
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "T\nT\n");
+    assert!(out.stderr.contains("leak summary: clean"), "{}", out.stderr);
 }
 
 /// PHP checks every parameter in declaration order once all arguments were evaluated, so a

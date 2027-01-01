@@ -1703,6 +1703,9 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     );
     decl_trace("after conditional-classes", &ast);
 
+    // The files the preload script hands to `opcache_compile_file()` are declared by that call.
+    let ast = crate::autoload::preload_compiled::declare_compiled_files(ast, &preload_class_files);
+
     // Every activation event is in place: declare each startup class's parents before it.
     let ast = if crate::backend_gap_prelude::program_guards_class_use(&crate::ast_usage::collect(&ast)) {
         crate::autoload::parents_first::declare_parents_first(ast, &declaration_source_files.autoloaded_class_likes)
