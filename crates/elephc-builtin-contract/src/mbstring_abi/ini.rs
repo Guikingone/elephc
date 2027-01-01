@@ -11,6 +11,7 @@
 use std::ffi::c_void;
 pub mod catalog;
 pub mod core;
+pub mod registered;
 use super::invoke::MbDiagnosticV1;
 
 /// Reads a raw directive from one coerced string argument, returning an owned INI string or false.

@@ -9,7 +9,7 @@
 //! - Query callbacks read the same mutations returned by the Core INI ABI.
 
 use std::ffi::c_void;
-use elephc_builtin_contract::mbstring_abi::{*, ini::*, coercion::MbHostStringV1, invoke::{MbQueryConfigV1, QUERY_CONFIG_ENTRY, QUERY_CONFIG_FIELD, QUERY_CONFIG_DIAGNOSTIC}};
+use elephc_builtin_contract::mbstring_abi::{*, array::{Key, Value}, ini::{*, core::DIRECTIVES}, coercion::MbHostStringV1, invoke::{MbQueryConfigV1, QUERY_CONFIG_ENTRY, QUERY_CONFIG_FIELD, QUERY_CONFIG_DIAGNOSTIC}};
 use elephc_mbstring::{abi::*, state::{CoreIni, IniString}};
 
 #[path = "support/mime_provider.rs"]
@@ -77,11 +77,17 @@ fn core_ini_array_and_scalar_identity_contracts() {
     let raw = IniString::fresh(b"0");
     state.set(b"display_errors", raw.clone()).unwrap();
     assert!(!state.get(b"display_errors").unwrap().same_identity(&raw));
-    let (_, plain) = state.all(false);
-    assert!(plain.iter().find(|(array, entry, _)| *array == 0 && *entry == 1).unwrap().2.same_identity(&raw));
-    let (_, details) = state.all(true);
-    assert!(details.iter().find(|(array, entry, _)| *array == 2 && *entry == 1).unwrap().2.same_identity(&raw));
-    let original = details.iter().find(|(array, entry, _)| *array == 2 && *entry == 0).unwrap().2.clone();
+    // The position of `display_errors` in the listing, and its details array.
+    let (graph, _) = state.all(true, None);
+    let (row, detail) = graph.arrays()[0].iter().enumerate().find_map(|(row, (key, value))| match (key, value) {
+        (Key::String(name), Value::Array(detail)) if name == b"display_errors" => Some((row, *detail)),
+        _ => None,
+    }).unwrap();
+    let (_, plain) = state.all(false, None);
+    assert!(plain.iter().find(|(array, entry, _)| *array == 0 && *entry == row).unwrap().2.same_identity(&raw));
+    let (_, details) = state.all(true, None);
+    assert!(details.iter().find(|(array, entry, _)| *array == detail && *entry == 1).unwrap().2.same_identity(&raw));
+    let original = details.iter().find(|(array, entry, _)| *array == detail && *entry == 0).unwrap().2.clone();
     state.reset();
     assert!(state.get(b"display_errors").unwrap().same_identity(&original));
     assert_eq!(&*raw, b"0");
@@ -138,12 +144,12 @@ fn core_ini_abi_and_query_provider_share_request_state() {
     let mut all = call(INI_GET_ALL, &[MbArgV1::boolean(true)]);
     let bytes = unsafe { std::slice::from_raw_parts(all.bytes, all.len as usize) };
     let (graph, owners) = decode_ini_array(bytes, all.value as u64).unwrap();
-    // Thirteen Core directives: php's six (including `filter.default`/`filter.default_flags`),
-    // `open_basedir`, `output_buffering`, the three `pcre.*` limits, `precision` and
-    // `serialize_precision`; two owned strings (name
-    // and value) per entry.
-    assert_eq!(graph.arrays()[0].len(), 14);
-    assert_eq!(owners.len(), 28);
+    // The parsed Core directives and the ones of the modules every binary has, each with the owned
+    // strings of its global and local values unless they are null.
+    let listed = DIRECTIVES.len() + registered::DIRECTIVES.iter().filter(|row| registered::visible(row, u32::MAX - 1, "")).count();
+    assert_eq!(graph.arrays()[0].len(), listed);
+    let strings = graph.arrays()[1..].iter().flatten().filter(|(_, value)| matches!(value, Value::String(_))).count();
+    assert_eq!(owners.len(), strings);
     unsafe { elephc_mbstring_release_v1(&mut all); }
     std::thread::spawn(|| assert_eq!(query(QUERY_CONFIG_ENTRY), (b";&".to_vec(), 2, 1, 0))).join().unwrap();
     assert_eq!(query(QUERY_CONFIG_FIELD).3, 1);

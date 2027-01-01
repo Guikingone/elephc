@@ -1425,6 +1425,9 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     } else {
         ast
     };
+    let ast = crate::phpinfo_prelude::inject_if_used(
+        ast, target.as_str(), php_version, &ini_overrides, web, &mut prelude_inventory,
+    );
     let ast = crate::throwable_string_prelude::inject(ast, &mut prelude_inventory);
     // `ErrorException` is what a user error handler throws for a warning; Symfony's
     // `ErrorHandler` does it for every warning it is configured to throw on, from a class the

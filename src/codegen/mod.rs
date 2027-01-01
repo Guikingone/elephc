@@ -718,7 +718,10 @@ fn finalize_user_asm(
     let module = slot.get();
     let target = module.target;
     let eval_bridge = module.required_runtime_features.eval_bridge;
-    mbstring_configuration::emit(module, &mut emitter, &mut data);
+    if module.mbstring_startup.is_some() {
+        let extensions = lower_inst::builtins::loaded_extensions(module, shared.module_callable_index(module));
+        mbstring_configuration::emit(module, &extensions, &mut emitter, &mut data);
+    }
     let emit_eval_reflection_metadata =
         eval_bridge || module.required_runtime_features.eval_scope;
     if eval_bridge {

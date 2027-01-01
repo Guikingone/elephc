@@ -1173,7 +1173,8 @@ fn ir_backend_handles_scalar_builtins() {
         (
             "ord_chr_strings",
             "<?php echo ord('A'); echo ':'; echo ord(''); echo ':'; echo chr(65);",
-            "65:0:A",
+            // php 8.5 reports the empty-string deprecation on stdout between the two writes.
+            "65:\nDeprecated: ord(): Providing an empty string is deprecated\n0:A",
         ),
         (
             "escape_and_hex_strings",
@@ -6060,10 +6061,11 @@ echo "unreachable";
         &[],
     );
     assert!(!run.status.success(), "false stream handle unexpectedly succeeded");
-    let stderr = String::from_utf8(run.stderr).expect("stream TypeError should be utf8");
+    // php's default `display_errors` writes the uncaught error to stdout.
+    let stdout = String::from_utf8(run.stdout).expect("stream TypeError should be utf8");
     assert!(
-        stderr.contains("TypeError: fread()") && stderr.contains("resource"),
-        "expected fread TypeError, got stderr={stderr}"
+        stdout.contains("TypeError: fread()") && stdout.contains("resource"),
+        "expected fread TypeError, got stdout={stdout}"
     );
 }
 
@@ -6252,10 +6254,11 @@ echo "unreachable";
         !run.status.success(),
         "false ftruncate handle unexpectedly succeeded"
     );
-    let stderr = String::from_utf8(run.stderr).expect("ftruncate TypeError should be utf8");
+    // php's default `display_errors` writes the uncaught error to stdout.
+    let stdout = String::from_utf8(run.stdout).expect("ftruncate TypeError should be utf8");
     assert!(
-        stderr.contains("TypeError: ftruncate()") && stderr.contains("resource"),
-        "expected ftruncate TypeError, got stderr={stderr}"
+        stdout.contains("TypeError: ftruncate()") && stdout.contains("resource"),
+        "expected ftruncate TypeError, got stdout={stdout}"
     );
 }
 
@@ -6387,10 +6390,11 @@ echo "unreachable";
         &[],
     );
     assert!(!run.status.success(), "false fstat handle unexpectedly succeeded");
-    let stderr = String::from_utf8(run.stderr).expect("fstat TypeError should be utf8");
+    // php's default `display_errors` writes the uncaught error to stdout.
+    let stdout = String::from_utf8(run.stdout).expect("fstat TypeError should be utf8");
     assert!(
-        stderr.contains("TypeError: fstat()") && stderr.contains("resource"),
-        "expected fstat TypeError, got stderr={stderr}"
+        stdout.contains("TypeError: fstat()") && stdout.contains("resource"),
+        "expected fstat TypeError, got stdout={stdout}"
     );
 }
 

@@ -309,6 +309,10 @@ pub(super) fn emit_and_link(inputs: BackendInputs<'_>) {
             linked_extensions.push(surface.clone());
         }
     }
+    if let Some(startup) = ir_module.mbstring_startup.as_mut() {
+        let version = crate::codegen_support::compile_php_version().version_id();
+        crate::mbstring_startup::add_build_facts(startup, version, web);
+    }
     codegen::set_linked_extensions(linked_extensions);
 
     let mut native_requirements: Vec<NativeRequirement> = runtime_link_requirements

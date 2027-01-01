@@ -272,12 +272,14 @@ fn test_core_symbols_property_override() {
     check_source("<?php interface PropertyContract { public int $value { get; } } class ChildProperty implements PropertyContract { #[Override] public int $value = 1; }").unwrap();
 }
 
-/// New Core constructors retain normal argument-count and type diagnostics.
+/// New Core constructors retain argument-count and type diagnostics. `new Attribute([])` compiles:
+/// php throws `TypeError: Attribute::__construct(): Argument #1 ($flags) must be of type int,
+/// array given` when the line runs, as the compiled program does.
 #[test]
 fn test_core_symbols_constructor_diagnostics() {
     expect_error("<?php new SensitiveParameterValue();", "argument");
     expect_error("<?php WeakReference::create(7);", "object");
-    expect_error("<?php new Attribute([]);", "int");
+    expect_php_accepts("<?php new Attribute([]);", "int");
 }
 
 /// php's compile-time fatal: `$GLOBALS[] = v` has no append form.

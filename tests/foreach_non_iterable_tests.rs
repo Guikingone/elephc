@@ -168,10 +168,11 @@ fn assert_skipped_with_warning(bin: &Path, type_name: &str) {
     );
 }
 
+/// The warning as php writes it, with the newline it puts before every diagnostic.
 fn expected_warning(bin: &Path, type_name: &str, line: usize) -> String {
     let source = fs::canonicalize(bin.with_extension("php")).expect("canonical probe path");
     format!(
-        "{WARNING_PREFIX}{type_name} given in {} on line {line}\n",
+        "\n{WARNING_PREFIX}{type_name} given in {} on line {line}\n",
         source.display()
     )
 }

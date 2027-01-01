@@ -291,6 +291,9 @@ fn serve_inner<const APPLICATION: bool>(source: ListenSource, handler: extern "C
                 let connection = http1::Builder::new()
                     .timer(TokioTimer::new())
                     .header_read_timeout(Duration::from_secs(30))
+                    // A client may shut its sending side down once the request is out: it is
+                    // still reading, and php answers it.
+                    .half_close(true)
                     .serve_connection(io, static_files::front(static_connection, service_fn(move |req: Request<hyper::body::Incoming>| {
                         let request_recycle = request_recycle.clone();
                         let served_request = served_request.clone();

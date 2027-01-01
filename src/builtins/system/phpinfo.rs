@@ -6,13 +6,8 @@
 //!   `crate::builtins::registry`.
 //!
 //! Key details:
-//! - elephc binaries have no runtime extension registry, so `phpinfo()` renders the
-//!   compile-time module set. The fileinfo row is always present because the compiler
-//!   ships the extension surface on every supported target.
-//! - The `$flags` argument is accepted and evaluated. `INFO_MODULES` selects the compact
-//!   module table, zero prints only the page header, and every other value emits the complete
-//!   compile-time table (what the fileinfo compatibility corpus needs).
-//! - A web program prints the report as an HTML page, as php does under a web SAPI.
+//! - The page is printed by the injected `crate::phpinfo_prelude` functions, which read the
+//!   configuration, environment and variables when the call runs; the lowering only calls them.
 
 use crate::builtins::semantics::{
     BuiltinCallablePolicy, BuiltinEffects, BuiltinLowering, BuiltinLoweringContext,
@@ -23,12 +18,15 @@ use crate::builtins::semantics::{
 use crate::ir::{Immediate, Op};
 use crate::types::PhpType;
 
+/// `INFO_ALL`, the default of `$flags`.
+const INFO_ALL: i64 = 4_294_967_295;
+
 builtin! {
     contract: "phpinfo",
     semantics: BuiltinSemantics {
         validation: BuiltinValidation::SignatureOnly,
         result_type: BuiltinResultType::Declared,
-        effects: BuiltinEffects::Static(crate::ir::Effects::OUTPUT),
+        effects: BuiltinEffects::Static(crate::ir::Effects::all()),
         result_ownership: BuiltinResultOwnership::NonHeap,
         requirements: BuiltinRequirements::Static(&[]),
         target_strategy: BuiltinTargetStrategy::EirGraph,
@@ -40,70 +38,21 @@ builtin! {
     },
 }
 
-/// Renders the compile-time module table and returns PHP's boolean success value.
+/// Calls the injected page printer with the flags and returns its boolean.
 fn lower(
     ctx: &mut dyn BuiltinLoweringContext,
     call: &NormalizedBuiltinCall<'_>,
 ) -> Result<LoweredBuiltinValue, BuiltinLoweringError> {
-    if let Some(flags) = call.operands.first() {
-        // PHP evaluates the argument even when the selected section is ignored here.
-        let _ = flags;
-    }
-    let flags = call
-        .operands
-        .first()
-        .copied()
-        .and_then(|value| ctx.constant_i64(value));
-    let text = crate::phpinfo_table::render(flags);
-    let page = crate::phpinfo_table::web_page(&text);
-    let (head, tail) = page.as_ref().map_or((text.as_str(), None), |(head, tail)| (head.as_str(), Some(*tail)));
-    echo_text(ctx, head, call.span);
-    // The compile-time table names the loaded extensions but cannot know libcurl's runtime
-    // feature bits. When the curl prelude is part of the program, append its section from the
-    // same `curl_version()` answer PHP reports, so `phpinfo()` and the runtime never disagree.
-    if ctx.has_function("curl_version") || ctx.has_class("CurlHandle") {
-        if tail.is_some() {
-            echo_text(ctx, "<pre>", call.span);
-        }
-        let _ = ctx.emit_user_call(
-            "__elephc_curl_phpinfo_section",
+    let flags = call.operands.first().copied().unwrap_or_else(|| {
+        ctx.emit_value(
+            Op::ConstI64,
             Vec::new(),
-            PhpType::Void,
+            Some(Immediate::I64(INFO_ALL)),
+            PhpType::Int,
+            Op::ConstI64.default_effects(),
             Some(call.span),
-        );
-        if tail.is_some() {
-            echo_text(ctx, "</pre>\n", call.span);
-        }
-    }
-    if let Some(tail) = tail {
-        echo_text(ctx, tail, call.span);
-    }
-    Ok(ctx.emit_value(
-        Op::ConstBool,
-        Vec::new(),
-        Some(Immediate::Bool(true)),
-        PhpType::Bool,
-        Op::ConstBool.default_effects(),
-        Some(call.span),
-    ))
-}
-
-/// Emits the output of one literal text.
-fn echo_text(ctx: &mut dyn BuiltinLoweringContext, text: &str, span: crate::span::Span) {
-    let data = ctx.intern_string(text);
-    let message = ctx.emit_value(
-        Op::ConstStr,
-        Vec::new(),
-        Some(Immediate::Data(data)),
-        PhpType::Str,
-        Op::ConstStr.default_effects(),
-        Some(span),
-    );
-    ctx.emit_void(
-        Op::EchoValue,
-        vec![message.value],
-        None,
-        Op::EchoValue.default_effects(),
-        Some(span),
-    );
+        )
+        .value
+    });
+    Ok(ctx.emit_user_call(crate::phpinfo_prelude::ENTRY, vec![flags], PhpType::Bool, Some(call.span)))
 }

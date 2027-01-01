@@ -63,8 +63,15 @@ fn elephc_bin() -> String {
 /// Compiles `<dir>/<stem>.php` with the supplied `--ini` assignments, asserting success, and
 /// returns the executable path.
 fn compile(dir: &Path, stem: &str, ini: &[&str]) -> PathBuf {
+    compile_with_flags(dir, stem, ini, &[])
+}
+
+/// [`compile`] with extra build flags, such as `--with-eval` for a program that needs the
+/// linked interpreter.
+fn compile_with_flags(dir: &Path, stem: &str, ini: &[&str], flags: &[&str]) -> PathBuf {
     let mut cmd = Command::new(elephc_bin());
     cmd.arg("build");
+    cmd.args(flags);
     cmd.env("XDG_CACHE_HOME", dir.join("cache-root"));
     cmd.env("ELEPHC_RUNTIME_CACHE_DIR", crate::shared_runtime_cache_dir());
     cmd.current_dir(dir);
@@ -1029,6 +1036,7 @@ fn reentered_entry_script_drops_its_shebang_with_opcache_enabled() {
         "#!/usr/bin/env php\n<?php\nif (!defined('AGAIN')) { define('AGAIN', 1); require $_SERVER['SCRIPT_FILENAME']; }\necho \"body\\n\";\n",
     )
     .unwrap();
-    let bin = compile(&dir, "entry", &["opcache.enable_cli=1"]);
+    // The re-required path is a run-time value, so the build links the interpreter.
+    let bin = compile_with_flags(&dir, "entry", &["opcache.enable_cli=1"], &["--with-eval"]);
     assert_eq!(run_binary(&bin), "body\nbody\n");
 }

@@ -85,8 +85,27 @@ fn test_close_tag_swallows_crlf_and_cr() {
     }
 }
 
+/// A close tag ends a statement that has no `;`, at the end of the file and before a re-entry
+/// tag that directly follows it, `<?php` or `<?=`.
+#[test]
+fn test_close_tag_ends_an_open_statement() {
+    let echo = |value| vec![Token::Echo, Token::IntLiteral(value), Token::InlineHtml(String::new())];
+    for (source, statements) in [
+        ("<?php echo 1 ?>", vec![echo(1)]),
+        ("<?php echo 1 ?>\n", vec![echo(1)]),
+        ("<?php echo 1 ?><?php echo 2 ?>", vec![echo(1), echo(2)]),
+        ("<?php echo 1 ?><?= 2 ?>", vec![echo(1), echo(2)]),
+    ] {
+        let mut expected = vec![Token::OpenTag];
+        expected.extend(statements.into_iter().flatten());
+        expected.push(Token::Eof);
+        assert_eq!(tokens(source), expected, "{source:?}");
+    }
+}
+
 /// Verifies mid-file close/open pairs: the text between `?>` and the next `<?php` is
-/// inline HTML, and the re-entry tag puts the stream back in code mode.
+/// inline HTML, which ends the statement the close tag left open, and the re-entry tag puts the
+/// stream back in code mode without a token of its own.
 #[test]
 fn test_close_tag_inline_html_and_reentry() {
     let t = tokens("<?php echo 1 ?>x<?php echo 2;");
@@ -97,7 +116,6 @@ fn test_close_tag_inline_html_and_reentry() {
             Token::Echo,
             Token::IntLiteral(1),
             Token::InlineHtml("x".to_string()),
-            Token::OpenTag,
             Token::Echo,
             Token::IntLiteral(2),
             Token::Semicolon,

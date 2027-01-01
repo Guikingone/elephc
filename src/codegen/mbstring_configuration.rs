@@ -19,14 +19,20 @@ use elephc_builtin_contract::mbstring_abi::ini::{MbIniHostV1, MbMimeRegexV1};
 mod tests;
 
 /// Emits immutable descriptors plus one native startup entry only for a configured mbstring program.
-pub(super) fn emit(module: &Module, emitter: &mut Emitter, data: &mut DataSection) {
+///
+/// `extensions` completes the modules whose INI directives the program has.
+pub(super) fn emit(
+    module: &Module, extensions: &[String], emitter: &mut Emitter, data: &mut DataSection,
+) {
     let Some(arguments) = &module.mbstring_startup else { return; };
+    let mut arguments = arguments.clone();
+    crate::mbstring_startup::set_modules(&mut arguments, extensions);
     assert_eq!(std::mem::size_of::<MbArgV1>(), 32);
     assert_eq!(std::mem::size_of::<MbResultV1>(), 48);
     assert_eq!(std::mem::size_of::<MbMimeRegexV1>(), 40);
     assert_eq!(std::mem::size_of::<MbIniHostV1>(), 24);
     let mut words = Vec::new();
-    for value in arguments {
+    for value in &arguments {
         let (label, length) = data.add_string(value);
         words.extend([DataWord::U64(ARG_STRING), DataWord::U64(0),
             DataWord::Symbol(label), DataWord::U64(length as u64)]);

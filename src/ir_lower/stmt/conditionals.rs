@@ -292,8 +292,42 @@ pub(super) fn join_edges(
     for edge in edges.iter().skip(1) {
         initialized.retain(|slot| edge.initialized.contains(slot));
     }
+    let filled = match containers {
+        ContainerJoin::KeepFirst => arrays_an_edge_filled(&edges),
+        ContainerJoin::Reconcile => Vec::new(),
+    };
     finish_type_join(ctx, edges, merge, span, containers);
+    for (name, ty) in filled {
+        ctx.set_local_logical_type(&name, ty);
+    }
     ctx.restore_initialized_slots(initialized);
+}
+
+/// The arrays the first edge knows only as `[]` and another edge has filled, with the filled type.
+///
+/// `array<never>` means "no element seen yet": kept after the join, it makes every later read use
+/// a `never` element. `foreach ($in as $v) { if ($v) { $out[] = "$v"; continue; } … }` fills
+/// `$out` on the `continue` edge alone, and the strings read back as empty. Another edge's type is
+/// sound for the empty array too, which has no element to contradict it.
+fn arrays_an_edge_filled(edges: &[IfArmExit]) -> Vec<(String, PhpType)> {
+    let Some((first, others)) = edges.split_first() else {
+        return Vec::new();
+    };
+    let is_empty = |ty: &PhpType| matches!(ty, PhpType::Array(element) if **element == PhpType::Never);
+    let mut filled = first
+        .types
+        .iter()
+        .filter(|(_, ty)| is_empty(ty))
+        .filter_map(|(name, _)| {
+            others
+                .iter()
+                .filter_map(|edge| edge.types.get(name))
+                .find(|ty| matches!(ty, PhpType::Array(_) | PhpType::AssocArray { .. }) && !is_empty(ty))
+                .map(|ty| (name.clone(), ty.clone()))
+        })
+        .collect::<Vec<_>>();
+    filled.sort_by(|left, right| left.0.cmp(&right.0));
+    filled
 }
 
 /// Whether a join reconciles array and hash layouts that its edges disagree on.

@@ -120,6 +120,12 @@ pub fn inject_cli_ini_if_used(
         if !detect::program_declares(&program, "__elephc_opcache_ini_string") {
             declarations.extend(ini_helper_declarations(php_version, overrides));
         }
+        // All three wrappers read or move `memory_limit` through its runtime store.
+        if !detect::program_declares(&program, "__elephc_memory_limit_raw") {
+            declarations.extend(crate::shared_ini_prelude::memory_limit_state_decls(
+                &crate::shared_ini_prelude::memory_limit_initial(overrides),
+            ));
+        }
         if needed.contains(&"ini_get") {
             declarations.push(build::cli_ini_get_decl());
         }

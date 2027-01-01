@@ -2081,21 +2081,23 @@ fn test_strict_types_method_argument_is_a_run_time_type_error() {
         .expect("php throws at run time; it does not refuse the program");
 }
 
-/// Verifies the directive reaches a closure invoked through a variable, which is validated on a
-/// different checker path from a named function call.
+/// The directive reaches a closure invoked through a variable.
+/// The program compiles, and php and the compiled program both throw at run time:
+/// `TypeError: {closure:FILE:LINE}(): Argument #1 ($i) must be of type int, true given`.
 #[test]
-fn test_error_strict_types_rejects_closure_argument() {
-    expect_error(
+fn test_strict_types_closure_mismatch_is_left_to_run_time() {
+    expect_php_accepts(
         "<?php declare(strict_types=1); $f = function (int $i) { return $i; }; echo $f(true);",
         "must be of type int, bool given",
     );
 }
 
-/// Verifies the directive reaches a declared variadic element type, which PHP checks exactly
-/// like a regular declared parameter.
+/// The directive reaches a declared variadic element type.
+/// The program compiles, and php and the compiled program both throw at run time:
+/// `TypeError: f(): Argument #1 must be of type int, true given`.
 #[test]
-fn test_error_strict_types_rejects_variadic_element() {
-    expect_error(
+fn test_strict_types_variadic_mismatch_is_left_to_run_time() {
+    expect_php_accepts(
         "<?php declare(strict_types=1); function f(int ...$xs) { return count($xs); } echo f(true);",
         "variadic parameter $xs expects int, got bool",
     );
@@ -2118,20 +2120,24 @@ fn test_error_strict_types_rejects_variadic_element_after_callable_promotion() {
     );
 }
 
-/// The same rule on a METHOD collector, whose signature lives in the class table.
+/// The directive reaches a METHOD variadic collector.
+/// The program compiles, and php and the compiled program both throw at run time:
+/// `TypeError: Adder::add(): Argument #1 must be of type int, true given`.
 #[test]
-fn test_error_strict_types_rejects_method_variadic_element_after_callable_promotion() {
-    expect_error(
+fn test_strict_types_method_variadic_mismatch_is_left_to_run_time() {
+    expect_php_accepts(
         "<?php declare(strict_types=1); class Adder { public function add(int ...$xs): int { return array_sum($xs); } } \
          $adder = new Adder(); $call = $adder->add(...); echo $adder->add(true);",
         "variadic parameter $xs expects int, got bool",
     );
 }
 
-/// The same rule on a STATIC method collector, reached through a callable array rather than syntax.
+/// The directive reaches a STATIC method variadic collector.
+/// The program compiles, and php and the compiled program both throw at run time:
+/// `TypeError: Joiner::join(): Argument #1 must be of type int, true given`.
 #[test]
-fn test_error_strict_types_rejects_static_variadic_element_after_callable_array_promotion() {
-    expect_error(
+fn test_strict_types_static_variadic_mismatch_is_left_to_run_time() {
+    expect_php_accepts(
         "<?php declare(strict_types=1); class Joiner { public static function join(int ...$xs): int { return array_sum($xs); } } \
          $call = [Joiner::class, 'join']; echo Joiner::join(true);",
         "variadic parameter $xs expects int, got bool",
@@ -2152,12 +2158,12 @@ fn test_error_strict_types_rejects_closure_variadic_element() {
     );
 }
 
-/// Verifies `call_user_func` stays on the strict path. Unlike `array_map`, it forwards the
-/// caller's frame, so PHP 8.4.20 throws `TypeError` for `call_user_func('g', true)` in a
-/// strict file.
+/// `call_user_func` stays on the strict path: unlike `array_map` it forwards the caller's frame.
+/// The program compiles, and php and the compiled program both throw at run time:
+/// `TypeError: g(): Argument #1 ($i) must be of type int, true given`.
 #[test]
-fn test_error_strict_types_reaches_call_user_func() {
-    expect_error(
+fn test_strict_types_call_user_func_mismatch_is_left_to_run_time() {
+    expect_php_accepts(
         "<?php declare(strict_types=1); function g(int $i) { return $i; } echo call_user_func('g', true);",
         "must be of type int, bool given",
     );

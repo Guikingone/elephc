@@ -213,12 +213,12 @@ pub mod phpinfo;
 
 /// The prelude helpers a compiled builtin's EIR lowering calls directly.
 ///
-/// `phpinfo()`'s curl section reaches the curl prelude, and `constant()`'s runtime-name
+/// `phpinfo()` is printed by its prelude, and `constant()`'s runtime-name
 /// path calls the version prelude's dynamic lookup. Neither helper has an AST reference,
 /// so the reachability scan must root them from the builtin that owns the edge.
 pub(crate) fn prelude_helpers_for(builtin: &str) -> &'static [&'static str] {
     match builtin {
-        "phpinfo" => &["__elephc_curl_phpinfo_section"],
+        "phpinfo" => &[crate::phpinfo_prelude::ENTRY],
         "constant" => &["__elephc_dynamic_constant"],
         _ => &[],
     }

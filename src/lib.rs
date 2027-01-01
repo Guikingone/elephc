@@ -272,7 +272,7 @@ pub mod readline_prelude;
 pub mod zlib_prelude;
 pub mod zip_prelude;
 pub mod pgsql_prelude;
-mod phpinfo_table;
+pub mod phpinfo_prelude;
 pub mod pack_prelude;
 pub mod ffi_prelude;
 pub mod tokenizer_prelude;

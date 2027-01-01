@@ -38,14 +38,19 @@ static TEST_ID: AtomicUsize = AtomicUsize::new(0);
 const OPCACHE_DIRECTIVE_COUNT: usize = 54;
 
 /// Shared Core and mbstring rows join the existing opcache rows in unfiltered enumeration.
-/// `memory_limit`, `include_path` and `max_execution_time` are the three dynamic Core rows,
-/// added by the shared `ini_get_all()` wrapper, and the six assertion directives
+/// `memory_limit`, `include_path`, `max_execution_time` and `ignore_user_abort` are the four
+/// dynamic Core rows, added by the shared `ini_get_all()` wrapper, and the six assertion directives
 /// (`zend.assertions` and the five `assert.*` of `standard`) join them.
-const ALL_DIRECTIVE_COUNT: usize = OPCACHE_DIRECTIVE_COUNT
-    + elephc_builtin_contract::mbstring_abi::ini::core::DIRECTIVES.len()
-    + elephc_builtin_contract::mbstring_abi::ini::catalog::DIRECTIVES.len()
-    + 3
-    + 6;
+/// So do the directives of the other modules every program of this suite loads.
+fn all_directive_count() -> usize {
+    use elephc_builtin_contract::mbstring_abi::ini::{catalog, core, registered};
+    OPCACHE_DIRECTIVE_COUNT
+        + core::DIRECTIVES.len()
+        + catalog::DIRECTIVES.len()
+        + 4
+        + 6
+        + registered::DIRECTIVES.iter().filter(|row| registered::visible(row, 80500, "bcmath,iconv,phar")).count()
+}
 
 /// Creates an isolated temp dir unique across parallel test threads/processes.
 fn make_test_dir(prefix: &str) -> PathBuf {
@@ -140,6 +145,11 @@ fn two_surface_probe(keys: &[&str]) -> String {
     src
 }
 
+/// The path php diagnostics name for the `app.php` of `dir`.
+fn php_path(dir: &Path) -> String {
+    fs::canonicalize(dir.join("app.php")).expect("compiled source").display().to_string()
+}
+
 /// Runs a compiled executable and returns `(stdout, stderr)`.
 ///
 /// Asserts a clean exit first: the defect this file anchors was a SIGSEGV (exit 139) with
@@ -219,7 +229,7 @@ fn plain_details_false_returns_flat_strings() {
     let (out, _) = run_binary(&bin);
     assert_eq!(
         out,
-        format!("{ALL_DIRECTIVE_COUNT}\n1\ndisable\n128\n5\n"),
+        format!("{count}\n1\ndisable\n128\n5\n", count = all_directive_count()),
         "ini_get_all(null, false) must return flat raw INI strings"
     );
 }
@@ -243,19 +253,19 @@ fn default_details_returns_entry_arrays() {
     let (out, _) = run_binary(&bin);
     assert_eq!(
         out,
-        format!("{ALL_DIRECTIVE_COUNT}\n1|1|7\n128|128|4\n"),
+        format!("{count}\n1|1|7\n128|128|4\n", count = all_directive_count()),
         "ini_get_all() detail entries must carry global_value/local_value/access"
     );
 }
 
 /// `ini_get_all` reports its keys SORTED ASCENDING (reference PHP 8.5.6), unlike
 /// `opcache_get_configuration()['directives']`, which uses registration order. The walk
-/// compares each key against its predecessor with `strcmp` and also pins the first/last key,
+/// compares each key against its predecessor with `strcasecmp` (`SMTP` follows
+/// `short_open_tag`, as in php) and also pins the first/last key,
 /// so a re-ordering of the rendered key list fails here.
 ///
-/// `zend.assertions` is the last modeled directive, as in php: `z` sorts after every other
-/// entry. It replaced `open_basedir` as the tail when the assertion directives joined the
-/// registry.
+/// `allow_url_fopen` is the first directive, as in php, and `zend.signal_check` the last one
+/// of a binary without zlib.
 #[test]
 fn keys_are_sorted_ascending() {
     let dir = make_test_dir("opcache_ini_sorted");
@@ -266,7 +276,7 @@ fn keys_are_sorted_ascending() {
             foreach ($all as $k => $v) { \
                 $ks = (string) $k; \
                 if ($first === '') { $first = $ks; } \
-                if ($prev !== '' && strcmp($ks, $prev) <= 0) { $ok = 0; } \
+                if ($prev !== '' && strcasecmp($ks, $prev) <= 0) { $ok = 0; } \
                 $prev = $ks; $last = $ks; \
             } \
             echo ($ok === 1 ? 'SORTED' : 'UNSORTED'), \"\\n\"; \
@@ -276,7 +286,7 @@ fn keys_are_sorted_ascending() {
     let bin = compile(&dir, src, "app");
     let (out, _) = run_binary(&bin);
     assert_eq!(
-        out, "SORTED\narg_separator.input\nzend.assertions\n",
+        out, "SORTED\nallow_url_fopen\nzend.signal_check\n",
         "ini_get_all keys must be sorted ascending"
     );
 }
@@ -285,7 +295,7 @@ fn keys_are_sorted_ascending() {
 /// folding (unlike `extension_loaded`, which IS case-insensitive — the two must not share a
 /// comparison helper). So `'zend opcache'` selects the 54 opcache directives while
 /// `'Zend OPcache'` — the spelling `get_loaded_extensions()` reports — is "not found":
-/// `false` plus the verbatim `E_WARNING` text on stderr.
+/// `false` plus php's `E_WARNING`, which names the file and the line.
 #[test]
 fn extension_filter_matches_verbatim_lowercase() {
     let dir = make_test_dir("opcache_ini_verbatim");
@@ -296,27 +306,25 @@ fn extension_filter_matches_verbatim_lowercase() {
         echo 'upper=', (ini_get_all('ZEND OPCACHE') === false ? 'false' : 'ARRAY'), \"\\n\"; \
         echo 'alias=', (ini_get_all('opcache') === false ? 'false' : 'ARRAY'), \"\\n\";";
     let bin = compile(&dir, src, "app");
-    let (out, err) = run_binary(&bin);
+    let (out, _) = run_binary(&bin);
+    let missing = |name: &str| format!(
+        "\nWarning: ini_get_all(): Extension \"{name}\" cannot be found in {} on line 1\nfalse\n", php_path(&dir),
+    );
     assert_eq!(
         out,
-        format!("hit={OPCACHE_DIRECTIVE_COUNT}\ncased=false\nupper=false\nalias=false\n"),
+        format!(
+            "hit={OPCACHE_DIRECTIVE_COUNT}\ncased={}upper={}alias={}",
+            missing("Zend OPcache"), missing("ZEND OPCACHE"), missing("opcache"),
+        ),
         "only the verbatim lowercase module name matches"
-    );
-    assert!(
-        err.contains("Warning: ini_get_all(): Extension \"Zend OPcache\" cannot be found\n"),
-        "the not-found warning text must be verbatim: {err:?}"
-    );
-    assert!(
-        err.contains("Warning: ini_get_all(): Extension \"opcache\" cannot be found\n"),
-        "'opcache' is not an alias for the 'zend opcache' module: {err:?}"
     );
 }
 
 /// A KNOWN module that registers no INI directives yields an EMPTY ARRAY, not `false`
 /// (verified on reference PHP 8.5.6 for spl/json/ctype/reflection). Only a module that is not
 /// in the registry at all produces the warning + `false`. This is the distinction
-/// `__elephc_ini_module_known` exists to draw. `standard` is known too and lists the five
-/// `assert.*` directives elephc models (php lists them among its own).
+/// `__elephc_ini_module_known` exists to draw. `standard` is known too and lists
+/// php's fourteen directives.
 #[test]
 fn known_module_without_directives_returns_empty_array() {
     let dir = make_test_dir("opcache_ini_known");
@@ -328,19 +336,14 @@ fn known_module_without_directives_returns_empty_array() {
         $missing = ini_get_all('no_such_module'); \
         echo 'no_such_module=', ($missing === false ? 'false' : 'ARRAY'), \"\\n\";";
     let bin = compile(&dir, src, "app");
-    let (out, err) = run_binary(&bin);
+    let (out, _) = run_binary(&bin);
     assert_eq!(
         out,
-        "json=0\nspl=0\nctype=0\nreflection=0\nstandard=5\nno_such_module=false\n",
+        format!(
+            "json=0\nspl=0\nctype=0\nreflection=0\nstandard=14\n\nWarning: ini_get_all(): Extension \
+             \"no_such_module\" cannot be found in {} on line 1\nno_such_module=false\n", php_path(&dir),
+        ),
         "known-but-empty modules yield [], an unknown module yields false"
-    );
-    assert!(
-        err.contains("Warning: ini_get_all(): Extension \"no_such_module\" cannot be found\n"),
-        "only the unknown module warns: {err:?}"
-    );
-    assert!(
-        !err.contains("\"json\""),
-        "a known module must not warn: {err:?}"
     );
 }
 
@@ -348,10 +351,7 @@ fn known_module_without_directives_returns_empty_array() {
 /// `module_number` is 0 so the per-module filter is skipped for it (reference PHP returns
 /// every registered directive of every module for `ini_get_all('core')`).
 ///
-/// DOCUMENTED DIVERGENCE: reference PHP's unfiltered surface is 403 entries on the reference
-/// build because every loaded module contributes; elephc models only the directive blocks it
-/// owns: Core, mbstring, and opcache directives, plus session settings under `--web`.
-/// The filtering rule is shared; the population follows elephc's supported directive catalogs.
+/// Only the modules the binary carries contribute, as in php.
 #[test]
 fn core_selects_the_unfiltered_surface() {
     let dir = make_test_dir("opcache_ini_core");
@@ -371,7 +371,7 @@ fn core_selects_the_unfiltered_surface() {
     let (out, err) = run_binary(&bin);
     assert_eq!(
         out,
-        format!("{ALL_DIRECTIVE_COUNT}={ALL_DIRECTIVE_COUNT}\n1\n7\n"),
+        format!("{count}={count}\n1\n7\n", count = all_directive_count()),
         "'core' must yield the same surface as the null (unfiltered) extension"
     );
     assert!(

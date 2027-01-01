@@ -9,7 +9,7 @@
 //! - The completed wire owner survives until final host cleanup succeeds, including identity leases.
 
 use super::*;
-use elephc_builtin_contract::mbstring_abi::ini::{core, INI_GET, INI_SET, INI_RESTORE, INI_GET_ALL};
+use elephc_builtin_contract::mbstring_abi::ini::{catalog, INI_GET, INI_SET, INI_RESTORE, INI_GET_ALL};
 
 /// Executes a validated operation with protected diagnostics and no request borrow across callbacks.
 pub(super) unsafe fn invoke(values: &[Argument], session: &Session) -> Result<Completed, Status> {
@@ -19,12 +19,14 @@ pub(super) unsafe fn invoke(values: &[Argument], session: &Session) -> Result<Co
     let host = session.ini_host();
     let mut result = Completed(MbResultV1::default());
     let core = if operation == INI_GET_ALL {
-        match name { b"core" => true, b"mbstring" => false, _ => return Ok(Outcome::boolean(false).into()) }
-    } else { core::lookup(name).is_some() };
+        name != b"mbstring"
+    } else { catalog::lookup(name).is_none() };
     let arguments = match operation {
         INI_GET | INI_RESTORE => vec![MbArgV1::string(name)],
         INI_SET => vec![MbArgV1::string(name), value.wire().ok_or(Status::Fatal)?],
-        INI_GET_ALL => vec![MbArgV1::boolean(*details)],
+        // "core" is php's module zero, which filters nothing.
+        INI_GET_ALL if !core || name == b"core" => vec![MbArgV1::boolean(*details)],
+        INI_GET_ALL => vec![MbArgV1::boolean(*details), MbArgV1::string(name)],
         _ => return Err(Status::Fatal),
     };
     let status = unsafe {

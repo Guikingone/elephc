@@ -23,8 +23,8 @@ use super::*;
 #[no_mangle]
 pub unsafe extern "C" fn elephc_mbstring_core_ini_v1(op: u32, args: *const MbArgV1, count: u64,
     host: *const MbIniHostV1, out: *mut MbResultV1) -> i32 {
-    unsafe { boundary(out, |_| {
-        read_host(host)?;
+    unsafe { boundary(out, |status| {
+        let host = read_host(host)?;
         let args = read_args(args, count)?;
         let result = match (op, args) {
             (INI_GET, [name]) => REQUEST.with(|state| state.borrow().core_ini.get(string_arg(name)?)
@@ -35,22 +35,48 @@ pub unsafe extern "C" fn elephc_mbstring_core_ini_v1(op: u32, args: *const MbArg
                     if value.value <= 0 || value.len != 0 || !value.bytes.is_null() { return Err(1); }
                     strings::lookup(value.value as u64)?
                 } else { IniString::new(string_arg(value)?) };
-                REQUEST.with(|state| Ok(state.borrow_mut().core_ini.set(name, value)
-                    .map_or_else(|| Outcome::boolean(false).into(), Reply::string)))
+                if REQUEST.with(|state| state.borrow().core_ini.get(name).is_some()) {
+                    if let Some((level, message)) = crate::state::ini_notice(name, &value) {
+                        diagnostic(host, Diagnostic { level, message: message.into_bytes() }, status);
+                    }
+                }
+                let previous = REQUEST.with(|state| state.borrow_mut().core_ini.set(name, value));
+                if previous.is_some() { publish(name, host, status); }
+                Ok(previous.map_or_else(|| Outcome::boolean(false).into(), Reply::string))
             },
             (INI_RESTORE, [name]) => {
                 let name = string_arg(name)?;
                 REQUEST.with(|state| state.borrow_mut().core_ini.restore(name));
+                publish(name, host, status);
                 Ok(Outcome::empty(RESULT_NULL).into())
             },
-            (INI_GET_ALL, [details]) if details.kind == ARG_BOOL && matches!(details.value, 0 | 1) => {
-                let (graph, strings) = REQUEST.with(|state| state.borrow().core_ini.all(details.value != 0));
+            (INI_GET_ALL, [details, module @ ..]) if details.kind == ARG_BOOL && matches!(details.value, 0 | 1) && module.len() < 2 => {
+                let module = module.first().map(|module| string_arg(module)).transpose()?;
+                let (graph, strings) = REQUEST.with(|state| state.borrow().core_ini.all(details.value != 0, module));
                 Ok(Reply::array(graph, strings))
             },
             _ => Err(1),
         };
         result
     }) }
+}
+
+/// Hands a changed response default or encoding to the state that uses it, as php's own handlers do.
+unsafe fn publish(name: &[u8], host: MbIniHostV1, status: &Cell<i32>) {
+    let defaults = matches!(name, b"default_charset" | b"default_mimetype");
+    if defaults {
+        REQUEST.with(|state| {
+            let state = &mut *state.borrow_mut();
+            let text = |name: &[u8]| state.core_ini.get(name).map(|value| value.to_vec()).unwrap_or_default();
+            let (mimetype, charset) = (text(b"default_mimetype"), text(b"default_charset"));
+            state.response.set_defaults(&mimetype, &charset);
+        });
+    }
+    if name == b"default_charset" || matches!(name, b"internal_encoding" | b"input_encoding" | b"output_encoding") {
+        let [internal, input, output] = REQUEST.with(|state| state.borrow().core_ini.encodings());
+        REQUEST.with(|state| REGEX.with(|regex| IniRequest { state, regex }
+            .update_core_encoding_defaults(CoreEncodingDefaults { internal, input, output }, |warning| diagnostic(host, warning, status))));
+    }
 }
 
 /// Reads the current query policy, including display changes made by preceding host callbacks.

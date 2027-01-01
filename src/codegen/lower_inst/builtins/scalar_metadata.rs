@@ -8,6 +8,8 @@
 //! - Keeps compile-profile and linked-extension decisions at codegen time, where the effective bridge set is complete.
 
 use super::*;
+use crate::codegen::shared_state::ModuleCallableIndex;
+use crate::ir::Module;
 
 /// `_web_ctx_dirty` bit raised by a `define()` of an application worker (see `ctx_reset`).
 pub(crate) const DIRTY_DEFINE: i64 = 64;
@@ -919,7 +921,8 @@ fn literal_constant_is_defined(ctx: &FunctionContext<'_>, constant_name: &str) -
 /// rather than changed here because each is pinned by its own end-to-end test that specifies the
 /// link-set reading.
 pub(in crate::codegen::lower_inst) fn always_loaded_extension_names(
-    ctx: &FunctionContext<'_>,
+    module: &Module,
+    callables: &ModuleCallableIndex,
     strict_php: bool,
 ) -> Vec<String> {
     // The Zend extensions elephc emulates are compiled into EVERY binary, so they are reported
@@ -932,12 +935,14 @@ pub(in crate::codegen::lower_inst) fn always_loaded_extension_names(
         .iter()
         .map(|name| (*name).to_string())
         .collect();
-    for module in elephc_builtin_contract::complete_surface_modules() {
-        let name = module.display_name();
+    for surface in elephc_builtin_contract::complete_surface_modules() {
+        let name = surface.display_name();
         if names.iter().any(|existing| existing.eq_ignore_ascii_case(name)) {
             continue;
         }
-        if module.is_engine_surface() || module_functions_all_exist(ctx, module, strict_php) {
+        if surface.is_engine_surface()
+            || module_functions_all_exist(module, callables, surface, strict_php)
+        {
             names.push(name.to_string());
         }
     }
@@ -956,13 +961,14 @@ pub(in crate::codegen::lower_inst) fn always_loaded_extension_names(
 /// would report the extension absent on the one target where elephc's coverage matches php's
 /// exactly — MEASURED, both sides missing the same seven names.
 fn module_functions_all_exist(
-    ctx: &FunctionContext<'_>,
-    module: elephc_builtin_contract::PhpModule,
+    module: &Module,
+    callables: &ModuleCallableIndex,
+    surface: elephc_builtin_contract::PhpModule,
     strict_php: bool,
 ) -> bool {
-    let target = ctx.emitter.target;
-    elephc_builtin_contract::module_php_functions(module).all(|contract| {
-        literal_function_exists(ctx, contract.name, strict_php)
+    let target = module.target;
+    elephc_builtin_contract::module_php_functions(surface).all(|contract| {
+        module_function_exists(module, callables, contract.name, strict_php)
             || crate::types::checker::builtins::builtin_absent_by_php_platform_rule(
                 contract.name,
                 target,
@@ -1012,7 +1018,12 @@ pub(in crate::codegen::lower_inst) fn extension_is_loaded(
             return true;
         }
         module.covers_php_function_surface()
-            && module_functions_all_exist(ctx, module, strict_php)
+            && module_functions_all_exist(
+                ctx.module,
+                ctx.shared.module_callable_index(ctx.module),
+                module,
+                strict_php,
+            )
     })
 }
 
@@ -1092,8 +1103,16 @@ pub(in crate::codegen::lower_inst) fn lower_dynamic_extension_loaded(ctx: &mut F
 pub(in crate::codegen::lower_inst) fn dynamic_extension_loaded_candidates(
     ctx: &FunctionContext<'_>,
 ) -> Vec<String> {
+    loaded_extensions(ctx.module, ctx.shared.module_callable_index(ctx.module))
+}
+
+/// The extensions this compilation reports as loaded, for a caller outside a function body.
+pub(in crate::codegen) fn loaded_extensions(
+    module: &Module,
+    callables: &ModuleCallableIndex,
+) -> Vec<String> {
     let mut candidates: Vec<String> =
-        always_loaded_extension_names(ctx, crate::strict_php::is_enabled());
+        always_loaded_extension_names(module, callables, crate::strict_php::is_enabled());
     for extension in crate::codegen::linked_extensions() {
         if !candidates
             .iter()

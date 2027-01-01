@@ -108,6 +108,10 @@ fn compile(dir: &Path, source: &str, stem: &str, php_version: Option<&str>) -> P
     fs::write(&php, source).unwrap();
     let mut cmd = Command::new(elephc_bin());
     cmd.arg("build");
+    // The dynamic-eval fixtures need the linked interpreter.
+    if stem.starts_with("nan_string_eval") {
+        cmd.arg("--with-eval");
+    }
     cmd.env("XDG_CACHE_HOME", dir.join("cache-root"));
     cmd.env("ELEPHC_RUNTIME_CACHE_DIR", crate::shared_runtime_cache_dir());
     cmd.current_dir(dir);
@@ -609,7 +613,8 @@ eval($code);
 fn nan_string_dynamic_eval_cast_names_the_line_inside_the_fragment() {
     let source = "<?php\n$code = $argc > 0 ? \"echo 'a';\\n\\necho (string) NAN, \\\"\\\\n\\\";\\n\" : '';\neval($code);\n";
     let eval_warning = format!("{NAN_STRING_WARNING} in {{file}}(3) : eval()'d code on line 3\n");
-    assert_run("nan_string_eval_lines", source, "aNAN\n", &eval_warning);
+    // php writes the warning between `a` and `NAN`, after a newline of its own.
+    assert_run("nan_string_eval_lines", source, "a\nNAN\n", &eval_warning);
 }
 
 /// Both argument and environment float elements use pcntl_exec's scalar string conversion.

@@ -5,10 +5,16 @@
 //! - `crate::interpreter::builtins::network_env` direct and by-value dispatch.
 //!
 //! Key details:
-//! - Mirrors the native lowering's compile-time module table. The `$flags` argument is
-//!   evaluated for side effects; the current table is emitted for every value.
+//! - The compiled program prints the page: its injected `__elephc_phpinfo` function knows the
+//!   modules, the configuration and the SAPI of the binary, so eval prints the same page.
 
 use super::*;
+
+/// The compiled function that prints the page.
+const HOST_FUNCTION: &str = "__elephc_phpinfo";
+
+/// `INFO_ALL`, the default of `$flags`.
+const INFO_ALL: i64 = 4_294_967_295;
 
 eval_builtin! {
     contract: "phpinfo",
@@ -17,7 +23,7 @@ eval_builtin! {
     values: NetworkEnv,
 }
 
-/// Evaluates PHP `phpinfo($flags?)` and echoes the module table.
+/// Evaluates PHP `phpinfo($flags?)` and prints the page of the running binary.
 pub(in crate::interpreter) fn eval_builtin_phpinfo(
     args: &[EvalExpr],
     context: &mut ElephcEvalContext,
@@ -25,51 +31,31 @@ pub(in crate::interpreter) fn eval_builtin_phpinfo(
     values: &mut impl RuntimeValueOps,
 ) -> Result<RuntimeCellHandle, EvalStatus> {
     match args {
-        [] => eval_phpinfo_result(values),
+        [] => eval_phpinfo_result(None, context, values),
         [flags] => {
-            let _ = eval_expr(flags, context, scope, values)?;
-            eval_phpinfo_result(values)
+            let flags = eval_expr(flags, context, scope, values)?;
+            eval_phpinfo_result(Some(flags), context, values)
         }
         _ => Err(EvalStatus::RuntimeFatal),
     }
 }
 
-/// Echoes the compile-time module table and returns PHP's boolean success value.
+/// Calls the compiled page printer and returns its boolean.
 pub(in crate::interpreter) fn eval_phpinfo_result(
+    flags: Option<RuntimeCellHandle>,
+    context: &mut ElephcEvalContext,
     values: &mut impl RuntimeValueOps,
 ) -> Result<RuntimeCellHandle, EvalStatus> {
-    let version = crate::eval_php_profile::eval_php_version_string().to_string();
-    let directives = vec![
-        ("display_errors".to_string(), "On".to_string()),
-        ("error_reporting".to_string(), "30719".to_string()),
-        ("html_errors".to_string(), "Off".to_string()),
-        ("memory_limit".to_string(), "128M".to_string()),
-        ("max_execution_time".to_string(), "0".to_string()),
-        ("precision".to_string(), "14".to_string()),
-        ("serialize_precision".to_string(), "-1".to_string()),
-        ("variables_order".to_string(), "GPCS".to_string()),
-        ("date.timezone".to_string(), "UTC".to_string()),
-        ("pcre.backtrack_limit".to_string(), "1000000".to_string()),
-        ("pcre.recursion_limit".to_string(), "100000".to_string()),
-        ("open_basedir".to_string(), String::new()),
-    ];
-    let extensions = super::get_loaded_extensions::eval_loaded_extension_names();
-    let environment = vec![
-        ("ELEPHC_PHP_VERSION".to_string(), version.clone()),
-        ("ELEPHC_SAPI".to_string(), "eval".to_string()),
-    ];
-    let text = elephc_builtin_contract::phpinfo::render(
-        &elephc_builtin_contract::phpinfo::PhpinfoTable {
-            php_version: &version,
-            system: "eval",
-            server_api: "Command Line Interface",
-            extensions: &extensions,
-            directives: &directives,
-            environment: &environment,
-            libmagic_version: "5.46",
-        },
-    );
-    let output = values.string_bytes_value(text.as_bytes())?;
-    values.echo(output)?;
-    values.bool_value(true)
+    let Some(function) = context.native_function(HOST_FUNCTION) else {
+        return eval_throw_error("Call to undefined function phpinfo()", context, values);
+    };
+    let default = match flags {
+        Some(_) => None,
+        None => Some(values.int(INFO_ALL)?),
+    };
+    let value = flags.or(default).expect("the flags or their default");
+    let argument = EvaluatedCallArg { evaluation_owner: None, name: None, value: value.borrowed(), ref_target: None };
+    let result = bind_evaluated_native_function_args(&function, vec![argument], context, values)
+        .and_then(|bound| eval_native_function_with_values(function, bound, context, values));
+    finish_eval_argument_values(result, default, context, values)
 }

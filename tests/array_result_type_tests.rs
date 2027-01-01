@@ -226,16 +226,12 @@ fn array_map_over_bool_returning_builtin_renders_php_style() {
     );
 }
 
-/// `array_map()`'s CHECKER result element type must be the CALLBACK's return type, not the input
+/// `array_map()`'s result element type must be the CALLBACK's return type, not the input
 /// array's element type. The probe passes `$mapped[0]` — an `int[]` mapped through a
-/// `bool`-returning callback — into a `string` parameter: the diagnostic must name `Bool`.
-/// Before the fix it named `Int`, i.e. the input element type leaked through the map.
-///
-/// The probe declares `strict_types=1` because bool → string is a legal *coercive* binding:
-/// reference PHP accepts it and prints `string(1) "1"`, so under the default mode there is no
-/// error left to read the element type out of. Strict mode is where PHP throws
-/// `TypeError: ... must be of type string, bool given` — verified against php 8.4 — and it is
-/// therefore the only probe that still observes the element type through a diagnostic.
+/// `bool`-returning callback — into a `string` parameter under `strict_types=1`: the binding
+/// fails at run time, as in php, and the message must name the bool the callback returned.
+/// php -n 8.5.10 prints `Fatal error: Uncaught TypeError: want_string(): Argument #1 ($s) must
+/// be of type string, true given, called in ...` and exits 255.
 #[test]
 fn array_map_result_element_type_is_the_callback_return_type() {
     let dir = make_test_dir("array_result_map_elemty");
@@ -244,10 +240,13 @@ fn array_map_result_element_type_is_the_callback_return_type() {
         function want_string(string $s): string { return $s; } \
         $mapped = array_map('is_pos', [1, 0]); \
         echo want_string($mapped[0]);";
-    let diagnostics = compile_expecting_failure(&dir, src, "app");
+    let bin = compile(&dir, src, "app");
+    let output = run_binary_expecting_fatal(&bin);
     assert!(
-        diagnostics.contains("expects string, got bool"),
-        "array_map() must report the callback's Bool return as the element type, got:\n{diagnostics}"
+        output.contains(
+            "Fatal error: Uncaught TypeError: want_string(): Argument #1 ($s) must be of type string, true given"
+        ),
+        "array_map() must carry the callback's Bool return as the element type, got:\n{output}"
     );
 }
 

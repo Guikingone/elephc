@@ -832,6 +832,9 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
     }
     let resolved = elephc::assert_prelude::inject_if_used(resolved, &mut prelude_inventory);
     let resolved = elephc::unhandled_match_prelude::inject_if_used(resolved, &mut prelude_inventory);
+    let resolved = elephc::phpinfo_prelude::inject_if_used(
+        resolved, target().as_str(), php_version, &overrides, false, &mut prelude_inventory,
+    );
     let resolved = elephc::throwable_string_prelude::inject(resolved, &mut prelude_inventory);
     // Mirrors `pipeline::compile`: callable wrappers for the builtins a string literal names
     // (build without the interpreter only), forced as a group because lowering reaches them through a string.
@@ -1178,6 +1181,9 @@ fn try_compile_source_to_asm_with_defines_repr_inner(
         if !linked_extensions.iter().any(|existing| existing == surface) {
             linked_extensions.push(surface.clone());
         }
+    }
+    if let Some(startup) = ir_module.mbstring_startup.as_mut() {
+        elephc::mbstring_startup::add_build_facts(startup, php_version.version_id(), false);
     }
     elephc::codegen::set_linked_extensions(linked_extensions);
     let exported_functions = HashMap::default();

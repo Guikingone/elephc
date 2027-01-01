@@ -13,10 +13,9 @@
 /// Selects relevant startup overrides and resolves the three core encoding fallback chains.
 pub fn arguments(overrides: &[(String, String)]) -> Vec<Vec<u8>> {
     let directive = |name: &str| {
-        use elephc_builtin_contract::mbstring_abi::ini::{catalog, core};
+        use elephc_builtin_contract::mbstring_abi::ini::{catalog, core, registered};
         catalog::lookup(name.as_bytes()).is_some() || core::lookup(name.as_bytes()).is_some()
-            || matches!(name, "default_mimetype" | "default_charset" | "sendmail_path"
-                | "mail.force_extra_parameters" | "mail.mixed_lf_and_crlf")
+            || registered::lookup(name.as_bytes()).is_some()
     };
     let core = ["default_charset", "internal_encoding", "input_encoding", "output_encoding"];
     let effective = |name: &str| overrides.iter().rev().find(|(key, _)| key == name)
@@ -33,6 +32,39 @@ pub fn arguments(overrides: &[(String, String)]) -> Vec<Vec<u8>> {
     args
 }
 
+/// Replaces the list of extensions whose INI directives exist.
+pub(crate) fn set_modules(args: &mut Vec<Vec<u8>>, extensions: &[String]) {
+    use elephc_builtin_contract::mbstring_abi::ini::registered::MODULES_ARGUMENT;
+    let modules = extensions.join(",").into_bytes();
+    match args.iter().position(|arg| arg == MODULES_ARGUMENT.as_bytes()) {
+        Some(name) => args[name + 1] = modules,
+        None => args.extend([MODULES_ARGUMENT.as_bytes().to_vec(), modules]),
+    }
+}
+
+/// Adds the php version the program follows and whether it is a web server: with the loaded
+/// extensions, which code generation adds, they decide which INI directives exist.
+pub fn add_build_facts(args: &mut Vec<Vec<u8>>, version: u32, web: bool) {
+    use elephc_builtin_contract::mbstring_abi::ini::registered::{VERSION_ARGUMENT, WEB_ARGUMENT};
+    let mut facts = vec![(VERSION_ARGUMENT, version.to_string())];
+    if web {
+        facts.push((WEB_ARGUMENT, "1".to_string()));
+    }
+    for (name, value) in facts {
+        args.push(name.as_bytes().to_vec());
+        args.push(value.into_bytes());
+    }
+}
+
+/// Whether the overrides leave every setting text functions read at php's default.
+pub fn keeps_text_defaults(overrides: &[(String, String)]) -> bool {
+    use elephc_builtin_contract::mbstring_abi::ini::{catalog, core};
+    arguments(overrides)[..3].iter().all(|encoding| encoding == b"UTF-8")
+        && !overrides.iter().any(|(name, _)| {
+            catalog::lookup(name.as_bytes()).is_some() || core::lookup(name.as_bytes()).is_some()
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,7 +76,8 @@ mod tests {
             ("input_encoding", ""), ("internal_encoding", "8bit\0ignored"),
             ("mbstring.language", "Japanese"), ("mbstring.language", "neutral"),
             ("opcache.enable_cli", "1")].map(|(key, value)| (key.into(), value.into()));
-        let expected: Vec<_> = ["8bit", "SJIS", "SJIS", "default_charset", "SJIS", "mbstring.language", "Japanese",
+        let expected: Vec<_> = ["8bit", "SJIS", "SJIS", "default_charset", "SJIS", "input_encoding", "ASCII",
+            "input_encoding", "", "internal_encoding", "8bit\0ignored", "mbstring.language", "Japanese",
             "mbstring.language", "neutral"].map(|value| value.as_bytes().to_vec()).into();
         assert_eq!(arguments(&settings), expected);
     }

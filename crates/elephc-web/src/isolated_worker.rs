@@ -294,6 +294,8 @@ pub fn serve(source: ListenSource, handler: extern "C" fn(), cfg: WorkerConfig) 
                 let connection = http1::Builder::new()
                     .timer(TokioTimer::new())
                     .header_read_timeout(Duration::from_secs(30))
+                    // No `half_close` here, unlike the prefork worker: the end of the client's
+                    // stream is what cancels a handler nobody reads from, as nginx does.
                     .serve_connection(io, static_files::front(static_connection, service_fn(move |req: Request<hyper::body::Incoming>| {
                         let broker = broker.clone();
                         let request_recycle = request_recycle.clone();

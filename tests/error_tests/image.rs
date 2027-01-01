@@ -40,6 +40,14 @@ fn check_image(src: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Asserts that `src` type-checks with the image prelude injected: php accepts the program and
+/// reports its argument mismatch only when the call runs.
+fn expect_image_accepts(src: &str) {
+    if let Err(msg) = check_image(src) {
+        panic!("php accepts this program, but the checker refused it: {msg}");
+    }
+}
+
 /// Asserts that `src` fails to compile, that the error names `callee`, and that
 /// the error is a type/arity error (contains "expects") rather than a
 /// missing-prelude "unknown function" error.
@@ -91,31 +99,29 @@ $im->blurImage();
     );
 }
 
-/// An Imagick method called with a wrong-typed argument (string where a `float`
-/// is expected) is rejected at compile time. This also guards that
-/// `blurImage`'s parameters are typed `float` (the E2 cleanup), so a string
-/// radius is flagged rather than silently accepted.
+/// A Imagick method handed a string where a `float` is declared compiles: php reports the
+/// mismatch only when the call runs, and the compiled program throws `TypeError:
+/// Imagick::blurImage(): Argument #1 ($radius) must be of type float, string given`.
 #[test]
-fn test_image_error_imagick_type() {
-    expect_image_error(
+fn test_image_imagick_type_mismatch_is_left_to_run_time() {
+    expect_image_accepts(
         r#"<?php
 $im = new Imagick();
 $im->blurImage("x", "y");
 "#,
-        "blurImage",
     );
 }
 
-/// A Gmagick method called with a wrong-typed argument (string where a `float`
-/// is expected) is rejected at compile time.
+/// A Gmagick method handed a string where a `float` is declared compiles: php reports the
+/// mismatch only when the call runs, and the compiled program throws `TypeError:
+/// Gmagick::blurImage(): Argument #1 ($radius) must be of type float, string given`.
 #[test]
-fn test_image_error_gmagick_type() {
-    expect_image_error(
+fn test_image_gmagick_type_mismatch_is_left_to_run_time() {
+    expect_image_accepts(
         r#"<?php
 $gm = new Gmagick();
 $gm->blurImage("x", 1);
 "#,
-        "blurImage",
     );
 }
 

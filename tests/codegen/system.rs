@@ -5202,26 +5202,74 @@ echo defined('LC_TIME') ? '1' : '0';
     assert_eq!(out, "1111111");
 }
 
-/// `phpinfo()` renders the compile-time version, loaded modules, directives and environment.
+/// `phpinfo()` prints php's sections in php's order, with the values of the running binary.
 #[test]
-fn test_phpinfo_reports_full_compile_time_table() {
+fn test_phpinfo_prints_the_sections_of_the_binary() {
     let out = compile_and_run(
         r#"<?php
-ob_start(); phpinfo(); $o = ob_get_clean();
+putenv("ELEPHC_PHPINFO_PROBE=from-getenv");
+ini_set("precision", "9");
+ob_start(); $ok = phpinfo(); $o = ob_get_clean();
+var_dump($ok);
+$at = -1;
 foreach ([
-    "PHP Version => 8.5.0",
-    "Loaded Modules",
-    "Core",
-    "fileinfo support => enabled",
-    "pcre.backtrack_limit => 1000000",
-    "ELEPHC_TARGET => ",
-    "ELEPHC_SAPI => cli",
+    "phpinfo()\nPHP Version => 8.5.0\n\nSystem => ",
+    "\nServer API => Command Line Interface\n",
+    "\n\nConfiguration\n\n",
+    "\nbcmath\n\nBCMath support => enabled\n",
+    "\nbcmath.scale => 0 => 0\n",
+    "\nCore\n\nPHP Version => 8.5.0\n\nDirective => Local Value => Master Value\n",
+    "\ndisplay_errors => ",
+    "\nprecision => 9 => 14\n",
+    "\npcre\n\nPCRE (Perl Compatible Regular Expressions) Support => enabled\n",
+    "\npcre.backtrack_limit => 1000000 => 1000000\n",
+    "\nAdditional Modules\n\nModule Name\n\nEnvironment\n\nVariable => Value\n",
+    "\nPHP Variables\n\nVariable => Value\n",
+    "\n\$_SERVER['argc'] => 1\n",
+    "\nPHP License\n",
 ] as $needle) {
-    echo str_contains($o, $needle) ? "1" : "0";
+    $next = strpos($o, $needle);
+    echo $next !== false && $next > $at ? "1" : "[$needle]";
+    $at = (int) $next;
+}
+echo "\n", str_contains($o, "fileinfo support") ? "invented" : "absent";
+"#,
+    );
+    assert_eq!(out, "bool(true)\n11111111111111\nabsent");
+}
+
+/// Each flag selects its own section.
+#[test]
+fn test_phpinfo_flags_select_sections() {
+    let out = compile_and_run(
+        r#"<?php
+$heads = ["PHP Version => ", "\nConfiguration\n", "BCMath support", "\nEnvironment\n", "\nPHP Variables\n", "PHP License\n"];
+foreach ([INFO_GENERAL, INFO_CONFIGURATION, INFO_MODULES, INFO_ENVIRONMENT, INFO_VARIABLES, INFO_LICENSE] as $flag) {
+    ob_start(); phpinfo($flag); $o = ob_get_clean();
+    foreach ($heads as $head) { echo str_contains($o, $head) ? "1" : "0"; }
+    echo "\n";
 }
 "#,
     );
-    assert_eq!(out, "1111111");
+    assert_eq!(out, "100000\n010000\n101000\n000100\n000010\n000001\n");
+}
+
+/// Every loaded extension answers `ini_get_all()`, and php's warning names the unknown one.
+#[test]
+fn test_ini_get_all_knows_every_loaded_extension() {
+    let out = compile_and_run(
+        r#"<?php
+foreach (get_loaded_extensions() as $name) {
+    if (!is_array(ini_get_all(strtolower($name)))) { echo $name, "\n"; }
+}
+var_dump(ini_get_all("nope"));
+"#,
+    );
+    assert!(
+        out.starts_with("\nWarning: ini_get_all(): Extension \"nope\" cannot be found in ")
+            && out.ends_with(" on line 5\nbool(false)\n"),
+        "{out:?}"
+    );
 }
 
 /// `phpinfo(0)` prints only the page header, as php-src's zero flag selects no section.
@@ -5268,23 +5316,24 @@ fn test_phpinfo_reports_ini_overrides() {
     let out = compile_and_run(
         r#"<?php
 ob_start(); phpinfo(); $o = ob_get_clean();
-echo str_contains($o, "display_errors => Off") ? "1" : "0";
-echo str_contains($o, "html_errors => On") ? "1" : "0";
-echo str_contains($o, "date.timezone => Europe/Paris") ? "1" : "0";
+echo str_contains($o, "display_errors => Off => Off") ? "1" : "0";
+echo str_contains($o, "html_errors => On => On") ? "1" : "0";
+echo str_contains($o, "date.timezone => Europe/Paris => Europe/Paris") ? "1" : "0";
 "#,
     );
     assert_eq!(out, "111");
 }
 
-/// `phpinfo(INFO_MODULES)` reports fileinfo from the compiler-shipped AOT surface, matching
-/// `extension_loaded('fileinfo')`; the eval interpreter keeps its own list without it.
+/// `phpinfo(INFO_MODULES)` lists the modules `extension_loaded()` knows: a program that never
+/// uses fileinfo does not have it.
 #[test]
-fn test_phpinfo_reports_fileinfo_support() {
+fn test_phpinfo_lists_the_loaded_modules_only() {
     let out = compile_and_run(
         r#"<?php
 ob_start(); phpinfo(8); $output = ob_get_clean();
 echo str_contains($output, "fileinfo support => enabled") ? "yes" : "no";
+echo extension_loaded("fileinfo") ? "yes" : "no";
 "#,
     );
-    assert_eq!(out, "yes");
+    assert_eq!(out, "nono");
 }

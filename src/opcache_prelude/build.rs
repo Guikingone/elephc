@@ -1339,7 +1339,7 @@ pub(crate) fn cli_ini_get_decl() -> Stmt {
             ),
             s_if(
                 e_binop(e_var("__elephc_oc"), BinOp::StrictEq, e_bool(false)),
-                vec![s_return(e_bool(false))],
+                crate::shared_ini_prelude::registered_directive(elephc_builtin_contract::mbstring_abi::ini::INI_GET),
                 vec![],
                 None,
             ),
@@ -1399,7 +1399,8 @@ pub(crate) fn cli_ini_set_decl() -> Stmt {
         crate::shared_ini_prelude::memory_limit_set(false),
     ];
     body.extend(opcache_ini_set_arms());
-    body.push(s_return(e_bool(false)));
+    // A compiled-in `opcache.*` key has no row in the shared store, so it still fails.
+    body.extend(crate::shared_ini_prelude::registered_directive(elephc_builtin_contract::mbstring_abi::ini::INI_SET));
     function("ini_set")
         .param("option", TypeExpr::Str)
         .param(
@@ -1504,12 +1505,26 @@ pub(crate) fn ini_module_known_decl(names: &[String]) -> Stmt {
     function("__elephc_ini_module_known")
         .param("m", t_nullable(TypeExpr::Str))
         .returns(TypeExpr::Bool)
-        .body(vec![s_return(or_chain(
-            names
-                .iter()
-                .map(|name| e_binop(e_var("m"), BinOp::StrictEq, e_str(name)))
-                .collect(),
-        ))])
+        .body(vec![
+            s_if(
+                or_chain(
+                    names
+                        .iter()
+                        .map(|name| e_binop(e_var("m"), BinOp::StrictEq, e_str(name)))
+                        .collect(),
+                ),
+                vec![s_return(e_bool(true))],
+                vec![],
+                None,
+            ),
+            // Every loaded extension is known, by its lowercase name only.
+            s_assign("name", e_cast(CastType::String, e_var("m"))),
+            s_return(e_binop(
+                e_binop(e_call("strtolower", vec![e_var("name")]), BinOp::StrictEq, e_var("name")),
+                BinOp::And,
+                e_call("extension_loaded", vec![e_var("name")]),
+            )),
+        ])
         .build()
 }
 

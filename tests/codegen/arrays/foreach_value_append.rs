@@ -338,3 +338,80 @@ echo "|end";
     assert_eq!(out.stdout, "~c|2:ab|~a~b|end", "{}", out.stderr);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A list only a `continue` or `break` edge fills keeps its element type after the loop: read
+/// through the `[]` it started as, every string came back empty.
+#[test]
+fn test_a_list_filled_before_a_loop_jump_reads_back() {
+    let out = compile_and_run(
+        r#"<?php
+function continued(array $in): void {
+    $kept = [];
+    foreach ($in as $item) {
+        $name = (string) $item;
+        if ($name !== 'skip') { $kept[] = $name; continue; }
+        echo $name, ';';
+    }
+    foreach ($kept as $name) { echo '[', $name, ']'; }
+    echo count($kept), "\n";
+}
+function broken(array $in): void {
+    $kept = [];
+    $i = 0;
+    while ($i < count($in)) {
+        $name = (string) $in[$i++];
+        if ($name === 'b') { $kept[] = $name; break; }
+        echo $name, ';';
+    }
+    foreach ($kept as $name) { echo '[', $name, ']'; }
+    echo "\n";
+}
+function keyed(array $in): void {
+    $kept = [];
+    for ($i = 0; $i < count($in); $i++) {
+        $name = (string) $in[$i];
+        if ($name !== 'skip') { $kept[$name] = strtoupper($name); continue; }
+        echo $name, ';';
+    }
+    foreach ($kept as $key => $name) { echo $key, '=', $name, ','; }
+    echo "\n";
+}
+continued(['calendar', 'skip', 'zz']);
+continued([]);
+broken(['a', 'b', 'c']);
+broken([]);
+keyed(['x', 'skip', 'y']);
+keyed([]);
+"#,
+    );
+    assert_eq!(out, "skip;[calendar][zz]2\n0\na;[b]\n\nskip;x=X,y=Y,\n\n");
+}
+
+/// Sorting a list of strings with a callback keeps its raw string slots: the functions that copy
+/// elements afterwards read them by the type the checker still gives the list.
+#[test]
+fn test_a_list_sorted_by_callback_keeps_its_element_layout() {
+    let out = compile_and_run(
+        r#"<?php
+$list = explode(',', 'b,A,c');
+usort($list, 'strcasecmp');
+echo implode(',', array_values($list)), '|', implode(',', array_merge($list, ['d'])), '|';
+echo implode(',', array_slice($list, 1)), '|', implode(',', array_reverse($list)), '|';
+echo implode(',', array_unique($list)), '|', implode(',', array_pad($list, 4, 'e')), '|';
+echo implode(',', array_filter($list, fn (string $v): bool => $v !== 'c')), '|';
+class Names {
+    /** @var string[] */
+    public array $all = [];
+    public static array $shared = [];
+}
+$names = new Names();
+$names->all = explode(',', 'b,A,c');
+usort($names->all, 'strcasecmp');
+echo implode(',', array_values($names->all)), '|';
+Names::$shared = explode(',', 'z,Y');
+usort(Names::$shared, 'strcasecmp');
+echo implode(',', array_merge(Names::$shared, ['x'])), "\n";
+"#,
+    );
+    assert_eq!(out, "A,b,c|A,b,c,d|b,c|c,b,A|A,b,c|A,b,c,e|A,b|A,b,c|Y,z,x\n");
+}

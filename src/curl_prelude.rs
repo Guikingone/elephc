@@ -2038,24 +2038,6 @@ function curl_version(): array|false {
 }
 
 
-// Renders the curl section of phpinfo(). The `phpinfo()` builtin emits its own compile-time
-// table, then calls this helper when the curl prelude is present, so the feature rows come from
-// the SAME runtime curl_version() answer the fixture compares against.
-function __elephc_curl_phpinfo_section(): void {
-    $info = curl_version();
-    if (!is_array($info)) {
-        return;
-    }
-    $features = $info["feature_list"];
-    if (!is_array($features)) {
-        return;
-    }
-    echo "\ncurl\n\n";
-    foreach ($features as $key => $value) {
-        echo $key . " => " . ($value ? "Yes" : "No") . "\n";
-    }
-}
-
 // THE MULTI HANDLE CARRIES AN IDENTITY MAP, AND THAT IS THE WHOLE DESIGN OF THIS CLASS.
 //
 // `curl_multi_info_read()` must hand back the SAME `CurlHandle` OBJECT that was added

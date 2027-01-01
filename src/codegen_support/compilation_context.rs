@@ -121,43 +121,6 @@ pub(crate) fn compile_target() -> crate::codegen_support::platform::Target {
         .unwrap_or_else(crate::codegen_support::platform::Target::detect_host)
 }
 
-/// Extensions every AOT elephc binary reports as loaded, matching `extension_loaded()`.
-///
-/// `fileinfo` is listed even when the program never references it: the compiler ships the
-/// extension surface and links the managed bridge on first use. The eval interpreter keeps its
-/// own list and does not provide fileinfo.
-pub(crate) const CORE_LOADED_EXTENSIONS: &[&str] = &[
-    "Core",
-    "standard",
-    "SPL",
-    "json",
-    "pcre",
-    "date",
-    "ctype",
-    "mbstring",
-    "random",
-    "Reflection",
-    "Zend OPcache",
-    "fileinfo",
-];
-
-/// Returns the effective extension set: core modules plus the bridges linked into this build.
-pub(crate) fn loaded_extension_names() -> Vec<String> {
-    let mut names: Vec<String> = CORE_LOADED_EXTENSIONS
-        .iter()
-        .map(|name| (*name).to_string())
-        .collect();
-    for extension in linked_extensions() {
-        if !names
-            .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&extension))
-        {
-            names.push(extension);
-        }
-    }
-    names
-}
-
 /// Sets the number of autoload rules registered.
 pub fn set_autoload_rule_count(n: usize) {
     AUTOLOAD_RULE_COUNT.with(|c| c.set(n));

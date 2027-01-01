@@ -9,9 +9,9 @@
 //! - Runtime changes respect access masks and preserve leased PHP string identities.
 //! - Request reset restores the configured global values, including display_errors.
 
-use elephc_builtin_contract::mbstring_abi::ini::core::{lookup, Key, DIRECTIVES, REGISTRATION_ORDER};
+use elephc_builtin_contract::mbstring_abi::ini::{core::{lookup, Key, DIRECTIVES, REGISTRATION_ORDER}, registered::core_module};
 use crate::{arrays::{ArrayGraph, Key as ArrayKey, Value}, coercion::Diagnostic};
-use super::{IniString, ini::numeric};
+use super::{registered_ini::RegisteredIni, IniString, ini::numeric};
 
 /// One request's raw Core settings and their already-validated parser values.
 #[derive(Clone)]
@@ -21,6 +21,7 @@ pub struct CoreIni {
     max_variables: i64,
     max_nesting: i64,
     display_errors: u8,
+    registered: RegisteredIni,
 }
 
 impl Default for CoreIni {
@@ -30,14 +31,14 @@ impl Default for CoreIni {
         let max_variables = numeric::quantity(&global[Key::MaxVariables as usize]).0;
         let max_nesting = numeric::quantity(&global[Key::MaxNesting as usize]).0;
         let display_errors = numeric::display_errors(&global[Key::DisplayErrors as usize]);
-        Self { local: global.clone(), global, max_variables, max_nesting, display_errors }
+        Self { local: global.clone(), global, max_variables, max_nesting, display_errors, registered: RegisteredIni::new(&[]) }
     }
 }
 
 impl CoreIni {
     /// Applies final raw overrides in registration order, retaining defaults after rejected values.
     pub fn with_overrides(overrides: &[(Vec<u8>, Vec<u8>)]) -> (Self, Vec<Diagnostic>) {
-        let mut state = Self::default();
+        let mut state = Self { registered: RegisteredIni::new(overrides), ..Self::default() };
         let mut diagnostics = Vec::new();
         for key in REGISTRATION_ORDER {
             let directive = &DIRECTIVES[key as usize];
@@ -77,11 +78,16 @@ impl CoreIni {
     }
 
     /// Returns one independently retained raw local string, or None for an unknown exact name.
-    pub fn get(&self, name: &[u8]) -> Option<IniString> { Some(self.local[lookup(name)? as usize].scalar_result()) }
+    pub fn get(&self, name: &[u8]) -> Option<IniString> {
+        match lookup(name) {
+            Some(key) => Some(self.local[key as usize].scalar_result()),
+            None => self.registered.get(name),
+        }
+    }
 
     /// Applies a permitted runtime setting and returns its previous exact string identity.
     pub fn set(&mut self, name: &[u8], value: IniString) -> Option<IniString> {
-        let key = lookup(name)?;
+        let Some(key) = lookup(name) else { return self.registered.set(name, value) };
         if DIRECTIVES[key as usize].access & 1 == 0 { return None; }
         // Only display_errors derives a parsed mode; every other Core directive stores its
         // raw string as given.
@@ -95,12 +101,16 @@ impl CoreIni {
 
     /// Restores a user-modifiable setting to its startup string and parsed value.
     pub fn restore(&mut self, name: &[u8]) {
-        if let Some(key) = lookup(name) { self.set(name, self.global[key as usize].clone()); }
+        match lookup(name) {
+            Some(key) => { self.set(name, self.global[key as usize].clone()); },
+            None => self.registered.restore(name),
+        }
     }
 
     /// Restores request-local mutations while retaining validated startup limits and separators.
     pub fn reset(&mut self) {
         self.local = self.global.clone();
+        self.registered.reset();
         self.display_errors = numeric::display_errors(&self.local[Key::DisplayErrors as usize]);
     }
 
@@ -118,27 +128,50 @@ impl CoreIni {
     /// Returns PHP's disabled, stdout, or stderr display mode without collapsing its raw INI value.
     pub fn display_errors(&self) -> u8 { self.display_errors }
 
-    /// Builds a sorted Core directive graph with an identity owner for every string-valued cell.
-    pub fn all(&self, details: bool) -> (ArrayGraph, Vec<(usize, usize, IniString)>) {
+    /// Lists the directives in name order with an identity owner for every string-valued cell:
+    /// those of the lower-case `module`, or every one but mbstring's own.
+    pub fn all(&self, details: bool, module: Option<&[u8]>) -> (ArrayGraph, Vec<(usize, usize, IniString)>) {
+        let parsed = DIRECTIVES.iter().enumerate()
+            .filter(|(_, directive)| module.is_none_or(|module| core_module(directive.name).to_ascii_lowercase().as_bytes() == module))
+            .map(|(index, directive)| {
+                // php registers these two without a default: an untouched one lists as null.
+                let text = |value: &IniString| {
+                    let unset = value.is_empty() && matches!(directive.name, "open_basedir" | "filter.default_flags");
+                    (!unset).then(|| value.clone())
+                };
+                (directive.name, directive.access, text(&self.global[index]), text(&self.local[index]))
+            });
+        let registered = self.registered.rows(module).into_iter().map(|row| (row.name, row.access, row.global, row.local));
+        let mut rows: Vec<_> = parsed.chain(registered).collect();
+        rows.sort_by_key(|row| row.0);
         let mut arrays = vec![Vec::new()];
         let mut strings = Vec::new();
-        for (index, directive) in DIRECTIVES.iter().enumerate() {
-            let mut raw = |value: &IniString, array, entry| {
-                strings.push((array, entry, value.clone()));
-                Value::String(value.to_vec())
+        for (index, (name, access, global, local)) in rows.into_iter().enumerate() {
+            let mut raw = |value: Option<IniString>, array, entry| match value {
+                Some(value) => { let text = Value::String(value.to_vec()); strings.push((array, entry, value)); text },
+                None => Value::Null,
             };
             let value = if details {
                 let child = arrays.len();
                 arrays.push(vec![
-                    (ArrayKey::String(b"global_value".to_vec()), raw(&self.global[index], child, 0)),
-                    (ArrayKey::String(b"local_value".to_vec()), raw(&self.local[index], child, 1)),
-                    (ArrayKey::String(b"access".to_vec()), Value::Int(directive.access as i64)),
+                    (ArrayKey::String(b"global_value".to_vec()), raw(global, child, 0)),
+                    (ArrayKey::String(b"local_value".to_vec()), raw(local, child, 1)),
+                    (ArrayKey::String(b"access".to_vec()), Value::Int(access as i64)),
                 ]);
                 Value::Array(child)
-            } else { raw(&self.local[index], 0, index) };
-            arrays[0].push((ArrayKey::String(directive.name.as_bytes().to_vec()), value));
+            } else { raw(local, 0, index) };
+            arrays[0].push((ArrayKey::String(name.as_bytes().to_vec()), value));
         }
         (ArrayGraph::new(0, arrays).expect("unique Core keys and complete detail children"), strings)
+    }
+
+    /// The encodings php derives from `internal_encoding`, `input_encoding` and `output_encoding`,
+    /// each falling back to `default_charset`.
+    pub(crate) fn encodings(&self) -> [Vec<u8>; 3] {
+        let text = |name: &[u8]| self.registered.get(name).map(|value| value.split(|byte| *byte == 0).next().unwrap().to_vec())
+            .filter(|value| !value.is_empty());
+        let charset = text(b"default_charset").unwrap_or_else(|| b"UTF-8".to_vec());
+        [b"internal_encoding".as_slice(), b"input_encoding", b"output_encoding"].map(|name| text(name).unwrap_or_else(|| charset.clone()))
     }
 }
 

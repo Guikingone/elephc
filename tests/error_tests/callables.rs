@@ -64,9 +64,11 @@ fn test_error_capped_string_replace_callable_rejects_fourth_argument() {
     );
 }
 
-/// Final-pass callable argument errors remain fatal even beside calls whose metadata stabilized.
+/// A `callable` parameter handed `null`, or a property that is still null, is no compile error:
+/// php binds both when the call runs and throws `TypeError: CallableParameterGuard::accept():
+/// Argument #1 ($callback) must be of type callable, null given`, as the compiled program does.
 #[test]
-fn test_error_callable_property_metadata_does_not_hide_invalid_arguments() {
+fn test_callable_parameter_null_arguments_are_left_to_run_time() {
     for source in [
         r#"<?php
 class CallableParameterGuard {
@@ -80,7 +82,7 @@ $guard->accept($guard->callback);
 $guard->accept(null);
 "#,
     ] {
-        expect_error(source, "parameter $callback expects callable, got null");
+        expect_php_accepts(source, "parameter $callback expects callable, got null");
     }
     // The untouched property is only null at run time: php throws the TypeError when the call
     // runs, and so does the compiled program, so the checker accepts it.
@@ -966,12 +968,12 @@ fn test_error_func_get_arg_requires_position() {
     );
 }
 
-/// Verifies a callable string that names nothing is rejected at compile time with the reason
-/// spelled out. PHP throws `TypeError` when the call runs; elephc resolves callables
-/// statically, so the same program cannot be built.
+/// A callable string that names nothing is accepted: php binds it when the call runs and throws
+/// `TypeError: apply(): Argument #1 ($f) must be of type callable, string given`, as the
+/// compiled program does.
 #[test]
-fn test_error_callable_parameter_rejects_unknown_name_string() {
-    expect_error(
+fn test_callable_parameter_unknown_name_string_is_left_to_run_time() {
+    expect_php_accepts(
         "<?php function apply(callable $f, string $s) { return $f($s); } echo apply(\"nosuchfn\", \"a\");",
         "Undefined function for first-class callable: nosuchfn",
     );
@@ -1330,12 +1332,12 @@ fn test_error_direct_mixed_argument_does_not_gain_descriptor_unboxing() {
     }
 }
 
-/// A union of `callable` with a coercible scalar keeps the descriptor rules: a string that is
-/// not callable, or an array, does not bind to `int|callable`, as a parameter or a return.
-/// PHP raises `must be of type callable|int, string given` at run time for the same calls.
+/// A union of `callable` with a coercible scalar: a non-callable string or an array handed to an
+/// `int|callable` parameter is php's run-time `TypeError` (`must be of type callable|int, ...
+/// given`), so it compiles. Returning a non-callable string from `int|callable` is still refused.
 #[test]
-fn test_error_scalar_callable_union_rejects_non_callables() {
-    for (source, expected) in [
+fn test_scalar_callable_union_arguments_are_left_to_run_time() {
+    for (source, former_diagnostic) in [
         (
             "<?php function u(int|callable $v): string { return gettype($v); } echo u(\"not_a_function\");",
             "expects int|callable, got string",
@@ -1344,19 +1346,19 @@ fn test_error_scalar_callable_union_rejects_non_callables() {
             "<?php function u(int|callable $v): string { return gettype($v); } echo u([1, 2]);",
             "expects int|callable, got array",
         ),
-        (
-            "<?php function u(): int|callable { return \"not_a_function\"; } echo gettype(u());",
-            "int|callable",
-        ),
     ] {
-        expect_error(source, expected);
+        expect_php_accepts(source, former_diagnostic);
     }
+    expect_error(
+        "<?php function u(): int|callable { return \"not_a_function\"; } echo gettype(u());",
+        "int|callable",
+    );
 }
 
-/// Verifies a literal name that names nothing is a compile error for an element of a declared
-/// `callable ...$fs` variadic too, positional or named, as it is for a regular `callable`
-/// parameter, also when the callee's signature was resolved before the call. A name inside a
-/// spread binds to a parameter only at run time, so it stays PHP's runtime `TypeError`.
+/// A literal name that names nothing is a compile error for an element of a declared
+/// `callable ...$fs` variadic, positional or named. At a regular `callable` parameter of a closure
+/// or a function it is accepted: php binds it when the call runs and throws `TypeError:
+/// ... Argument #1 ($f) must be of type callable, string given`, as the compiled program does.
 #[test]
 fn test_error_declared_callable_variadic_rejects_unknown_literal_name() {
     expect_error(
@@ -1374,14 +1376,14 @@ echo every(foo: "no_such_function");
 "#,
         "Undefined function for first-class callable: no_such_function",
     );
-    expect_error(
+    expect_php_accepts(
         r#"<?php
 $apply = function (callable $f) { return 1; };
 echo $apply("no_such_function");
 "#,
         "Undefined function for first-class callable: no_such_function",
     );
-    expect_error(
+    expect_php_accepts(
         r#"<?php
 function apply(callable $f): int { return 1; }
 echo apply($argc > 0 ? "strlen" : "no_such_function");

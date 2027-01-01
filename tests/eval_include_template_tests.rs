@@ -79,9 +79,9 @@ fn run_templates(prefix: &str, templates: &[(&str, &[u8])]) -> Output {
     Command::new(dir.join("main")).output().expect("failed to run binary")
 }
 
-/// Compiles `main.php` in `dir`.
+/// Compiles `main.php` in `dir`, linking the interpreter its `eval()` needs (`--with-eval`).
 fn compile(dir: &Path) {
-    let output = Command::new(elephc_bin()).arg("build")
+    let output = Command::new(elephc_bin()).arg("build").arg("--with-eval")
         .env("XDG_CACHE_HOME", dir.join("cache-root"))
         .env("ELEPHC_RUNTIME_CACHE_DIR", crate::shared_runtime_cache_dir())
         .current_dir(dir)

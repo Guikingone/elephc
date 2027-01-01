@@ -51,10 +51,12 @@ fn test_guarded_union_assignment_preserves_declared_boundaries() {
     }
 }
 
-/// Verifies the literal `false` parameter type rejects `true` rather than widening to bool.
+/// A literal `false` parameter handed `true` compiles: php throws `TypeError: onlyFalse():
+/// Argument #1 ($value) must be of type false, true given` when the call runs, as the compiled
+/// program does.
 #[test]
-fn test_literal_false_parameter_rejects_true() {
-    expect_error(
+fn test_literal_false_parameter_given_true_is_left_to_run_time() {
+    expect_php_accepts(
         "<?php function onlyFalse(false $value): void {} onlyFalse(true);",
         "Function 'onlyFalse' parameter $value expects false, got bool",
     );

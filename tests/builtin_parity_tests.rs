@@ -42,7 +42,9 @@ const CURL_SURFACE_LEN: usize = if cfg!(feature = "curl") { 35 } else { 0 };
 // hash and PostgreSQL families plus the prelude surfaces the no-interpreter Symfony work added.
 // The catalog merge reconciles main's `catalog_data` split with the branch's additions, so the
 // number is re-derived from the merged catalog rather than copied from either side.
-const PRELUDE_PROVIDED_NON_CURL: usize = 519 + 123 + 137 + 19;
+// The last term counts `connection_aborted`, `connection_status`, `ignore_user_abort`,
+// `deflate_init`, `deflate_add` and the four `inflate_*` functions, all declared by preludes.
+const PRELUDE_PROVIDED_NON_CURL: usize = 519 + 123 + 137 + 19 + 9;
 
 /// The two curl contracts whose eval route needs caller-addressable storage.
 ///
@@ -97,7 +99,7 @@ fn non_registry_surfaces_have_complete_backend_contracts() {
     let pgsql = elephc_builtin_contract::pgsql_functions();
     assert_eq!(pgsql.len(), 123, "the complete ext/pgsql PHP surface");
     let exceptional_len = exceptional.len();
-    assert_eq!(exceptional_len, 582 + pgsql.len() + 137 + 19);
+    assert_eq!(exceptional_len, 582 + pgsql.len() + 137 + 19 + 9);
 
     let mut language_constructs = 0;
     let mut dedicated_syntax = 0;
@@ -164,7 +166,7 @@ fn non_registry_surfaces_have_complete_backend_contracts() {
         BTreeSet::from(["func_get_arg", "func_get_args", "func_num_args"])
     );
     assert_eq!(rewrites, 54);
-    assert_eq!(preludes.len(), 519 + pgsql.len() + 137 + 19);
+    assert_eq!(preludes.len(), 519 + pgsql.len() + 137 + 19 + 9);
     for contract in pgsql {
         assert!(
             preludes.contains(contract.name),

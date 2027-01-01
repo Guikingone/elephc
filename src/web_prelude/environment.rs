@@ -19,14 +19,15 @@ use crate::prelude_prune::usage::{self, Usage};
 /// `$_SERVER` never carries it: `php -S` leaves the environment out of `$_SERVER` (only `$_ENV`).
 ///
 /// The parser rewrites `$GLOBALS['_ENV']` to its global alias and a whole-array `$GLOBALS` read
-/// to the globals snapshot call, so both spellings are checked here as well.
+/// to the globals snapshot call, so both spellings are checked here as well. `phpinfo()` prints
+/// the array, and its declaration is injected after this scan.
 pub(super) fn is_observable(program: &[Stmt], usage: &Usage) -> bool {
     let observed = |name: &str| {
         usage.variables.contains(name) || usage.storage_variables.contains(name)
     };
     ["_ENV", "GLOBALS"].iter().any(|name| {
         observed(name) || observed(&crate::globals_array::alias_name(name))
-    }) || ["eval", "get_defined_vars", "compact", crate::globals_array::SNAPSHOT_FUNCTION]
+    }) || ["eval", "get_defined_vars", "compact", "phpinfo", crate::globals_array::SNAPSHOT_FUNCTION]
         .iter()
         .any(|name| usage.references(name))
         || ["eval", "get_defined_vars"].iter().any(|name| usage.literals.contains(*name))

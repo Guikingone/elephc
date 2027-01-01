@@ -114,7 +114,7 @@ fn a_close_tag_in_eval_switches_to_inline_html_as_php_does() {
     fs::write(dir.join("main.php"), HARNESS).unwrap();
     fs::write(dir.join("cases.txt"), CASES.join("\n") + "\n").unwrap();
     eprintln!("inline HTML fixture: compiling");
-    let output = Command::new(elephc_bin()).arg("build")
+    let output = Command::new(elephc_bin()).arg("build").arg("--with-eval")
         .env("XDG_CACHE_HOME", dir.join("cache-root"))
         .env("ELEPHC_RUNTIME_CACHE_DIR", crate::shared_runtime_cache_dir())
         .current_dir(&dir)

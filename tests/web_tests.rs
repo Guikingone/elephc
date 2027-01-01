@@ -4209,6 +4209,28 @@ fn web_keep_alive_reuses_connection() {
     assert!(resp2.contains("200") && resp2.contains("hi"), "keep-alive reuse failed: {:?}", resp2);
 }
 
+/// A client that shuts its sending side down after the request still gets its answer, as under
+/// `php -S`: the closed read side used to end the connection before the handler ran. Only the
+/// default isolation answers it; with handlers in their own processes that close cancels them.
+#[test]
+fn web_answers_a_client_that_half_closes() {
+    let dir = make_test_dir("web_half_close");
+    let bin = compile_web(&dir, "<?php echo \"body:\", file_get_contents('php://input');", "app");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let mut child = spawn_server(&bin, &addr, "1");
+    wait_until_ready(&addr);
+    let mut stream = TcpStream::connect(&addr).expect("connect half-closing client");
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let request = format!("POST / HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 3\r\n\r\nabc");
+    stream.write_all(request.as_bytes()).unwrap();
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut response = String::new();
+    let read = stream.read_to_string(&mut response);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(read.is_ok() && response.contains("body:abc"), "{read:?} {response:?}");
+}
+
 /// Regression: a request with many query parameters must not corrupt $_GET. The
 /// superglobal assoc array grows past its initial capacity; before the fix the
 /// grown table pointer was not written back to global storage, corrupting the
@@ -6623,16 +6645,46 @@ fn web_startup_warnings_head_the_response_like_php() {
     }
 }
 
-/// `phpinfo()` prints an HTML page under a web SAPI.
+/// `phpinfo()` prints php's HTML page under a web SAPI: escaped values, the request arrays and
+/// the process environment, whether or not the program itself reads them.
 #[test]
 fn web_phpinfo_is_an_html_page() {
     let dir = make_test_dir("web_phpinfo");
     let bin = compile_web(&dir, "<?php phpinfo();", "app");
     let addr = format!("127.0.0.1:{}", free_port());
     let _server = spawn_server(&bin, &addr, "1");
-    let body = body_of(&addr, "GET", "/", &[], "");
+    let body = body_of(&addr, "GET", "/?x=1&y[]=2&z=%3Cb%3E", &[("Cookie", "k=v")], "");
     assert!(body.starts_with("<!DOCTYPE html") && body.ends_with("</div></body></html>"), "{body}");
-    assert!(body.contains("<tr><td class=\"e\">html_errors </td><td class=\"v\">On </td></tr>"), "{body}");
+    for row in [
+        "<h1 class=\"p\">PHP Version 8.5.0</h1>",
+        "<h2><a name=\"module_core\" href=\"#module_core\">Core</a></h2>",
+        "<tr><td class=\"e\">html_errors</td><td class=\"v\">On</td><td class=\"v\">On</td></tr>",
+        "<tr><td class=\"e\">$_GET['z']</td><td class=\"v\">&lt;b&gt;</td></tr>",
+        "<tr><td class=\"e\">$_REQUEST['x']</td><td class=\"v\">1</td></tr>",
+        "<tr><td class=\"e\">$_REQUEST['k']</td><td class=\"v\">v</td></tr>",
+        "<tr><td class=\"e\">$_GET['y']</td><td class=\"v\"><pre>Array\n(\n    [0] =&gt; 2\n)\n</pre></td></tr>",
+        "<tr><td class=\"e\">$_ENV['PATH']</td>",
+    ] {
+        assert!(body.contains(row), "{row} is missing from {body}");
+    }
+}
+
+/// `$_REQUEST` follows `request_order`, and `variables_order` while it has no value: php without
+/// a php.ini merges the cookies last, `--ini request_order=GP` leaves them out.
+#[test]
+fn web_request_array_follows_request_order() {
+    let source = "<?php echo json_encode($_REQUEST);";
+    for (flags, expected) in [
+        (&[][..], r#"{"a":"cookie","b":"2","c":"3"}"#),
+        (&["--ini", "request_order=GP"][..], r#"{"a":"get","b":"2"}"#),
+    ] {
+        let dir = make_test_dir("web_request_order");
+        let bin = compile_web_with_flags(&dir, source, "app", flags);
+        let addr = format!("127.0.0.1:{}", free_port());
+        let _server = spawn_server(&bin, &addr, "1");
+        let body = body_of(&addr, "GET", "/?a=get&b=2", &[("Cookie", "a=cookie; c=3")], "");
+        assert_eq!(body, expected, "{flags:?}");
+    }
 }
 
 /// Builds `n` fields `k0=0&k1=1…` with an optional name wrapper (`a[k%]`).

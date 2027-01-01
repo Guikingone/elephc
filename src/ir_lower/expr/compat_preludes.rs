@@ -1109,8 +1109,9 @@ pub(super) fn lower_backend_gap_builtin_shape(
                 && !tmp.contains(crate::names::SYNTHETIC_PLACE_LOCAL_STEM)
             {
                 use crate::synthetic_class::{
-                    e_array, e_call, e_index, e_str, e_var, s_array_push, s_assign, s_foreach,
+                    e_array, e_call, e_cast, e_index, e_str, e_var, s_array_push, s_assign, s_foreach,
                 };
+                let int = |name: &str| e_cast(crate::parser::ast::CastType::Int, e_var(name));
                 let callback = runtime_named_comparator_wrapper_args(ctx, args)[1].clone();
                 let list = format!("{tmp}_zs_list");
                 let sorted = format!("{tmp}_zs_sorted");
@@ -1132,9 +1133,11 @@ pub(super) fn lower_backend_gap_builtin_shape(
                         ),
                     ),
                     s_assign(&sorted, e_array(vec![])),
+                    // The position is cast: a boxed key reads boxed elements, and the local would
+                    // then hold boxes where its checked type still says raw ones.
                     s_foreach(e_var(&order), None, "__elephc_zs_position", vec![s_array_push(
                         &sorted,
-                        e_index(e_var(&list), e_var("__elephc_zs_position")),
+                        e_index(e_var(&list), int("__elephc_zs_position")),
                     )]),
                     s_assign(tmp, e_var(&sorted)),
                 ];

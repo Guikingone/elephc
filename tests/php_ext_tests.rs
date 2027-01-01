@@ -318,14 +318,16 @@ object(TwiceCounter)#3 (1) {\n  [\"twice\"]=>\n  int(8)\n}\n";
     // #3, where PHP prints #2: the wrapper identity table's weak reference to `$c` holds an
     // object id (see "Classes" in docs/beyond-php/php-extensions.md).
     assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
-    // PHP throws `Call to undefined method DemoCounter::__debugInfo()`; Elephc refuses the
-    // call when it compiles it, as it does for any undefined method of a known class.
-    let main = dir.join("direct.php");
-    fs::write(&main, "<?php\n(new DemoCounter(1))->__debugInfo();\n").unwrap();
-    let compile = Command::new(elephc()).arg("build").current_dir(&dir).arg(&main).output().expect("run elephc");
-    let stderr = String::from_utf8_lossy(&compile.stderr);
-    assert!(!compile.status.success(), "{stderr}");
-    assert!(stderr.contains("Undefined method: DemoCounter::__debugInfo"), "{stderr}");
+    // PHP throws `Call to undefined method DemoCounter::__debugInfo()` when the call runs, and so
+    // does the compiled program.
+    let direct = compile_and_run(
+        &dir,
+        r#"<?php
+try { (new DemoCounter(1))->__debugInfo(); } catch (Error $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#,
+    );
+    assert_success(&direct, "undefined method call");
+    assert_eq!(String::from_utf8_lossy(&direct.stdout), "Error: Call to undefined method DemoCounter::__debugInfo()\n");
     fs::remove_dir_all(dir).unwrap();
 }
 

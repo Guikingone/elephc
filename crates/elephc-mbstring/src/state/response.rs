@@ -47,6 +47,12 @@ impl Response {
         response
     }
 
+    /// Applies a run-time `default_mimetype` / `default_charset`, already validated by the INI store.
+    pub(crate) fn set_defaults(&mut self, mimetype: &[u8], charset: &[u8]) {
+        self.default_mimetype = mimetype.to_vec();
+        self.default_charset = charset.to_vec();
+    }
+
     /// Validates a header and returns its accepted wire spelling, or a nonthrowing PHP warning.
     /// None is ordinary rejection of an empty input line; callers still own header-list/status work.
     pub fn header(&mut self, line: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {

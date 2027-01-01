@@ -238,11 +238,11 @@ echo 'found=', $found, "\n";
 #[test]
 fn the_regex_note_is_only_for_programs_that_evaluate_code() {
     const NOTE: &str = "dynamic eval was compiled without optional regex support";
-    let compile_stderr = |name: &str, source: &str| -> String {
+    let compile_stderr = |name: &str, source: &str, flags: &[&str]| -> String {
         let dir = make_test_dir(name);
         fs::write(dir.join("lib.php"), "<?php $lib = 1;\n").unwrap();
         fs::write(dir.join("main.php"), source).unwrap();
-        let output = Command::new(elephc_bin()).arg("build")
+        let output = Command::new(elephc_bin()).arg("build").args(flags)
             .env("XDG_CACHE_HOME", dir.join("cache-root"))
             .env("ELEPHC_RUNTIME_CACHE_DIR", crate::shared_runtime_cache_dir())
             .current_dir(&dir)
@@ -258,10 +258,13 @@ fn the_regex_note_is_only_for_programs_that_evaluate_code() {
     let opcache_only = compile_stderr(
         "opcache_rt_regex_note_opcache_only",
         "<?php\nvar_dump(opcache_compile_file(__DIR__ . '/lib.php'));\n",
+        &[],
     );
     let evaluates = compile_stderr(
         "opcache_rt_regex_note_eval",
         "<?php\neval('$x = 1;' . str_repeat(' ', count($argv) - 1));\n",
+        // A computed fragment takes the linked interpreter.
+        &["--with-eval"],
     );
 
     assert!(
@@ -407,7 +410,7 @@ echo 'missing=', var_export(eval('return ' . $n . '(__DIR__ . "/never-existed.ph
     )
     .unwrap();
 
-    let bin = compile_with_flags(
+    let bin = compile_runtime_tier(
         &dir,
         &["opcache.enable_cli=1", "opcache.file_update_protection=0"],
         &["--php-version", "8.5"],
@@ -962,7 +965,7 @@ echo 'r=', (is_array(eval($code)) ? 'array' : 'false'), "\n";
 "#,
     );
 
-    let output = run_binary(&compile_with_flags(
+    let output = run_binary(&compile_runtime_tier(
         &dir,
         &["opcache.enable_cli=1"],
         &["--php-version", "8.5"],
@@ -1047,7 +1050,7 @@ echo "protection=", $c["directives"]["opcache.file_update_protection"], "\n";
 
     let dir = make_test_dir("opcache_rt_opaque_enabled");
     write_dynamic_fixture(&dir, driver);
-    let binary = compile_with_flags(
+    let binary = compile_runtime_tier(
         &dir,
         &["opcache.enable_cli=1", "opcache.file_update_protection=0"],
         &["--php-version", "8.5"],
@@ -1061,7 +1064,7 @@ echo "protection=", $c["directives"]["opcache.file_update_protection"], "\n";
 
     let dir = make_test_dir("opcache_rt_opaque_default");
     write_dynamic_fixture(&dir, driver);
-    let binary = compile_with_flags(&dir, &[], &["--php-version", "8.5"]);
+    let binary = compile_runtime_tier(&dir, &[], &["--php-version", "8.5"]);
     let (output, stderr) = run_binary_with_env(&binary, "REVIEW_CODE", probe);
     assert_eq!(field(&output, "compiled"), "false", "{output}\n{stderr}");
     assert_eq!(field(&output, "cached"), "false", "{output}\n{stderr}");
@@ -1223,7 +1226,7 @@ echo 'r=', $r, "\n";
 fn empty_path_probe_result(name: &str, probe: &str, ini: &[&str]) -> String {
     let dir = make_test_dir(name);
     write_dynamic_fixture(&dir, probe);
-    let output = run_binary(&compile_with_flags(&dir, ini, &["--php-version", "8.5"]));
+    let output = run_binary(&compile_runtime_tier(&dir, ini, &["--php-version", "8.5"]));
     field(&output, "r").to_string()
 }
 
@@ -1294,7 +1297,7 @@ eval('$unrelated = 1;' . str_repeat(' ', count($argv) - 1));
 echo 'r=', var_export(opcache_compile_file(__DIR__ . '/locked/lib.php'), true), "\n";
 "#,
     );
-    let bin = compile_with_flags(
+    let bin = compile_runtime_tier(
         &dir,
         &["opcache.enable_cli=1", "opcache.file_update_protection=0"],
         &["--php-version", "8.5"],
@@ -1340,7 +1343,7 @@ fn compile_file_reports_permission_denied_on_both_surfaces() {
     let run = |name: &str, probe: &str| -> (String, String) {
         let dir = make_test_dir(name);
         write_dynamic_fixture(&dir, probe);
-        let bin = compile_with_flags(
+        let bin = compile_runtime_tier(
             &dir,
             &["opcache.enable_cli=1", "opcache.file_update_protection=0"],
             &["--php-version", "8.5"],
@@ -1590,7 +1593,7 @@ echo 'r=', (eval('return ' . $f . '($p, true);') ? 'true' : 'false'), "\n";
 "#,
     );
 
-    let output = run_binary(&compile_with_flags(
+    let output = run_binary(&compile_runtime_tier(
         &dir,
         &["opcache.enable_cli=1", "opcache.file_update_protection=0"],
         &["--php-version", "8.5"],
@@ -1785,7 +1788,7 @@ fn runtime_only_eval_opcache_reset_obeys_restrict_api() {
         "<?php $code = getenv('REVIEW_CODE'); eval($code);\n",
     )
     .unwrap();
-    let bin = compile(
+    let bin = compile_runtime_tier_default(
         &dir,
         &[
             "opcache.enable_cli=1",

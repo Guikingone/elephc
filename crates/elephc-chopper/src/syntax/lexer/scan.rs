@@ -45,9 +45,13 @@ pub(super) fn scan_tokens_in_source(
             pending_close_tag: false,
         },
     );
-    let Projection { mut cursor, mut tokens, error, .. } = projection;
+    let Projection { mut cursor, mut tokens, error, pending_close_tag } = projection;
     if let Some(error) = error {
         return Err(error);
+    }
+    if pending_close_tag {
+        // `echo 1 ?>` at the end of the file: no inline HTML follows to end the statement.
+        tokens.push(spanned(Token::InlineHtml(String::new()), cursor.span()));
     }
     cursor.skip_bytes(cursor.remaining().len());
     tokens.push(spanned(Token::Eof, cursor.span()));
@@ -149,6 +153,14 @@ impl CompilerOutput for Projection<'_> {
 }
 
 impl Projection<'_> {
+    /// Ends the statement a close tag left open when a re-entry tag directly follows it:
+    /// `echo 1 ?><?php` needs the empty marker no inline HTML carries.
+    fn end_closed_statement(&mut self, span: Span) {
+        if std::mem::take(&mut self.pending_close_tag) {
+            self.tokens.push(spanned(Token::InlineHtml(String::new()), span));
+        }
+    }
+
     /// Converts a bounded lexeme or decodes a string body opened by the byte scanner.
     fn project(&mut self, lexeme: CompilerLexeme, len: usize) -> Result<(), CompileError> {
         let span = self.cursor.span();
@@ -156,11 +168,7 @@ impl Projection<'_> {
         self.cursor.skip_bytes(len);
         let token = match lexeme {
             CompilerLexeme::OpenTag => {
-                if std::mem::take(&mut self.pending_close_tag) {
-                    // A close tag directly followed by a re-entry tag still terminates the
-                    // statement: `echo 1 ?><?php` needs the empty marker.
-                    self.tokens.push(spanned(Token::InlineHtml(String::new()), span));
-                }
+                self.end_closed_statement(span);
                 self.tokens.push(spanned(Token::OpenTag, span));
                 return Ok(());
             }
@@ -183,10 +191,14 @@ impl Projection<'_> {
             CompilerLexeme::Echo => Token::Echo,
             CompilerLexeme::EchoTag => {
                 // `<?=` is PHP's short echo tag: an `echo` for the expression that follows.
+                self.end_closed_statement(span);
                 self.tokens.push(spanned(Token::Echo, span));
                 return Ok(());
             }
-            CompilerLexeme::ReopenTag => return Ok(()),
+            CompilerLexeme::ReopenTag => {
+                self.end_closed_statement(span);
+                return Ok(());
+            }
             CompilerLexeme::DocComment => {
                 retain_declaration_doc_comment(
                     &mut self.tokens,

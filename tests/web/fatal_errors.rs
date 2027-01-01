@@ -148,20 +148,19 @@ fn web_front_controller_is_served_with_an_autoloaded_function() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// An include the build cannot answer (an entry whose top level would run again) names the file in
-/// the response and in the log instead of ending the worker without a word.
+/// A front controller with code before its runtime include is included again by that runtime, and
+/// its top level runs a second time, as php does (`php -S` answers `top top app dev helped`).
 #[test]
-fn web_refused_include_says_why() {
-    let dir = make_test_dir("web_refused_include");
+fn web_front_controller_top_level_runs_again_when_the_runtime_includes_it() {
+    let dir = make_test_dir("web_front_controller_top_level");
     let binary = compile_front_controller(&dir, "echo 'top ';\n");
     let mut server = serve_logged(&dir, &binary, "index");
     let response = http_get(&server.addr, "/");
     let _ = server.guard.kill();
     let _ = server.guard.wait();
     let log = fs::read_to_string(&server.log).unwrap();
-    for text in [response.as_str(), log.as_str()] {
-        assert!(text.contains("Cannot include '") && text.contains("index.php': it is part of this build"), "{text:?}");
-    }
-    assert!(log.starts_with("PHP Fatal error: ") || log.contains("\nPHP Fatal error: "), "{log}");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response:?}");
+    assert_eq!(raw_response_body(&response), "top top app dev helped", "{response:?}");
+    assert!(!log.contains("PHP Fatal error: "), "{log}");
     let _ = fs::remove_dir_all(&dir);
 }

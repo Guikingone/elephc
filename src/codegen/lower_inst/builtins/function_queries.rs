@@ -8,6 +8,8 @@
 //! - Keeps literal folding and baked dynamic lookup candidates derived from the same symbol sources.
 
 use super::*;
+use crate::codegen::shared_state::ModuleCallableIndex;
+use crate::ir::Module;
 
 /// Lowers `function_exists($name)` over the set of functions this program actually declares.
 ///
@@ -97,16 +99,31 @@ pub(in crate::codegen::lower_inst) fn literal_function_exists(
     bare_name: &str,
     strict_php: bool,
 ) -> bool {
-    if crate::ftp_prelude::hides_function(&ctx.module.class_infos, bare_name) {
+    module_function_exists(
+        ctx.module,
+        ctx.shared.module_callable_index(ctx.module),
+        bare_name,
+        strict_php,
+    )
+}
+
+/// [`literal_function_exists`] for a caller that has the module and no function being lowered.
+pub(in crate::codegen) fn module_function_exists(
+    module: &Module,
+    callables: &ModuleCallableIndex,
+    bare_name: &str,
+    strict_php: bool,
+) -> bool {
+    if crate::ftp_prelude::hides_function(&module.class_infos, bare_name) {
         return false;
     }
-    ctx.function_by_name(bare_name).is_some_and(|function|
+    callables.function(module, bare_name).is_some_and(|function|
         function.has_source_identity() && function.source_name.is_none())
-        || ctx.has_extern_function(bare_name)
+        || callables.has_extern(bare_name)
         || is_php_visible_builtin_function_for_target(
             bare_name,
             strict_php,
-            ctx.emitter.target,
+            module.target,
         )
         || (!bare_name.contains('\\')
             && crate::name_resolver::is_date_procedural_alias(bare_name))

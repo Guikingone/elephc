@@ -270,14 +270,12 @@ fn preloaded_declarations_are_usable_without_including_the_file() {
     );
 }
 
-/// Every `opcache.preload` given is a compile root, in order, not only the last: a binary that
-/// must answer under more than one configuration (Symfony's `--env=prod` and `--env=dev`, each with
-/// its own container preload) needs every root's declarations. A class both roots declare is
-/// declared once, and only the LAST preload's top level runs at startup, as php runs the one
-/// directive it was given. Before, the first preload was ignored: the dev container's classes were
-/// not in the binary and `bin/console about --env=dev` died on an include it could not run.
+/// Every `opcache.preload` given is a compile root, but only the LAST one runs and declares at
+/// startup, as php runs the single value a repeated directive ends up with: php prints
+/// `missing|second|shared` here, so a class only the first root loads is not declared. Before the
+/// earlier roots were compiled, `bin/console about --env=dev` died on an include it could not run.
 #[test]
-fn every_preload_directive_is_a_compile_root() {
+fn every_preload_directive_is_a_compile_root_and_only_the_last_one_runs() {
     let dir = make_test_dir("opcache_preload_multiple");
     let first = dir.join("first.php");
     let second = dir.join("second.php");
@@ -303,7 +301,7 @@ fn every_preload_directive_is_a_compile_root() {
             format!("opcache.preload={}", second.display()),
         ],
     );
-    assert_eq!(run_binary(&bin), "SECOND RAN\nfirst|second|shared\n");
+    assert_eq!(run_binary(&bin), "SECOND RAN\nmissing|second|shared\n");
 }
 
 /// A preload file's own `require_once` preloads TRANSITIVELY: reference PHP reports both files in

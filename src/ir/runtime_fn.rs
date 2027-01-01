@@ -1469,6 +1469,16 @@ impl RuntimeFnId {
             {
                 false
             }
+            // A list whose elements lowering boxed (`usort($names, 'strcasecmp')` sorts cells)
+            // makes the merge copy cells, whatever element type the checker read for it.
+            RuntimeFnId::ArrayMerge
+                if matches!(checked.codegen_repr(), PhpType::Array(element) if element.codegen_repr() != PhpType::Mixed)
+                    && arg_types.iter().any(|ty| {
+                        matches!(ty.codegen_repr(), PhpType::Array(element) if element.codegen_repr() == PhpType::Mixed)
+                    }) =>
+            {
+                false
+            }
             // The boxed merge helper writes Mixed cells into an ordinary hash. The checker's
             // concrete array shape describes the logical values, not that storage, so the
             // backend must derive its own Mixed-valued hash type.

@@ -1346,14 +1346,17 @@ fn decl_stmt_bootstrap_30(populate_request: bool) -> Stmt {
     s_assign("_REQUEST", e_array(vec![]))
 }
 
-/// `bootstrap 31` — transcribed from the PHP form.
-fn decl_stmt_bootstrap_31(populate_request: bool) -> Stmt {
+/// Merges the request arrays `request_order` names into `$_REQUEST`, in its order.
+fn decl_stmts_request_sources(populate_request: bool, ini_overrides: &[(String, String)]) -> Vec<Stmt> {
     if !populate_request {
-        return s_expr(e_int(0));
+        return Vec::new();
     }
     // php merges the sources of `$_REQUEST` recursively: a nested array from `$_POST` is laid
     // over the same array from `$_GET` key by key, not swapped in whole.
-    s_assign("_REQUEST", e_call("__elephc_request_merge", vec![e_var("_REQUEST"), e_var("_GET")]))
+    crate::superglobals::request_sources(ini_overrides)
+        .into_iter()
+        .map(|source| s_assign("_REQUEST", e_call("__elephc_request_merge", vec![e_var("_REQUEST"), e_var(source)])))
+        .collect()
 }
 
 /// `__elephc_request_merge` — lays `$over` on `$base` the way php builds `$_REQUEST`: a key
@@ -1387,14 +1390,6 @@ fn decl_fn_elephc_request_merge() -> Stmt {
             s_return(e_var("base")),
         ])
         .build()
-}
-
-/// `bootstrap 32` — transcribed from the PHP form.
-fn decl_stmt_bootstrap_32(populate_request: bool) -> Stmt {
-    if !populate_request {
-        return s_expr(e_int(0));
-    }
-    s_assign("_REQUEST", e_call("__elephc_request_merge", vec![e_var("_REQUEST"), e_var("_POST")]))
 }
 
 /// `__elephc_web_env_snapshot` — returns the live process environment as PHP's `getenv()`
@@ -4854,20 +4849,63 @@ fn decl_fn_elephc_session_send_cache_headers() -> Stmt {
         .build()
 }
 
-/// `__elephc_ini_session_keys` — transcribed from the PHP form.
+/// The directives php's session module registers, in name order. `session.trans_sid_tags` and
+/// `session.trans_sid_hosts` belong to `standard`.
+const SESSION_DIRECTIVES: &[&str] = &[
+    "session.auto_start",
+    "session.cache_expire",
+    "session.cache_limiter",
+    "session.cookie_domain",
+    "session.cookie_httponly",
+    "session.cookie_lifetime",
+    "session.cookie_partitioned",
+    "session.cookie_path",
+    "session.cookie_samesite",
+    "session.cookie_secure",
+    "session.gc_divisor",
+    "session.gc_maxlifetime",
+    "session.gc_probability",
+    "session.lazy_write",
+    "session.name",
+    "session.referer_check",
+    "session.save_handler",
+    "session.save_path",
+    "session.serialize_handler",
+    "session.sid_bits_per_character",
+    "session.sid_length",
+    "session.upload_progress.cleanup",
+    "session.upload_progress.enabled",
+    "session.upload_progress.freq",
+    "session.upload_progress.min_freq",
+    "session.upload_progress.name",
+    "session.upload_progress.prefix",
+    "session.use_cookies",
+    "session.use_only_cookies",
+    "session.use_strict_mode",
+    "session.use_trans_sid",
+];
+
+/// `__elephc_ini_session_keys` — the session directives of the program's php version.
 fn decl_fn_elephc_ini_session_keys() -> Stmt {
+    let keys = |partitioned: bool| {
+        e_array(
+            SESSION_DIRECTIVES
+                .iter()
+                .filter(|name| partitioned || **name != "session.cookie_partitioned")
+                .map(|name| e_str(name))
+                .collect(),
+        )
+    };
     function("__elephc_ini_session_keys")
         .returns(t_array())
         .body(vec![
             s_if(
                 e_binop(e_call("__elephc_php_version_id", vec![]), BinOp::Lt, e_int(80500)),
-                vec![
-                    s_return(e_array(vec![e_str("session.name"), e_str("session.save_path"), e_str("session.save_handler"), e_str("session.cache_limiter"), e_str("session.cache_expire"), e_str("session.cookie_lifetime"), e_str("session.cookie_path"), e_str("session.cookie_domain"), e_str("session.cookie_secure"), e_str("session.cookie_httponly"), e_str("session.cookie_samesite"), e_str("session.use_cookies"), e_str("session.use_strict_mode"), e_str("session.use_only_cookies"), e_str("session.lazy_write"), e_str("session.use_trans_sid"), e_str("session.referer_check"), e_str("session.trans_sid_tags"), e_str("session.trans_sid_hosts"), e_str("session.serialize_handler"), e_str("session.gc_probability"), e_str("session.gc_divisor"), e_str("session.gc_maxlifetime"), e_str("session.sid_length"), e_str("session.sid_bits_per_character"), e_str("session.auto_start"), e_str("session.upload_progress.enabled"), e_str("session.upload_progress.cleanup"), e_str("session.upload_progress.prefix"), e_str("session.upload_progress.name"), e_str("session.upload_progress.freq"), e_str("session.upload_progress.min_freq")])),
-                ],
+                vec![s_return(keys(false))],
                 vec![],
                 None,
             ),
-            s_return(e_array(vec![e_str("session.name"), e_str("session.save_path"), e_str("session.save_handler"), e_str("session.cache_limiter"), e_str("session.cache_expire"), e_str("session.cookie_lifetime"), e_str("session.cookie_path"), e_str("session.cookie_domain"), e_str("session.cookie_secure"), e_str("session.cookie_partitioned"), e_str("session.cookie_httponly"), e_str("session.cookie_samesite"), e_str("session.use_cookies"), e_str("session.use_strict_mode"), e_str("session.use_only_cookies"), e_str("session.lazy_write"), e_str("session.use_trans_sid"), e_str("session.referer_check"), e_str("session.trans_sid_tags"), e_str("session.trans_sid_hosts"), e_str("session.serialize_handler"), e_str("session.gc_probability"), e_str("session.gc_divisor"), e_str("session.gc_maxlifetime"), e_str("session.sid_length"), e_str("session.sid_bits_per_character"), e_str("session.auto_start"), e_str("session.upload_progress.enabled"), e_str("session.upload_progress.cleanup"), e_str("session.upload_progress.prefix"), e_str("session.upload_progress.name"), e_str("session.upload_progress.freq"), e_str("session.upload_progress.min_freq")])),
+            s_return(keys(true)),
         ])
         .build()
 }
@@ -4942,7 +4980,7 @@ fn decl_fn_elephc_is_session_ini() -> Stmt {
                     None,
                 ),
             ]),
-            s_return(e_bool(false)),
+            s_return(e_not(not_url_scanner_trans_sid_option("option", "session."))),
         ])
         .build()
 }
@@ -5241,9 +5279,7 @@ fn decl_fn_ini_get() -> Stmt {
             ),
             s_if(
                 e_not(e_call("__elephc_is_session_ini", vec![e_var("option")])),
-                vec![
-                    s_return(e_bool(false)),
-                ],
+                crate::shared_ini_prelude::registered_directive(elephc_builtin_contract::mbstring_abi::ini::INI_GET),
                 vec![],
                 None,
             ),
@@ -5422,9 +5458,7 @@ fn decl_fn_ini_set() -> Stmt {
             ),
             s_if(
                 e_not(e_call("__elephc_is_session_ini", vec![e_var("option")])),
-                vec![
-                    s_return(e_bool(false)),
-                ],
+                crate::shared_ini_prelude::registered_directive(elephc_builtin_contract::mbstring_abi::ini::INI_SET),
                 vec![],
                 None,
             ),
@@ -5917,6 +5951,11 @@ fn decl_fn_elephc_ini_combined_details() -> Stmt {
                 s_assign("__elephc_access", e_ternary(e_call("__elephc_session_ini_perdir", vec![e_var("__elephc_ak")]), e_int(2), e_int(7))),
                 s_array_assign("__elephc_all", e_var("__elephc_ak"), e_array_assoc(vec![(e_str("global_value"), e_var("__elephc_av")), (e_str("local_value"), e_var("__elephc_av")), (e_str("access"), e_var("__elephc_access"))])),
             ]),
+            s_foreach(e_array(vec![e_str("session.trans_sid_hosts"), e_str("session.trans_sid_tags")]), None, "__elephc_ak", vec![
+                s_assign("__elephc_av", e_call("__elephc_ini_session_detail_value", vec![e_var("__elephc_ak")])),
+                s_assign("__elephc_access", e_ternary(e_call("__elephc_session_ini_perdir", vec![e_var("__elephc_ak")]), e_int(2), e_int(7))),
+                s_array_assign("__elephc_all", e_var("__elephc_ak"), e_array_assoc(vec![(e_str("global_value"), e_var("__elephc_av")), (e_str("local_value"), e_var("__elephc_av")), (e_str("access"), e_var("__elephc_access"))])),
+            ]),
             s_foreach(e_call("__elephc_opcache_ini_keys", vec![]), None, "__elephc_ok", vec![
                 s_assign("__elephc_ov", e_call("__elephc_opcache_ini_detail_value", vec![e_var("__elephc_ok")])),
                 s_array_assign("__elephc_all", e_var("__elephc_ok"), e_array_assoc(vec![(e_str("global_value"), e_var("__elephc_ov")), (e_str("local_value"), e_var("__elephc_ov")), (e_str("access"), e_call("__elephc_opcache_ini_access", vec![e_var("__elephc_ok")]))])),
@@ -5961,6 +6000,9 @@ fn decl_fn_elephc_ini_combined_plain() -> Stmt {
         .body(vec![
             s_assign("__elephc_all", e_array(vec![])),
             s_foreach(e_call("__elephc_ini_session_keys", vec![]), None, "__elephc_ak", vec![
+                s_array_assign("__elephc_all", e_var("__elephc_ak"), e_call("__elephc_ini_session_detail_value", vec![e_var("__elephc_ak")])),
+            ]),
+            s_foreach(e_array(vec![e_str("session.trans_sid_hosts"), e_str("session.trans_sid_tags")]), None, "__elephc_ak", vec![
                 s_array_assign("__elephc_all", e_var("__elephc_ak"), e_call("__elephc_ini_session_detail_value", vec![e_var("__elephc_ak")])),
             ]),
             s_foreach(e_call("__elephc_opcache_ini_keys", vec![]), None, "__elephc_ok", vec![
@@ -6275,10 +6317,11 @@ pub(crate) fn web_declarations_with_environment(
             decl_stmt_bootstrap_28(),
             decl_stmt_bootstrap_29(),
             decl_stmt_bootstrap_30(populate_request),
-            decl_stmt_bootstrap_31(populate_request),
-            decl_stmt_bootstrap_32(populate_request),
-            decl_stmt_bootstrap_33(populate_environment),
         ];
+        declarations.extend(decl_stmts_request_sources(populate_request, ini_overrides));
+        declarations.extend([
+            decl_stmt_bootstrap_33(populate_environment),
+        ]);
         declarations.extend(expose_php_stmt(ini_overrides));
         declarations.extend([
             decl_fn_elephc_emit_cookie(),

@@ -250,7 +250,8 @@ pub(in crate::interpreter) fn eval_network_env_values_result(
             _ => Err(EvalStatus::RuntimeFatal),
         },
         "phpinfo" => match evaluated_args {
-            [] | [_] => eval_phpinfo_result(values),
+            [] => eval_phpinfo_result(None, context, values),
+            [flags] => eval_phpinfo_result(Some(*flags), context, values),
             _ => Err(EvalStatus::RuntimeFatal),
         },
         "putenv" => {

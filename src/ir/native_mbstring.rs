@@ -87,11 +87,10 @@ pub fn case_call(module: &Module, function: &Function, inst: &Instruction) -> Op
 /// leaves the bridge out keeps UTF-8 as its internal encoding and `?` as its substitute
 /// character for its whole run.
 ///
-/// Any startup setting the bridge would receive rules the native helpers out, rather than
+/// Any startup setting text functions read rules the native helpers out, rather than
 /// deciding setting by setting which ones they would honor.
 pub fn case_calls_can_be_native() -> bool {
-    crate::mbstring_startup::arguments(&crate::codegen_support::ini_overrides())
-        == vec![b"UTF-8".to_vec(); 3]
+    crate::mbstring_startup::keeps_text_defaults(&crate::codegen_support::ini_overrides())
 }
 
 /// Returns whether this instruction is an `mb_check_encoding()` call answered natively.

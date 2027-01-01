@@ -263,6 +263,9 @@ echo probe_upper('ab'), ':', probe_width('abc'), "\n";
 /// `bootstrap80.php` among them -- before the spliced eager file ran. The guarded body was then
 /// skipped, so no `FunctionVariantMark` ran and `probe_upper()` was declared by nobody: Symfony's
 /// `UnicodeString` died on `Call to undefined function normalizer_is_normalized()`.
+///
+/// The include path is bounded to `pages/`, so the build needs no interpreter: a path that starts
+/// with a run-time value is refused unless `--with-eval` is given.
 #[test]
 fn an_eager_file_include_runs_its_guarded_bodies_in_a_program_with_a_runtime_include() {
     let out = compile_and_run_project(
@@ -275,10 +278,11 @@ fn an_eager_file_include_runs_its_guarded_bodies_in_a_program_with_a_runtime_inc
             (
                 "main.php",
                 r#"<?php
-if ($argc > 5) { include $argv[1]; }
+if ($argc > 5) { include __DIR__ . '/pages/' . $argv[1] . '.php'; }
 echo probe_upper('ab'), ':', probe_width('abc'), "\n";
 "#,
             ),
+            ("pages/one.php", "<?php\necho \"one\\n\";\n"),
         ],
         "main.php",
     );

@@ -51,6 +51,8 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ("elephc-web/src/request_state.rs", "REQ_PROTOCOL", REQUEST_STATE_REASON),
     ("elephc-web/src/request_state.rs", "REQ_REQUEST_SCHEME", REQUEST_STATE_REASON),
     ("elephc-web/src/request_state.rs", "ENV_CACHE", REQUEST_STATE_REASON),
+    // No pointer leaves it: `take_body_warning` moves the owned `String` out.
+    ("elephc-web/src/request_state.rs", "REQ_BODY_WARNING", REQUEST_STATE_REASON),
     ("elephc-web/src/input.rs", "COOKIE_QUERY", REQUEST_STATE_REASON),
 ];
 

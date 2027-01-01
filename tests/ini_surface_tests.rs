@@ -184,8 +184,7 @@ fn ini_get_and_ini_get_all_report_the_opcache_table() {
 /// This is the one arm that needs `__elephc_ini_module_known`, which travels with
 /// `ini_get_all` rather than with the shared helpers — so it is the arm that catches a late
 /// injection that forgot it. php 8.5.10 warns `ini_get_all(): Extension "nosuchext" cannot be
-/// found` and prints `bad=false` / `known=0`; elephc's warning text matches, without php's
-/// ` in <file> on line <n>` suffix.
+/// found in <file> on line <n>` on stdout, ahead of the `echo` whose argument it is.
 #[test]
 fn ini_get_all_tells_an_unknown_extension_from_a_known_one() {
     let (_dir, bin) = compile_autoloaded(
@@ -195,14 +194,11 @@ fn ini_get_all_tells_an_unknown_extension_from_a_known_one() {
         $known = ini_get_all('core');
         echo 'known=', is_array($known) ? 'array' : 'other', "\n";"#,
     );
-    let (stdout, stderr) = run_binary(&bin);
-    assert_eq!(
-        stdout, "bad=false\nknown=array\n",
-        "the extension filter must distinguish unknown from empty: {stdout:?}"
-    );
+    let (stdout, _) = run_binary(&bin);
     assert!(
-        stderr.contains(r#"ini_get_all(): Extension "nosuchext" cannot be found"#),
-        "the unknown-extension warning must reach stderr: {stderr:?}"
+        stdout.starts_with("\nWarning: ini_get_all(): Extension \"nosuchext\" cannot be found in ")
+            && stdout.ends_with("\nbad=false\nknown=array\n"),
+        "the extension filter must distinguish unknown from empty: {stdout:?}"
     );
 }
 

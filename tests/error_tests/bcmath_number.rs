@@ -25,10 +25,12 @@ fn test_error_bcmath_number_types_and_finality() {
     expect_error("<?php class Other {} $n = new BcMath\\Number(1); echo $n + new Other();", "numeric operands");
 }
 
-/// A user method with an internal adapter's spelling never enables arithmetic operators.
+/// A user method with an internal adapter's spelling never enables arithmetic operators. The
+/// program compiles and throws php's `TypeError: Unsupported operand types: Other + int` when it
+/// runs; it does not call `Other::__elephc_add`.
 #[test]
 fn test_error_bcmath_number_operator_contract_is_internal() {
-    expect_error("<?php class Other { public static function __elephc_add(mixed $a, mixed $b): int { return 1; } } $n = new Other(); echo $n + 1;", "numeric operands");
+    expect_php_accepts("<?php class Other { public static function __elephc_add(mixed $a, mixed $b): int { return 1; } } $n = new Other(); echo $n + 1;", "numeric operands");
 }
 
 /// A scalar union has no definite Number result: the checker accepts every operator, as php

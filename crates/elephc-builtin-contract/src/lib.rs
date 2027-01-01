@@ -75,7 +75,6 @@ mod type_spec;
 pub mod mbstring_abi;
 pub mod output_abi;
 pub mod pcre_errors;
-pub mod phpinfo;
 pub mod stream_wrapper_names;
 pub mod string_literal;
 pub mod reflection_format;

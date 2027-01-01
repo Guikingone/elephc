@@ -37084,3 +37084,20 @@ eval($code);
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// `phpinfo()` named only by code known at run time prints the compiled program's own page, called
+/// directly or through `call_user_func()`.
+#[test]
+fn test_eval_phpinfo_prints_the_page_of_the_binary() {
+    let _eval = with_eval();
+    let out = compile_and_run(
+        r#"<?php
+$code = $argc > 0 ? 'ob_start(); $ok = phpinfo(INFO_GENERAL); $page = ob_get_clean(); var_dump($ok);
+echo str_starts_with($page, "phpinfo()\nPHP Version => " . PHP_VERSION . "\n\nSystem => ") ? "general" : $page, "\n";
+ob_start(); call_user_func("phpinfo", INFO_MODULES); $page = ob_get_clean();
+echo str_contains($page, "\nbcmath.scale => 0 => 0\n") ? "modules" : $page, "\n";' : '';
+eval($code);
+"#,
+    );
+    assert_eq!(out, "bool(true)\ngeneral\nmodules\n");
+}

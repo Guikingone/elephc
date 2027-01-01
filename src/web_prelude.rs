@@ -164,7 +164,8 @@ fn request_is_observable(program: &[Stmt], usage: &usage::Usage) -> bool {
     ["_REQUEST", "GLOBALS"]
         .iter()
         .any(|name| observed(name) || observed(&crate::globals_array::alias_name(name)))
-        || ["eval", "get_defined_vars", "compact", crate::globals_array::SNAPSHOT_FUNCTION]
+        // `phpinfo()` prints the array; its declaration is injected after this scan.
+        || ["eval", "get_defined_vars", "compact", "phpinfo", crate::globals_array::SNAPSHOT_FUNCTION]
             .iter()
             .any(|name| usage.references(name))
         || ["eval", "get_defined_vars"]

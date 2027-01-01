@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use elephc_builtin_contract::mbstring_abi::ini::{catalog as mbstring_ini, core as core_ini};
+use elephc_builtin_contract::mbstring_abi::ini::{catalog as mbstring_ini, core as core_ini, registered as registered_ini};
 
 static TEST_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -3196,7 +3196,7 @@ fn session_custom_handler_lazy_update_timestamp() {
 ///    - The argument is matched VERBATIM against the module registry, whose
 ///      keys are lowercase, with NO case folding. This is deliberately
 ///      UNLIKE `extension_loaded`, which IS case-insensitive; the two must
-///      not share a comparison helper. So `'session'` yields the 33
+///      not share a comparison helper. So `'session'` yields the 31
 ///      `session.*` directives and `'zend opcache'` yields the 54
 ///      `opcache.*` ones, while `'Zend OPcache'` — the spelling
 ///      `get_loaded_extensions()` reports — is NOT FOUND.
@@ -3205,22 +3205,22 @@ fn session_custom_handler_lazy_update_timestamp() {
 ///      (spl/json/ctype/reflection all return `[]`).
 ///    - A module that is NOT in the registry yields `false` PLUS an
 ///      `E_WARNING` reading exactly
-///      `ini_get_all(): Extension "<name>" cannot be found` (rendered
-///      `Warning: <msg>` on the worker's stderr). `'foo'` — which used to
+///      `ini_get_all(): Extension "<name>" cannot be found`, in the page
+///      with its file and line. `'foo'` — which used to
 ///      return `[]` — is now this case, which is why the pinned field for it
 ///      changed from a count to `F`. `ini_get_all` is therefore
 ///      `array|false`; the probe narrows with `is_array()` before counting,
 ///      and the return type HINT is deliberately omitted in the prelude so
 ///      ordinary union return inference handles the exits.
-///    - The default (`null`) extension yields Core and mbstring catalog rows
-///      together with 33 `session.*` and 54 `opcache.*` rows. The expected
+///    - The default (`null`) extension yields every catalog of the loaded modules,
+///      together with 31 `session.*` and 54 `opcache.*` rows. The expected
 ///      count derives its shared contribution from the contract catalogs.
 ///      `'core'` maps to that same unfiltered surface, reproducing php-src's
 ///      rule that Core's `module_number` is 0 so the per-module filter is
 ///      skipped for it. The explicit `mbstring` filter returns its catalog.
 ///    - KEY ORDER: the combined result is sorted ascending across every
-///      catalog. The pin walks all keys with `strcmp` (`S`) and checks the
-///      catalog-derived first key plus the final session key. The filtered
+///      catalog, without regard to case. The pin checks the first and the last
+///      key, and the `opcache.*` ones with `strcmp` (`S`). The filtered
 ///      session and opcache surfaces retain their own established ordering.
 ///      `opcache_get_configuration()` keeps registration order and is unaffected.
 ///    - Each detail entry is `['global_value' => v, 'local_value' => v,
@@ -3293,13 +3293,13 @@ echo implode('#', $parts);"#;
     let shared_count = core_ini::DIRECTIVES.len() + mbstring_ini::DIRECTIVES.len();
     // The dynamic `memory_limit`, `include_path`, `max_execution_time` and `ignore_user_abort`
     // Core rows join the static shared rows, and so do the six assertion directives (`zend.assertions` and the
-    // five `assert.*` of `standard`); `zend.assertions` sorts last.
-    let all_count = 33 + 54 + shared_count + 4 + 6;
-    let first_shared_key = core_ini::DIRECTIVES.iter().chain(mbstring_ini::DIRECTIVES.iter())
-        .map(|directive| directive.name).min().expect("shared INI catalog");
+    // five `assert.*` of `standard`).
+    // The session directives are among the ones of the modules the program loads.
+    let all_count = 54 + shared_count + 4 + 6
+        + registered_ini::DIRECTIVES.iter().filter(|row| registered_ini::visible(row, 80500, "bcmath,iconv,phar")).count();
     let expected = format!("1440,PHPSESSID,,files,nocache,180,0,/,,0,0,1,0,1,1,0,1,100,32,4,0,php,\
-#1440>9999#XF#F:0:33:{all_count}:Y:{}#PHPSESSID|PHPSESSID|7#2\
-#54:F:{first_shared_key}:zend.assertions:S", mbstring_ini::DIRECTIVES.len());
+#1440>9999#XF#F:0:31:{all_count}:Y:{}#PHPSESSID|PHPSESSID|7#2\
+#54:F:allow_url_fopen:zend.signal_check:S", mbstring_ini::DIRECTIVES.len());
     assert!(
         response.ends_with(expected.as_str()),
         "session ini surface pin mismatch (INI-dispatcher refactor changed \

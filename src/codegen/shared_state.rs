@@ -113,6 +113,7 @@ type InstanceDescriptorMap =
     crate::fast_hash::FastMap<u64, Vec<RuntimeInstanceMethodDescriptorCacheEntry>>;
 mod module_runtime;
 mod module_callables;
+pub(in crate::codegen) use module_callables::ModuleCallableIndex;
 mod module_facts;
 mod class_graph;
 pub(in crate::codegen) use class_graph::ClassGraph;

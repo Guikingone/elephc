@@ -196,6 +196,29 @@ fn variables_order(ini: &[(String, String)]) -> &str {
         .unwrap_or("EGPCS")
 }
 
+/// Returns the arrays php merges into `$_REQUEST`, in order: the letters of `request_order`, or
+/// those of `variables_order` while `request_order` has no value. A repeated letter counts once.
+pub(crate) fn request_sources(ini: &[(String, String)]) -> Vec<&'static str> {
+    let order = ini
+        .iter()
+        .rev()
+        .find_map(|(name, value)| (name == "request_order").then_some(value.as_str()))
+        .unwrap_or_else(|| variables_order(ini));
+    let mut sources = Vec::new();
+    for letter in order.chars() {
+        let source = match letter.to_ascii_uppercase() {
+            'G' => "_GET",
+            'P' => "_POST",
+            'C' => "_COOKIE",
+            _ => continue,
+        };
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
+    }
+    sources
+}
+
 /// Returns whether the effective `variables_order` names `letter`, in either case as php does.
 fn variables_order_has(ini: &[(String, String)], letter: char) -> bool {
     variables_order(ini).chars().any(|order| order.eq_ignore_ascii_case(&letter))
@@ -479,6 +502,18 @@ mod tests {
         let seeded = seeded_names("<?php echo count($_GET);");
         set_compiling_for_web(false);
         assert!(seeded.is_empty());
+    }
+
+    /// `$_REQUEST` follows `request_order`, and `variables_order` only while it is unset: an empty
+    /// `request_order` merges nothing (`php -n -d request_order= -S`).
+    #[test]
+    fn request_sources_follow_request_order_then_variables_order() {
+        let ini = |name: &str, value: &str| (name.to_string(), value.to_string());
+        assert_eq!(request_sources(&[]), ["_GET", "_POST", "_COOKIE"]);
+        assert_eq!(request_sources(&[ini("request_order", "GP")]), ["_GET", "_POST"]);
+        assert_eq!(request_sources(&[ini("request_order", "cgc")]), ["_COOKIE", "_GET"]);
+        assert!(request_sources(&[ini("request_order", "")]).is_empty());
+        assert_eq!(request_sources(&[ini("variables_order", "PS")]), ["_POST"]);
     }
 
     /// php reads the letters of `variables_order` in either case (`php -n -d variables_order=e`

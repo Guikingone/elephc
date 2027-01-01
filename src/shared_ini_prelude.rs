@@ -143,7 +143,9 @@ pub(crate) fn directive(operation: u32) -> Stmt {
             ),
             (condition, body),
         ],
-        None,
+        (operation == INI_RESTORE).then(|| vec![
+            s_expr(e_call("__elephc_shared_ini", vec![e_int(i64::from(INI_RESTORE)), e_var("option"), e_str(""), e_bool(false)])),
+        ]),
     )
 }
 
@@ -397,21 +399,31 @@ fn assertion_rows(result: &str, details: bool, indexes: &[usize]) -> Vec<Stmt> {
 /// The `assert.*` directives, which php-src registers under the `standard` module.
 const STANDARD_ASSERTION_INDEXES: [usize; 5] = [1, 2, 3, 4, 5];
 
-/// Answers `ini_get_all('standard')`: the `assert.*` rows, sorted by name.
+/// Answers `ini_get_all('standard')`: the module's rows and the `assert.*` ones, sorted by name.
 fn standard_all(details: bool) -> Vec<Stmt> {
     let suffix = if details { "details" } else { "plain" };
     let result = format!("__elephc_standard_all_{suffix}");
-    let mut body = vec![s_assign(&result, e_array(vec![]))];
+    let mut body = vec![s_assign(&result, e_cast(CastType::Array, all("standard", e_bool(details))))];
     body.extend(assertion_rows(&result, details, &STANDARD_ASSERTION_INDEXES));
-    body.push(s_expr(e_call("ksort", vec![e_var(&result)])));
+    body.push(s_expr(e_call("uksort", vec![e_var(&result), e_str("strcasecmp")])));
     body.push(s_return(e_var(&result)));
     body
+}
+
+/// Global holding the raw text a program gave `error_reporting`, null until then.
+const ERROR_REPORTING_RAW: &str = "__elephc_ini_reporting_raw";
+
+/// The last `--ini` text of `name`, as spelled.
+fn startup_text(name: &str) -> Option<String> {
+    crate::codegen_support::ini_overrides().into_iter().rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value)
 }
 
 /// Routes the Core directive to the same severity mask used by diagnostics and error_reporting().
 /// The raw INI spelling survives a set until a direct call changes the effective mask.
 fn error_reporting_directive(operation: u32) -> Vec<Stmt> {
-    let raw = "__elephc_ini_reporting_raw";
+    let raw = ERROR_REPORTING_RAW;
     let mut body = vec![
         s_global(raw),
         s_global(REPORTING_TEXT_INVALIDATED),
@@ -1032,28 +1044,31 @@ pub(crate) fn alter_declaration() -> Stmt {
 
 /// Handles mbstring's explicit extension filter before legacy unknown-module diagnostics.
 pub(crate) fn all_prefix() -> Vec<Stmt> {
-    let mut prefix: Vec<Stmt> = ["mbstring"].into_iter().map(|module| s_if(
-        e_binop(e_var("extension"), BinOp::StrictEq, e_str(module)),
-        vec![s_return(e_cast(CastType::Array, all(module, e_var("details"))))], vec![], None,
-    )).collect();
-    // The `pcre.*` directives live in the Core store but belong to php's `pcre` extension:
-    // `ini_get_all('pcre')` lists exactly them, while the null and `core` filters list them too.
-    prefix.push(s_if(
-        e_binop(e_var("extension"), BinOp::StrictEq, e_str("pcre")),
-        vec![
-            s_assign("__elephc_pcre_all", e_array(vec![])),
-            s_foreach(all("core", e_var("details")), Some("__elephc_pcre_key"), "__elephc_pcre_value", vec![
-                s_if(
-                    e_call("str_starts_with", vec![e_cast(CastType::String, e_var("__elephc_pcre_key")), e_str("pcre.")]),
-                    vec![s_array_assign("__elephc_pcre_all", e_cast(CastType::String, e_var("__elephc_pcre_key")), e_var("__elephc_pcre_value"))],
-                    vec![], None,
-                ),
-            ]),
-            s_return(e_var("__elephc_pcre_all")),
-        ],
-        vec![], None,
-    ));
-    prefix
+    vec![s_if(
+        e_binop(e_var("extension"), BinOp::StrictEq, e_str("mbstring")),
+        vec![s_return(e_cast(CastType::Array, all("mbstring", e_var("details"))))], vec![], None,
+    )]
+}
+
+/// Answers every remaining directive from the shared store, whose catalog knows which ones the
+/// binary has; an unknown name ends `ini_get()` and `ini_set()` with php's `false`.
+///
+/// The answer is cast rather than returned directly so no caller keeps a pinned `$option`.
+pub(crate) fn registered_directive(operation: u32) -> Vec<Stmt> {
+    let value = if operation == INI_SET { e_cast(CastType::String, e_var("value")) } else { e_str("") };
+    vec![
+        s_assign("__elephc_registered_ini", e_call(
+            "__elephc_shared_ini",
+            vec![e_int(i64::from(operation)), e_var("option"), value, e_bool(false)],
+        )),
+        s_if(
+            e_binop(e_var("__elephc_registered_ini"), BinOp::StrictEq, e_bool(false)),
+            vec![s_return(e_bool(false))],
+            vec![],
+            None,
+        ),
+        s_return(e_cast(CastType::String, e_var("__elephc_registered_ini"))),
+    ]
 }
 
 /// Builds the same extension filtering and sorted enumeration around CLI or session-aware legacy rows.
@@ -1080,9 +1095,16 @@ pub(crate) fn all_declaration(web: bool) -> Stmt {
     let message = e_binop(e_binop(e_str("ini_get_all(): Extension \""), BinOp::Concat,
         e_var("extension")), BinOp::Concat, e_str("\" cannot be found"));
     let warning = if web { e_call("__elephc_web_trigger_error", vec![message, e_const("E_WARNING")]) }
-        else { e_call("fwrite", vec![e_const("STDERR"), e_binop(e_binop(e_str("Warning: "), BinOp::Concat, message),
-            BinOp::Concat, e_str("\n"))]) };
+        else { e_call("__elephc_builtin_warning", vec![message]) };
     body.push(s_if(unsupported, vec![
+        s_assign("__elephc_module_rows", e_cast(CastType::Array, e_call(
+            "__elephc_shared_ini",
+            vec![e_int(i64::from(INI_GET_ALL)), e_cast(CastType::String, e_var("extension")), e_str(""), e_var("details")],
+        ))),
+        s_if(
+            e_binop(e_call("count", vec![e_var("__elephc_module_rows")]), BinOp::Gt, e_int(0)),
+            vec![s_return(e_var("__elephc_module_rows"))], vec![], None,
+        ),
         s_if(e_call("__elephc_ini_module_known", vec![e_var("extension")]), vec![s_return(e_array(vec![]))], vec![], None),
         s_expr(warning),
         s_return(e_bool(false)),
@@ -1140,6 +1162,21 @@ pub(crate) fn all_result(legacy: Expr, details: bool) -> Vec<Stmt> {
     } else {
         user_abort
     };
+    // php has no default text for `error_reporting`: it lists null until something sets it.
+    let reporting = e_ternary(
+        e_var(REPORTING_TEXT_INVALIDATED),
+        e_cast(CastType::String, e_call("error_reporting", vec![])),
+        e_var(ERROR_REPORTING_RAW),
+    );
+    let reporting_row = if details {
+        e_array_assoc(vec![
+            (e_str("global_value"), startup_text("error_reporting").map_or_else(e_null, |text| e_str(&text))),
+            (e_str("local_value"), reporting),
+            (e_str("access"), e_int(7)),
+        ])
+    } else {
+        reporting
+    };
     let time_limit = e_call("__elephc_ini_time_limit_get", vec![]);
     let time_limit_row = if details {
         e_array_assoc(vec![
@@ -1161,6 +1198,9 @@ pub(crate) fn all_result(legacy: Expr, details: bool) -> Vec<Stmt> {
             s_array_assign(&result, e_str("include_path"), include_path_row),
             s_array_assign(&result, e_str("max_execution_time"), time_limit_row),
             s_array_assign(&result, e_str("ignore_user_abort"), user_abort_row),
+            s_global(ERROR_REPORTING_RAW),
+            s_global(REPORTING_TEXT_INVALIDATED),
+            s_array_assign(&result, e_str("error_reporting"), reporting_row),
         ]
         .into_iter()
         // `zend.assertions` is a Core directive and the `assert.*` ones belong to `standard`;
@@ -1171,7 +1211,7 @@ pub(crate) fn all_result(legacy: Expr, details: bool) -> Vec<Stmt> {
         vec![],
         None,
     ));
-    body.push(s_expr(e_call("ksort", vec![e_var(&result)])));
+    body.push(s_expr(e_call("uksort", vec![e_var(&result), e_str("strcasecmp")])));
     body.push(s_return(e_var(&result)));
     // PHP's Core module number is zero, so its explicit name also disables per-module filtering.
     vec![s_if(e_binop(e_binop(e_var("extension"), BinOp::StrictEq, e_null()), BinOp::Or,

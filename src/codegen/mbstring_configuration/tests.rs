@@ -31,7 +31,7 @@ fn mbstring_startup_assembles_on_all_supported_targets() {
         if target.arch == Arch::X86_64 { emitter.raw(".intel_syntax noprefix"); }
         emitter.raw(".text");
         let mut data = DataSection::new();
-        emit(&module, &mut emitter, &mut data);
+        emit(&module, &[], &mut emitter, &mut data);
         let assembly = emitter.output() + &data.emit(target);
         let source = directory.join(format!("{name}.s"));
         std::fs::write(&source, assembly).unwrap();
@@ -51,7 +51,7 @@ fn mbstring_startup_diagnostic_completes_one_warning() {
     module.mbstring_startup = Some(vec![b"UTF-8".to_vec(); 3]);
     let mut emitter = Emitter::new(target);
     let mut data = DataSection::new();
-    emit(&module, &mut emitter, &mut data);
+    emit(&module, &[], &mut emitter, &mut data);
     let assembly = emitter.output() + &data.emit(target);
     let fragments = assembly.lines().filter(|line| line.contains("__rt_diag_warning_fragment")).count();
     let complete = assembly.lines().filter(|line| {
@@ -71,7 +71,7 @@ fn mbstring_startup_mime_symbols_follow_runtime_capability() {
         module.mbstring_startup = Some(vec![b"UTF-8".to_vec(); 3]);
         let mut emitter = Emitter::new(target);
         let mut data = DataSection::new();
-        emit(&module, &mut emitter, &mut data);
+        emit(&module, &[], &mut emitter, &mut data);
         let assembly = emitter.output() + &data.emit(target);
         for symbol in ["elephc_pcre2_v1_mime_compile", "elephc_pcre2_v1_mime_match",
             "elephc_pcre2_v1_mime_free", "elephc_pcre2_v1_error_message"] {

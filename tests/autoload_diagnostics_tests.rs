@@ -14,7 +14,8 @@
 //!   - the PDO/curl/... preludes were decided on the entry file alone, so a class file typed
 //!     against `PDO` failed with `Unknown type: PDO` unless `--with-pdo` forced it.
 //! - Tests invoke the elephc CLI (CARGO_BIN_EXE_elephc) with `--check` as a subprocess in an
-//!   isolated temp dir, so nothing is assembled or linked.
+//!   isolated temp dir, so nothing is assembled or linked, except where the failure is a run-time
+//!   one and the program has to be built and run.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -148,22 +149,33 @@ fn checker_error_in_the_entry_file_names_the_file() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// An include-resolution error in the entry file names the entry file as well: the path is
-/// registered before the resolver runs, so `require 'missing.php'` reports
-/// `error[<dir>/main.php:2:1]` instead of the file-less `error[2:1]`.
+/// A `require` of a missing file is a run-time failure in php, so the program is built, and what
+/// it prints names the entry file and line: php -n 8.5 warns `require(missing.php): Failed to
+/// open stream` and stops with `Failed opening required 'missing.php' ... in <dir>/main.php:2`.
 #[test]
 fn missing_require_in_the_entry_file_names_the_file() {
     let dir = project(
         "elephc_entry_missing_require",
         &[("main.php", "<?php\nrequire 'missing.php';\necho 'x';\n")],
     );
-    let output = check(&dir);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "expected an include error, got success");
-    let expected = format!("error[{}:2:1]", dir.join("main.php").display());
+    let build = Command::new(elephc_bin()).arg("build")
+        .env("XDG_CACHE_HOME", dir.join("cache-root"))
+        .env("ELEPHC_RUNTIME_CACHE_DIR", crate::shared_runtime_cache_dir())
+        .current_dir(&dir)
+        .arg(dir.join("main.php"))
+        .output()
+        .expect("failed to spawn elephc");
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stdout));
+    let run = Command::new(dir.join("main"))
+        .current_dir(&dir)
+        .output()
+        .expect("failed to run the program");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert_eq!(run.status.code(), Some(255), "php ends with status 255:\n{stdout}");
+    let expected = format!(") in {}:2", dir.join("main.php").display());
     assert!(
-        stderr.contains(&expected),
-        "include error should name the entry file ({expected}), got:\n{stderr}"
+        stdout.contains("Failed opening required 'missing.php'") && stdout.contains(&expected),
+        "the fatal should name the entry file ({expected}), got:\n{stdout}"
     );
     let _ = fs::remove_dir_all(&dir);
 }

@@ -2430,10 +2430,10 @@ fn no_interpreter_refused_probe_only_file_is_a_note() {
     fs::create_dir_all(dir.join("src")).unwrap();
     // `Missing\Dependency` is installed nowhere, as Doctrine is not for symfony/cache's
     // `DoctrineDbalAdapter`.
-    // A construct the checker refuses: a push onto an `int` property.
+    // A class the checker refuses, as php refuses to declare it: it misses `count()`.
     fs::write(
         dir.join("src/Adapter.php"),
-        "<?php\nnamespace App;\nclass Adapter {\n    private int $n = 5;\n    public function run(): int { $this->n[] = 3; return 1; }\n}\n",
+        "<?php\nnamespace App;\nclass Adapter implements \\Countable {\n    public function run(): int { return 1; }\n}\n",
     )
     .unwrap();
     fs::write(
@@ -2467,10 +2467,10 @@ fn no_interpreter_probe_only_class_in_uncalled_code_is_a_note() {
     let dir = make_test_dir("cw_probe_only_uncalled");
     fs::write(dir.join("composer.json"), r#"{"autoload":{"psr-4":{"App\\":"src/"}}}"#).unwrap();
     fs::create_dir_all(dir.join("src")).unwrap();
-    // A construct the checker refuses: a push onto an `int` property.
+    // A class the checker refuses, as php refuses to declare it: it misses `count()`.
     fs::write(
         dir.join("src/Adapter.php"),
-        "<?php\nnamespace App;\nclass Adapter {\n    private int $n = 5;\n    public function run(): int { $this->n[] = 3; return 1; }\n}\n",
+        "<?php\nnamespace App;\nclass Adapter implements \\Countable {\n    public function run(): int { return 1; }\n}\n",
     )
     .unwrap();
     fs::write(

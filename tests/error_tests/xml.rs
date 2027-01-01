@@ -102,10 +102,12 @@ fn xmlwriter_start_element_requires_a_name() {
     );
 }
 
-/// `XMLWriter::writeAttribute()` rejects a non-string value.
+/// `XMLWriter::writeAttribute()` handed an array value compiles: php throws `TypeError:
+/// XMLWriter::writeAttribute(): Argument #2 ($value) must be of type string, array given` when the
+/// call runs, as the compiled program does.
 #[test]
-fn xmlwriter_write_attribute_rejects_array_value() {
-    expect_xml_error(
+fn xmlwriter_write_attribute_array_value_is_left_to_run_time() {
+    expect_php_accepts(
         "<?php $w = new XMLWriter(); $w->openMemory(); $w->startElement('a'); $w->writeAttribute('x', ['v']);",
         "writeAttribute",
     );

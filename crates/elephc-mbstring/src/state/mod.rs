@@ -15,6 +15,8 @@ mod info;
 mod http_input;
 mod ini;
 mod core_ini;
+mod registered_ini;
+pub(crate) use registered_ini::notice as ini_notice;
 mod output;
 mod response;
 
