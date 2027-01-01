@@ -304,7 +304,8 @@ fn get_debug_type_decl() -> Stmt {
                 vec![],
                 None,
             ),
-            s_return(e_str("unknown")),
+            // Only an elephc extension value is left (`buffer<T>`), which `gettype()` names.
+            s_return(e_call("gettype", vec![e_var("value")])),
         ])
         .build()
 }

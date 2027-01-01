@@ -115,7 +115,7 @@ pub(crate) fn emit_callable_descriptor_release(emitter: &mut Emitter) {
     emitter.instruction("b __rt_callable_descriptor_release_next");             // scalar captures have no heap ownership to release
 
     emitter.label("__rt_callable_descriptor_release_reference");
-    crate::codegen_support::abi::emit_call_label(emitter, "__rt_reference_cell_owner");
+    crate::codegen_support::abi::emit_call_label(emitter, "__rt_reference_cell_shared_owner");
     super::super::arrays::deep_cleanup::invoke(emitter, "__rt_decref_any", "x0");
     emitter.instruction("b __rt_callable_descriptor_release_next");             // continue after releasing only an independently owned reference cell
 
@@ -245,7 +245,7 @@ fn emit_callable_descriptor_release_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("jmp __rt_callable_descriptor_release_next");           // scalar captures have no heap ownership to release
 
     emitter.label("__rt_callable_descriptor_release_reference");
-    crate::codegen_support::abi::emit_call_label(emitter, "__rt_reference_cell_owner");
+    crate::codegen_support::abi::emit_call_label(emitter, "__rt_reference_cell_shared_owner");
     super::super::arrays::deep_cleanup::invoke(emitter, "__rt_decref_any", "rax");
     emitter.instruction("jmp __rt_callable_descriptor_release_next");           // continue after releasing only an independently owned reference cell
 
@@ -290,7 +290,7 @@ mod tests {
             let asm = emitter.output();
             let branch = asm.split_once("__rt_callable_descriptor_release_reference:\n").unwrap().1;
             let branch = branch.split("__rt_callable_descriptor_release_next").next().unwrap();
-            let lookup = branch.find("__rt_reference_cell_owner").unwrap();
+            let lookup = branch.find("__rt_reference_cell_shared_owner").unwrap();
             let release = branch.find("__rt_decref_any").unwrap();
             let guard = branch.find("__rt_cleanup_invoke").unwrap();
             assert!(lookup < release && release < guard, "{target}: {branch}");

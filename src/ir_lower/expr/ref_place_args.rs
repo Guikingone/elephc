@@ -293,6 +293,9 @@ fn rewrite_property_ref_args(
             && place_label.split_once("::$").is_some_and(|(class, property)| {
                 crate::types::declared_property_reference_guard(ctx.classes, class, property).is_some()
             });
+        if judged || promoted {
+            ctx.unbind_repeated_place_temp(&temp, Some(place_arg.span));
+        }
         if judged {
             ctx.promote_local_property_ref_cell(&temp, &place_label, Some(place_arg.span));
         } else if promoted {

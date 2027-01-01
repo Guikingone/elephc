@@ -30,7 +30,7 @@ pub(super) fn emit(emitter: &mut Emitter) {
     abi::store_at_offset(emitter, abi::int_arg_reg_name(emitter.target, 0), 8);
     abi::store_at_offset(emitter, abi::int_arg_reg_name(emitter.target, 1), 16);
     abi::emit_reg_move(emitter, result, abi::int_arg_reg_name(emitter.target, 0));
-    abi::emit_call_label(emitter, "__rt_reference_cell_owner");
+    abi::emit_call_label(emitter, "__rt_reference_cell_shared_owner");
     abi::store_at_offset(emitter, result, 40);
     abi::emit_branch_if_int_result_zero(emitter, done);
     abi::emit_symbol_address(emitter, scratch, "__rt_cleanup_call_reference_argument");
@@ -120,7 +120,7 @@ mod tests {
             emit(&mut emitter);
             let arch = emitter.target.arch;
             let assembly = emitter.output();
-            let authenticate = assembly.find("__rt_reference_cell_owner").unwrap();
+            let authenticate = assembly.find("__rt_reference_cell_shared_owner").unwrap();
             let records = assembly.find("_exc_call_frame_top").unwrap();
             let retain = assembly.rfind("__rt_incref").unwrap();
             assert!(authenticate < records && records < retain, "{target}: authenticate before claim or retain");

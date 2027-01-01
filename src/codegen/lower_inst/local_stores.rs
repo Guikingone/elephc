@@ -375,7 +375,7 @@ pub(super) fn lower_retain_local_ref_cell(ctx: &mut FunctionContext<'_>, inst: &
         }
         if ctx.function.flags.is_eager_parameter_validator {
             // The generator constructor has not captured this binding yet. Its guard only borrows.
-            abi::emit_call_label(ctx.emitter, "__rt_reference_cell_owner");
+            abi::emit_call_label(ctx.emitter, "__rt_reference_cell_shared_owner");
             abi::emit_call_label(ctx.emitter, "__rt_incref");
         } else {
             abi::emit_reg_move(ctx.emitter, abi::int_arg_reg_name(ctx.emitter.target, 0), result);
@@ -454,7 +454,7 @@ pub(super) fn lower_bind_ref_cell_ptr(ctx: &mut FunctionContext<'_>, inst: &Inst
     if let Some(owner) = owner {
         let owner_offset = ctx.local_offset(owner)?;
         let entry = if inst.op == Op::AdoptRefCellPtr {
-            "__rt_reference_cell_owner"
+            "__rt_reference_cell_shared_owner"
         } else {
             "__rt_incref"
         };
@@ -508,7 +508,7 @@ pub(super) fn lower_acquire_ref_cell(ctx: &mut FunctionContext<'_>, inst: &Instr
     if static_slot {
         abi::emit_jump(ctx.emitter, &borrowed);
     }
-    abi::emit_call_label(ctx.emitter, "__rt_reference_cell_owner");
+    abi::emit_call_label(ctx.emitter, "__rt_reference_cell_shared_owner");
     abi::emit_branch_if_int_result_nonzero(ctx.emitter, &owned);
     ctx.load_value_to_reg(captured, abi::int_result_reg(ctx.emitter))?;
     abi::emit_call_label(ctx.emitter, "__rt_reference_cell_is_unmanaged_borrow");
@@ -1200,7 +1200,20 @@ pub(super) fn coerce_ref_cell_store_value(
         return Ok(());
     }
     if target_ty == PhpType::TaggedScalar {
+        // The store consumes a boxed operand here too: the pair is read out, then the box goes.
+        let boxed = matches!(source_ty, PhpType::Mixed | PhpType::Union(_));
+        let result = abi::int_result_reg(ctx.emitter);
+        if boxed {
+            abi::emit_push_reg(ctx.emitter, result);
+        }
         coerce_loaded_value_to_tagged_scalar(ctx, &source_ty)?;
+        if boxed {
+            abi::emit_push_result_value(ctx.emitter, &PhpType::TaggedScalar);
+            abi::emit_load_temporary_stack_slot(ctx.emitter, result, 16);
+            abi::emit_call_label(ctx.emitter, "__rt_decref_mixed");
+            pop_ref_cell_store_value(ctx, &PhpType::TaggedScalar);
+            abi::emit_release_temporary_stack(ctx.emitter, 16);
+        }
         return Ok(());
     }
     // Raw scalar ref cells keep the declared payload shape, so a numeric representation change

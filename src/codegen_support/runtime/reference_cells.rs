@@ -13,7 +13,7 @@
 use crate::codegen_support::{abi, emit::Emitter, platform::Arch};
 use crate::codegen_support::sentinels::{
     emit_store_reference_cell_canary, emit_throwable_engine_origin, x86_64_heap_kind_word,
-    REFERENCE_CELL_HEAP_KIND,
+    GLOBAL_REF_CELL_HEAP_KIND, REFERENCE_CELL_HEAP_KIND,
     REFERENCE_CELL_PAYLOAD_BYTES, UNINITIALIZED_TYPED_PROPERTY_SENTINEL,
 };
 use crate::types::PhpType;
@@ -235,11 +235,18 @@ fn emit_clone(emitter: &mut Emitter) {
         Arch::AArch64 => {
             emitter.instruction("ldr x9, [x0, #-8]");                           // read the source cell's stored value shape
             emitter.instruction("ubfx x0, x9, #8, #7");                         // pass the clean payload tag to cell allocation
+            emitter.instruction("and x9, x9, #0xff");                           // isolate the source allocation's kind
+            emitter.instruction(&format!("cmp x9, #{GLOBAL_REF_CELL_HEAP_KIND}")); // a global's cell carries no payload tag in its header
+            emitter.instruction("mov x9, #7");                                  // it holds a boxed value, or a bare hash the dispatch recognizes
+            emitter.instruction("csel x0, x9, x0, eq");                         // describe that payload to the clone
         }
         Arch::X86_64 => {
             emitter.instruction("mov rdi, QWORD PTR [rax - 8]");                // read the source cell's stored value shape
             emitter.instruction("shr rdi, 8");                                  // position the payload type for the allocator
             emitter.instruction("and edi, 0x7f");                               // exclude collector flags and the heap marker
+            emitter.instruction("mov ecx, 7");                                  // a global's cell holds a boxed value, or a bare hash the dispatch recognizes
+            emitter.instruction(&format!("cmp BYTE PTR [rax - 8], {GLOBAL_REF_CELL_HEAP_KIND}")); // its header carries no payload tag
+            emitter.instruction("cmove edi, ecx");                              // describe that payload to the clone
         }
     }
     abi::store_at_offset(emitter, abi::int_arg_reg_name(emitter.target, 0), 24);
@@ -407,28 +414,48 @@ fn emit_singleton_mixed_clone_branch(emitter: &mut Emitter) {
     emitter.label("__rt_reference_cell_clone_dispatch");
 }
 
-/// Finds an exact live cell in constant time, rejecting borrowed and interior addresses.
+/// Emits the two exact live-cell lookups, which reject borrowed and interior addresses.
+///
+/// `__rt_reference_cell_owner` answers only managed cells, whose payload carries its own shape.
+/// `__rt_reference_cell_shared_owner` also answers the cell of a global (`$this->p = &$_SERVER`,
+/// or a local bound by `global`), for callers that only take or drop a share of it.
 fn emit_owner_lookup(emitter: &mut Emitter) {
+    emit_owner_lookup_entry(emitter, "__rt_reference_cell_owner", false);
+    emit_owner_lookup_entry(emitter, "__rt_reference_cell_shared_owner", true);
+}
+
+/// Finds an exact live cell in constant time under `label`, accepting a global's cell on request.
+fn emit_owner_lookup_entry(emitter: &mut Emitter, label: &str, accepts_global: bool) {
+    let global_kind = GLOBAL_REF_CELL_HEAP_KIND;
+    let done = format!("{label}_done");
     emitter.blank();
-    emitter.label_global("__rt_reference_cell_owner");
+    emitter.label_global(label);
     abi::emit_frame_prologue(emitter, 16);
     // -- reuse allocator-owned identity validation before inspecting any cell header --
     abi::emit_call_label(emitter, "__rt_gc_candidate_live");
-    abi::emit_branch_if_int_result_zero(emitter, "__rt_reference_cell_owner_done");
+    abi::emit_branch_if_int_result_zero(emitter, &done);
     match emitter.target.arch {
         Arch::AArch64 => {
             emitter.instruction("ldrb w9, [x0, #-8]");                          // inspect only an exact live allocation's physical representation
             emitter.instruction(&format!("cmp w9, #{REFERENCE_CELL_HEAP_KIND}")); // only managed reference cells can transfer this owner
-            emitter.instruction("b.eq __rt_reference_cell_owner_done");         // preserve the exact cell address without acquiring a reference
+            emitter.instruction(&format!("b.eq {done}"));                       // preserve the exact cell address without acquiring a reference
+            if accepts_global {
+                emitter.instruction(&format!("cmp w9, #{global_kind}"));        // a global's cell is counted the same way
+                emitter.instruction(&format!("b.eq {done}"));                   // preserve the exact cell address without acquiring a reference
+            }
             emitter.instruction("mov x0, xzr");                                 // ordinary allocations and borrowed storage have no cell owner
         }
         Arch::X86_64 => {
             emitter.instruction(&format!("cmp BYTE PTR [rax - 8], {REFERENCE_CELL_HEAP_KIND}")); // only managed reference cells can transfer this owner
-            emitter.instruction("je __rt_reference_cell_owner_done");           // preserve the validated cell identity without changing ownership
+            emitter.instruction(&format!("je {done}"));                         // preserve the validated cell identity without changing ownership
+            if accepts_global {
+                emitter.instruction(&format!("cmp BYTE PTR [rax - 8], {global_kind}")); // a global's cell is counted the same way
+                emitter.instruction(&format!("je {done}"));                     // preserve the validated cell identity without changing ownership
+            }
             emitter.instruction("xor eax, eax");                                // reject other live allocations as reference-cell owners
         }
     }
-    emitter.label("__rt_reference_cell_owner_done");
+    emitter.label(&done);
     abi::emit_frame_restore(emitter, 16);
     abi::emit_return(emitter);
 }
@@ -664,9 +691,18 @@ mod tests {
             let mut emitter = Emitter::new(Target::parse(name).unwrap());
             emit_owner_lookup(&mut emitter);
             let assembly = emitter.output();
-            assert_eq!(assembly.matches("__rt_gc_candidate_live").count(), 1, "{name}: {assembly}");
-            assert!(!assembly.contains("_heap_buf") && !assembly.contains("_owner_scan"), "{name}: owner lookup traverses allocation headers");
-            assert!(assembly.lines().count() < 32, "{name}: owner validation exceeds its constant instruction budget");
+            let (managed, shared) = assembly.split_once("__rt_reference_cell_shared_owner:").unwrap();
+            let global_kinds = [format!("#{GLOBAL_REF_CELL_HEAP_KIND}"), format!("], {GLOBAL_REF_CELL_HEAP_KIND}")];
+            let accepts_global = |lookup: &str| lookup.lines()
+                .filter_map(|line| line.split("//").next())
+                .any(|code| global_kinds.iter().any(|kind| code.trim_end().ends_with(kind)));
+            assert!(!accepts_global(managed), "{name}: a managed owner describes its own payload: {managed}");
+            assert!(accepts_global(shared), "{name}: a global's cell can be shared: {shared}");
+            for lookup in [managed, shared] {
+                assert_eq!(lookup.matches("__rt_gc_candidate_live").count(), 1, "{name}: {lookup}");
+                assert!(!lookup.contains("_heap_buf") && !lookup.contains("_owner_scan"), "{name}: owner lookup traverses allocation headers");
+                assert!(lookup.lines().count() < 32, "{name}: owner validation exceeds its constant instruction budget");
+            }
         }
     }
 

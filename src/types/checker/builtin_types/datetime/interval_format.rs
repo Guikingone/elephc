@@ -52,12 +52,19 @@ pub(super) fn date_interval_format() -> ClassMethod {
             dummy(),
         )
     };
-    // intval($this->f * 1000000) — whole microseconds from the fractional-second float.
+    // intval(round($this->f * 1000000)) — whole microseconds from the fractional-second float.
+    // php prints the count it stores as an integer; the product alone can fall just below it.
     let micros = || {
         Expr::new(
             ExprKind::FunctionCall {
                 name: Name::unqualified("intval"),
-                args: vec![binop(this_property("f"), BinOp::Mul, int(1_000_000))],
+                args: vec![Expr::new(
+                    ExprKind::FunctionCall {
+                        name: Name::unqualified("round"),
+                        args: vec![binop(this_property("f"), BinOp::Mul, int(1_000_000))],
+                    },
+                    dummy(),
+                )],
             },
             dummy(),
         )

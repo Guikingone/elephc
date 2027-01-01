@@ -1918,8 +1918,9 @@ fn test_eval_aot_fragment_ignores_a_colliding_outer_decision() {
     )
     .unwrap();
 
+    // Without the interpreter the literal `eval` would be spliced into `main`, with no fragment.
     let output = elephc_cli_command(&dir)
-        .arg("--emit-ir")
+        .args(["--with-eval", "--emit-ir"])
         .arg(&php_path)
         .output()
         .expect("failed to run elephc CLI with --emit-ir");
@@ -2361,20 +2362,30 @@ fn test_the_single_case_switch_rewrite_vetoes_itself_on_a_marked_default() {
 /// Structural, not incidental: the eval-AOT lowerers are handed EMPTY decision maps
 /// (`ir_lower::function::eval_aot_decision_maps`), so no binding decision — and no strict-mode
 /// refusal of one — can reach a fragment. Run through the real CLI so the flag under test is the
-/// one users pass.
+/// one users pass, with the interpreter kept: a default build splices a literal `eval` into the
+/// program, where its code follows the flag like the code around it (the last case).
 #[test]
 fn test_eval_fragment_composes_with_strict_locals() {
     let own_local = compile_cli_file_and_run_with_flags(
         "<?php\n$a = \"s\";\necho $a, \"|\";\neval('$b = 1; $b = \"ciao\"; echo $b;');\n",
-        &["--strict-locals"],
+        &["--strict-locals", "--with-eval"],
     );
     assert_eq!(own_local, "s|ciao");
 
     let caller_local = compile_cli_file_and_run_with_flags(
         "<?php\n$a = 1;\neval('$a = \"z\";');\necho $a;\n",
-        &["--strict-locals"],
+        &["--strict-locals", "--with-eval"],
     );
     assert_eq!(caller_local, "z");
+
+    let spliced = compile_cli_file_with_flags_expect_failure(
+        "<?php\neval('$b = 1; $b = \"ciao\"; echo $b;');\n",
+        &["--strict-locals"],
+    );
+    assert!(
+        spliced.contains("cannot reassign $b from int to string"),
+        "expected the strict reassign error, got: {spliced}"
+    );
 }
 
 /// The REJECTION counterpart to `test_eval_fragment_composes_with_strict_locals`: drives the real
@@ -3100,9 +3111,11 @@ fn test_by_ref_foreach_without_a_retype_keeps_its_element_type() {
     );
     assert!(boxed.success, "program failed: {}", boxed.stderr);
     assert_eq!(boxed.stdout, out.stdout);
+    // Both arms walk references to the elements, so both hold a reference cell per element; a raw
+    // element adds no value box on top of it.
     assert!(
-        heap_debug_allocs(&out.stderr) + 3 <= heap_debug_allocs(&boxed.stderr),
-        "expected the raw array to allocate no cell per element: raw {} vs boxed {}",
+        heap_debug_allocs(&out.stderr) <= heap_debug_allocs(&boxed.stderr),
+        "expected the raw array to allocate no more than the boxed one: raw {} vs boxed {}",
         out.stderr,
         boxed.stderr
     );

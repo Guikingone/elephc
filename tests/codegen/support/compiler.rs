@@ -1333,15 +1333,20 @@ fn ir_opt_enabled_for_codegen_fixture() -> bool {
 
 /// Returns the process-exit epilogue emitted for a supported test target.
 ///
-/// `main` leaves through `__rt_exit_code` with status 0 rather than an inline exit syscall, so
-/// the needle is that tail call; it occurs once per program. The inline-syscall needles it
-/// replaced matched nothing any more, and every harness fixture failed to inject.
+/// `main` leaves through `__rt_exit_code` with the recorded `_exit_status`. The needle starts at the
+/// load of that symbol, so a harness injected before it may use any scratch register; it occurs once
+/// per program.
 fn main_exit_needle(target: Target) -> &'static str {
     match (target.platform, target.arch) {
-        (Platform::MacOS, Arch::AArch64) | (Platform::Linux, Arch::AArch64) => {
-            "    mov x0, #0\n    b __rt_exit_code"
+        (Platform::MacOS, Arch::AArch64) => {
+            "    adrp x9, _exit_status@PAGE\n    add x9, x9, _exit_status@PAGEOFF\n    ldr x0, [x9]\n    b __rt_exit_code"
         }
-        (Platform::Linux, Arch::X86_64) => "    mov edi, 0\n    jmp __rt_exit_code",
+        (Platform::Linux, Arch::AArch64) => {
+            "    adrp x9, _exit_status\n    add x9, x9, :lo12:_exit_status\n    ldr x0, [x9]\n    b __rt_exit_code"
+        }
+        (Platform::Linux, Arch::X86_64) => {
+            "    mov rax, QWORD PTR [rip + _exit_status]\n    mov edi, eax\n    jmp __rt_exit_code"
+        }
         (_, Arch::AArch64) => panic!(
             "main exit harness is not implemented yet for target {}",
             target
@@ -2343,15 +2348,15 @@ mod exit_harness_tests {
     fn main_exit_needles_match_supported_target_abis() {
         assert_eq!(
             main_exit_needle(Target::new(Platform::MacOS, Arch::AArch64)),
-            "    mov x0, #0\n    b __rt_exit_code"
+            "    adrp x9, _exit_status@PAGE\n    add x9, x9, _exit_status@PAGEOFF\n    ldr x0, [x9]\n    b __rt_exit_code"
         );
         assert_eq!(
             main_exit_needle(Target::new(Platform::Linux, Arch::AArch64)),
-            "    mov x0, #0\n    b __rt_exit_code"
+            "    adrp x9, _exit_status\n    add x9, x9, :lo12:_exit_status\n    ldr x0, [x9]\n    b __rt_exit_code"
         );
         assert_eq!(
             main_exit_needle(Target::new(Platform::Linux, Arch::X86_64)),
-            "    mov edi, 0\n    jmp __rt_exit_code"
+            "    mov rax, QWORD PTR [rip + _exit_status]\n    mov edi, eax\n    jmp __rt_exit_code"
         );
     }
 }

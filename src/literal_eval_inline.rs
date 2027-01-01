@@ -477,7 +477,10 @@ impl Pass for InlineEval {
         let mut out = crate::resolver::inline_eval_fragment(body, &temp, span);
         let value = Expr::new(ExprKind::Variable(temp), span);
         match delivery {
-            Delivery::Discard => {}
+            // Nobody reads the value, so php destroys it right away.
+            Delivery::Discard => out.push(crate::synthetic_class::s_expr(
+                crate::synthetic_class::e_call("unset", vec![value]),
+            )),
             Delivery::Assign(name) => out.push(Stmt::new(StmtKind::Assign { name, value }, span)),
             Delivery::Return => out.push(Stmt::new(StmtKind::Return(Some(value)), span)),
             Delivery::Echo => out.push(Stmt::new(StmtKind::Echo(value), span)),

@@ -6,9 +6,10 @@
 //!
 //! Key details:
 //! - C arguments are a nullable unary payload-release entry, the owned cell pointer, and a defer flag.
+//! - The last share of a global's cell goes to its own release, which reads the payload's shape.
 //! - The cell is freed before an accumulated exception rejoins the enclosing exception chain.
 
-use crate::codegen_support::sentinels::REFERENCE_CELL_HEAP_KIND;
+use crate::codegen_support::sentinels::{GLOBAL_REF_CELL_HEAP_KIND, REFERENCE_CELL_HEAP_KIND};
 use crate::codegen_support::{abi, emit::Emitter, platform::Arch};
 
 const FRAME: usize = 64;
@@ -53,12 +54,16 @@ pub fn emit_local_ref_cell_release(emitter: &mut Emitter) {
             emitter.instruction("ldrb w9, [x0, #-8]");                          // distinguish managed property cells from typed local fallback cells
             emitter.instruction(&format!("cmp w9, #{REFERENCE_CELL_HEAP_KIND}")); // managed cells carry their own payload release metadata
             emitter.instruction("b.eq __rt_local_ref_cell_release_managed");    // release the payload using its current cell shape
+            emitter.instruction(&format!("cmp w9, #{GLOBAL_REF_CELL_HEAP_KIND}")); // a global's cell retires itself with its payload
+            emitter.instruction("b.eq __rt_local_ref_cell_release_global");     // hand that release the final share
         }
         Arch::X86_64 => {
             emitter.instruction(&format!(                                       // managed cells carry their own payload release metadata
                 "cmp BYTE PTR [rax - 8], {REFERENCE_CELL_HEAP_KIND}"
             ));
             emitter.instruction("je __rt_local_ref_cell_release_managed");      // release the payload using its current cell shape
+            emitter.instruction(&format!("cmp BYTE PTR [rax - 8], {GLOBAL_REF_CELL_HEAP_KIND}")); // a global's cell retires itself with its payload
+            emitter.instruction("je __rt_local_ref_cell_release_global");       // hand that release the final share
         }
     }
     abi::load_at_offset(emitter, result, ENTRY);
@@ -66,6 +71,20 @@ pub fn emit_local_ref_cell_release(emitter: &mut Emitter) {
     abi::load_at_offset(emitter, abi::int_arg_reg_name(emitter.target, 0), ENTRY);
     abi::load_at_offset(emitter, scratch, CELL);
     abi::emit_load_from_address(emitter, abi::int_arg_reg_name(emitter.target, 1), scratch, 0);
+    abi::emit_jump(emitter, "__rt_local_ref_cell_release_invoke");
+    emitter.label("__rt_local_ref_cell_release_global");
+    match emitter.target.arch {
+        Arch::AArch64 => {
+            emitter.instruction("mov w9, #1");                                  // the share dropped above is the one this release retires
+            emitter.instruction("str w9, [x0, #-12]");                          // give it back before handing the cell over
+        }
+        Arch::X86_64 => {
+            emitter.instruction("mov DWORD PTR [rax - 12], 1");                 // the share dropped above is the one this release retires
+        }
+    }
+    abi::emit_symbol_address(emitter, abi::int_arg_reg_name(emitter.target, 0), "__rt_global_ref_cell_decref");
+    abi::load_at_offset(emitter, abi::int_arg_reg_name(emitter.target, 1), CELL);
+    abi::emit_store_zero_to_local_slot(emitter, CELL);
     abi::emit_jump(emitter, "__rt_local_ref_cell_release_invoke");
     emitter.label("__rt_local_ref_cell_release_managed");
     abi::emit_symbol_address(emitter, abi::int_arg_reg_name(emitter.target, 0), "__rt_reference_cell_value_release");
@@ -75,7 +94,9 @@ pub fn emit_local_ref_cell_release(emitter: &mut Emitter) {
     abi::emit_call_label(emitter, "__rt_cleanup_invoke");
     emitter.label("__rt_local_ref_cell_release_free");
     abi::load_at_offset(emitter, result, CELL);
+    abi::emit_branch_if_int_result_zero(emitter, "__rt_local_ref_cell_release_freed");
     abi::emit_call_label(emitter, "__rt_heap_free");
+    emitter.label("__rt_local_ref_cell_release_freed");
     abi::load_at_offset(emitter, result, THROWN);
     abi::emit_branch_if_int_result_zero(emitter, "__rt_local_ref_cell_release_return");
     let older = match emitter.target.arch { Arch::AArch64 => "x1", Arch::X86_64 => "rdi" };

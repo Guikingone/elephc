@@ -94,6 +94,7 @@ mod shared_property_references;
 mod ref_param_locals;
 mod ref_param_overflow;
 mod ref_param_widening;
+mod reference_return_widening;
 mod referenced_static_widening;
 mod promotable_arrays;
 mod array_layout_changes;
@@ -857,6 +858,9 @@ pub(crate) struct Checker {
     /// checking bodies and applied to `classes` after checking so every access lowers
     /// through the property's ref-cell. See `apply_reference_property_promotions`.
     pub reference_property_promotions: HashSet<(String, String)>,
+    /// Properties that by-reference functions and methods return, with the function returning
+    /// each. See `reference_return_widening`.
+    pub reference_return_places: HashSet<reference_return_widening::ReferenceReturnPlace>,
     /// Parent links for classes whose `ClassInfo` is still being built.
     ///
     /// Override validation runs while the child class is not yet registered in `classes`, so a
@@ -2969,6 +2973,105 @@ fn with_shadowed_private_owners(
     all
 }
 
+/// Gives one property boxed `Mixed` storage in every class that shares it.
+fn widen_reference_property_storage(checker: &mut Checker, access_class: String, prop: String) {
+    let mut declaring = checker
+        .classes
+        .get(&access_class)
+        .and_then(|info| info.property_declaring_classes.get(&prop).cloned())
+        .unwrap_or_else(|| access_class.clone());
+    // A subclass may redeclare the untyped property (with its own default). PHP keeps
+    // one property for the whole hierarchy, so widening only the class the access names
+    // desynchronises every redeclaration below it: an inherited method would read a
+    // slot whose representation no longer matches the method's lowering. Start from the
+    // topmost declaration and widen every untyped slot in that subtree.
+    // A PRIVATE declaration is a property of its own: a child that redeclares the same
+    // name gets a separate slot, so widening one must not cross into the other.
+    let declares_private = |name: &str| {
+        checker
+            .classes
+            .get(name)
+            .and_then(|info| info.property_visibilities.get(&prop))
+            .is_some_and(|visibility| *visibility == crate::parser::ast::Visibility::Private)
+    };
+    if !declares_private(&declaring) {
+        while let Some(parent) = checker
+            .classes
+            .get(&declaring)
+            .and_then(|info| info.parent.clone())
+        {
+            // A parent that only INHERITS the property still shares the slot: jump through
+            // it to the ancestor that declares it instead of stopping the walk at the
+            // immediate parent.
+            let Some(owner) = checker
+                .classes
+                .get(&parent)
+                .and_then(|info| info.property_declaring_classes.get(&prop).cloned())
+            else {
+                break;
+            };
+            if owner == declaring || declares_private(&owner) {
+                break;
+            }
+            declaring = owner;
+        }
+    }
+    let hierarchy: HashSet<String> = checker
+        .classes
+        .keys()
+        .filter(|name| {
+            let mut current = Some(name.as_str());
+            let mut seen = HashSet::default();
+            while let Some(name) = current {
+                if name == declaring {
+                    return true;
+                }
+                if !seen.insert(name) {
+                    break;
+                }
+                current = checker
+                    .classes
+                    .get(name)
+                    .and_then(|info| info.parent.as_deref());
+            }
+            false
+        })
+        .cloned()
+        .collect();
+    // Every descendant keeps a private slot at its place, hidden behind a property of the
+    // same name when it declares one: the declaring class's methods read it there.
+    let private_slot = declares_private(&declaring)
+        .then(|| checker.classes.get(&declaring).and_then(|info| info.visible_property_index(&prop)))
+        .flatten();
+    for (name, info) in checker.classes.iter_mut() {
+        if !hierarchy.contains(name) {
+            continue;
+        }
+        if let Some(slot) = private_slot {
+            if info.properties.get(slot).is_some_and(|(name, _)| name == &prop)
+                && !info.property_slot_is_declared(slot, &prop)
+                && !info.property_slot_is_reference(slot, &prop)
+            {
+                info.properties[slot].1 = PhpType::Mixed;
+            }
+            continue;
+        }
+        let Some(slot) = info.visible_property_index(&prop) else {
+            continue;
+        };
+        if info.property_slot_is_declared(slot, &prop)
+            || info.property_slot_is_reference(slot, &prop)
+            || !info
+                .property_declaring_classes
+                .get(&prop)
+                .is_some_and(|decl| hierarchy.contains(decl))
+        {
+            continue;
+        }
+        info.properties[slot].1 = PhpType::Mixed;
+    }
+}
+
 /// Applies recorded reference-property promotions to the class table after body checking.
 ///
 /// A regular property that had a reference taken (`$x = &$obj->prop`, or returned by
@@ -3022,88 +3125,9 @@ fn apply_reference_property_promotions(checker: &mut Checker) {
         &checker.classes, std::mem::take(&mut checker.reference_property_storage_widenings),
     );
     for (access_class, prop) in widenings {
-        let mut declaring = checker
-            .classes
-            .get(&access_class)
-            .and_then(|info| info.property_declaring_classes.get(&prop).cloned())
-            .unwrap_or_else(|| access_class.clone());
-        // A subclass may redeclare the untyped property (with its own default). PHP keeps
-        // one property for the whole hierarchy, so widening only the class the access names
-        // desynchronises every redeclaration below it: an inherited method would read a
-        // slot whose representation no longer matches the method's lowering. Start from the
-        // topmost declaration and widen every untyped slot in that subtree.
-        // A PRIVATE declaration is a property of its own: a child that redeclares the same
-        // name gets a separate slot, so widening one must not cross into the other.
-        let declares_private = |name: &str| {
-            checker
-                .classes
-                .get(name)
-                .and_then(|info| info.property_visibilities.get(&prop))
-                .is_some_and(|visibility| *visibility == crate::parser::ast::Visibility::Private)
-        };
-        if !declares_private(&declaring) {
-            while let Some(parent) = checker
-                .classes
-                .get(&declaring)
-                .and_then(|info| info.parent.clone())
-            {
-                // A parent that only INHERITS the property still shares the slot: jump through
-                // it to the ancestor that declares it instead of stopping the walk at the
-                // immediate parent.
-                let Some(owner) = checker
-                    .classes
-                    .get(&parent)
-                    .and_then(|info| info.property_declaring_classes.get(&prop).cloned())
-                else {
-                    break;
-                };
-                if owner == declaring || declares_private(&owner) {
-                    break;
-                }
-                declaring = owner;
-            }
-        }
-        let hierarchy: HashSet<String> = checker
-            .classes
-            .keys()
-            .filter(|name| {
-                let mut current = Some(name.as_str());
-                let mut seen = HashSet::default();
-                while let Some(name) = current {
-                    if name == declaring {
-                        return true;
-                    }
-                    if !seen.insert(name) {
-                        break;
-                    }
-                    current = checker
-                        .classes
-                        .get(name)
-                        .and_then(|info| info.parent.as_deref());
-                }
-                false
-            })
-            .cloned()
-            .collect();
-        for (name, info) in checker.classes.iter_mut() {
-            if !hierarchy.contains(name) {
-                continue;
-            }
-            let Some(slot) = info.visible_property_index(&prop) else {
-                continue;
-            };
-            if info.property_slot_is_declared(slot, &prop)
-                || info.property_slot_is_reference(slot, &prop)
-                || !info
-                    .property_declaring_classes
-                    .get(&prop)
-                    .is_some_and(|decl| hierarchy.contains(decl))
-            {
-                continue;
-            }
-            info.properties[slot].1 = PhpType::Mixed;
-        }
+        widen_reference_property_storage(checker, access_class, prop);
     }
+    checker.unify_reference_return_storage();
     let promotions = with_shadowed_private_owners(
         &checker.classes, std::mem::take(&mut checker.reference_property_promotions),
     );

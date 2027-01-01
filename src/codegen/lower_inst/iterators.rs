@@ -619,7 +619,7 @@ fn initialize_dynamic_iterable_iterator(
         // php raises this at `ZEND_FE_RESET_RW`, before any element, so an empty iterator throws too.
         let object_reg = abi::int_result_reg(ctx.emitter);
         abi::load_at_offset(ctx.emitter, object_reg, offset - ITER_SOURCE_OFFSET_DELTA);
-        emit_by_ref_iterator_refusal(ctx, object_reg);
+        emit_by_ref_iterator_refusal(ctx, object_reg, false);
     }
     store_iterator_cursor(ctx, offset, 0);
     resolve_dynamic_object_iterator_source(ctx, offset, owner)?;
@@ -630,7 +630,34 @@ fn initialize_dynamic_iterable_iterator(
 
 /// Throws php's refusal of a by-reference walk over the Traversable in `object_reg`: an
 /// `Exception` of its own wording for a generator, an `Error` for every other iterator.
-fn emit_by_ref_iterator_refusal(ctx: &mut FunctionContext<'_>, object_reg: &str) {
+///
+/// An `FFI` context is walked by reference as by value (its handler yields nothing), so the code
+/// falls through for it. `saved_box` says a box pointer is on the temporary stack, which the
+/// throw must drop.
+fn emit_by_ref_iterator_refusal(ctx: &mut FunctionContext<'_>, object_reg: &str, saved_box: bool) {
+    let allowed = ctx.module.class_infos.get("FFI").map(|info| info.class_id as i64).map(|ffi| {
+        let allowed = ctx.next_label("iter_ref_ffi_context");
+        let (class_reg, ffi_reg) = match ctx.emitter.target.arch {
+            Arch::AArch64 => {
+                ctx.emitter.instruction(&format!("ldr x10, [{}]", object_reg)); // load the iterator's class id
+                ("x10", "x11")
+            }
+            Arch::X86_64 => {
+                ctx.emitter.instruction(&format!("mov r10, QWORD PTR [{}]", object_reg)); // load the iterator's class id
+                ("r10", "r11")
+            }
+        };
+        abi::emit_load_int_immediate(ctx.emitter, ffi_reg, ffi);
+        ctx.emitter.instruction(&format!("cmp {}, {}", class_reg, ffi_reg));    // is it an FFI context?
+        match ctx.emitter.target.arch {
+            Arch::AArch64 => ctx.emitter.instruction(&format!("b.eq {}", allowed)), // php walks it without an element
+            Arch::X86_64 => ctx.emitter.instruction(&format!("je {}", allowed)), // php walks it without an element
+        }
+        allowed
+    });
+    if saved_box {
+        abi::emit_pop_reg(ctx.emitter, abi::temp_int_reg(ctx.emitter.target));
+    }
     let not_generator = ctx.next_label("iter_ref_refusal_not_generator");
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
@@ -652,6 +679,9 @@ fn emit_by_ref_iterator_refusal(ctx: &mut FunctionContext<'_>, object_reg: &str)
     );
     ctx.emitter.label(&not_generator);
     super::exceptions::emit_error(ctx, "An iterator cannot be used with foreach by reference");
+    if let Some(allowed) = allowed {
+        ctx.emitter.label(&allowed);
+    }
 }
 
 /// Initializes a `Mixed`-typed iterator by unboxing the source once into raw iterable state.
@@ -701,13 +731,11 @@ fn initialize_dynamic_mixed_iterator(
 
     ctx.emitter.label(&object_case);
     if by_ref {
-        // Drop the saved box pointer before the throw leaves this sequence.
-        abi::emit_pop_reg(ctx.emitter, abi::temp_int_reg(ctx.emitter.target));
         let object_reg = match ctx.emitter.target.arch {
             Arch::AArch64 => "x1",
             Arch::X86_64 => "rdi",
         };
-        emit_by_ref_iterator_refusal(ctx, object_reg);
+        emit_by_ref_iterator_refusal(ctx, object_reg, true);
     }
     store_mixed_payload_low_as_iterator_source(ctx, offset);
     store_iterator_cursor(ctx, offset, 0);
@@ -1638,6 +1666,46 @@ fn resolve_dynamic_object_iterator_source(
     if ctx.module.required_runtime_features.eval_bridge {
         adopt_nested_eval_aggregate_iterator(ctx, offset, owner, &return_ty)?;
     }
+    follow_nested_aggregates(ctx, offset, owner)
+}
+
+/// Calls `getIterator()` again while the adopted source is itself an `IteratorAggregate`.
+///
+/// php unwraps aggregates until it reaches an `Iterator`: a Symfony `Form` hands out its
+/// `OrderedHashMap`, whose own `getIterator()` makes the iterator. The interface dispatch answers
+/// zero for a source that is no aggregate, which ends the walk. The intermediate aggregate stays
+/// in the owner slot while its method runs and is released once the next source is owned.
+fn follow_nested_aggregates(
+    ctx: &mut FunctionContext<'_>,
+    offset: usize,
+    owner: Option<LocalSlotId>,
+) -> Result<()> {
+    let local_offset = ctx.local_offset(require_get_iterator_owner(owner)?)?;
+    let result_reg = abi::int_result_reg(ctx.emitter);
+    let next = ctx.next_label("iter_nested_aggregate");
+    let done = ctx.next_label("iter_nested_aggregate_done");
+    // A source that was no aggregate at all left the owner slot empty: nothing to follow.
+    abi::load_at_offset(ctx.emitter, result_reg, local_offset);
+    abi::emit_branch_if_int_result_zero(ctx.emitter, &done);
+    ctx.emitter.label(&next);
+    let return_ty =
+        emit_interface_iterator_method_call(ctx, offset, "IteratorAggregate", "getIterator")?;
+    abi::emit_branch_if_int_result_zero(ctx.emitter, &done);
+    box_compiled_iterator_result(ctx, &return_ty);
+    abi::emit_push_reg(ctx.emitter, result_reg);
+    abi::load_at_offset(ctx.emitter, result_reg, local_offset);
+    abi::emit_decref_if_refcounted(ctx.emitter, &PhpType::Mixed);
+    abi::emit_pop_reg(ctx.emitter, result_reg);
+    abi::store_at_offset(ctx.emitter, result_reg, local_offset);
+    abi::emit_load_from_address(
+        ctx.emitter,
+        result_reg,
+        result_reg,
+        MIXED_CELL_PAYLOAD_LOW_OFFSET,
+    );
+    abi::store_at_offset(ctx.emitter, result_reg, offset - ITER_SOURCE_OFFSET_DELTA);
+    abi::emit_jump(ctx.emitter, &next);
+    ctx.emitter.label(&done);
     Ok(())
 }
 
@@ -2138,7 +2206,7 @@ fn box_iterator_method_result_if_needed(
 }
 
 /// Boxes a compiled iterator return without consuming an owner on borrowed return paths.
-fn box_compiled_iterator_result(ctx: &mut FunctionContext<'_>, return_ty: &PhpType) {
+pub(super) fn box_compiled_iterator_result(ctx: &mut FunctionContext<'_>, return_ty: &PhpType) {
     if return_ty.codegen_repr() != PhpType::Mixed {
         let owned = ctx.next_label("iterator_value_owned");
         let done = ctx.next_label("iterator_value_boxed");

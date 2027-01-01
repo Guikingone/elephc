@@ -96,7 +96,7 @@ fn emit_aarch64(emitter: &mut Emitter) {
     // -- a reference another variable still shares stays a reference --
     emitter.instruction("ldr x0, [x15]");                                       // the slot holds the reference's storage
     emitter.instruction("str x0, [sp, #32]");                                   // keep it across the owner lookup
-    emitter.instruction("bl __rt_reference_cell_owner");                        // x0 = the managed cell, 0 for storage nobody counts
+    emitter.instruction("bl __rt_reference_cell_shared_owner");                 // x0 = the managed cell, 0 for storage nobody counts
     emitter.instruction("cbz x0, __rt_closure_used_variables_cell");            // read uncounted storage by value
     emitter.instruction("ldr w9, [x0, #-12]");                                  // the cell's owner count
     emitter.instruction("cmp w9, #1");                                          // does only the closure still hold it?
@@ -222,7 +222,7 @@ fn emit_x86_64(emitter: &mut Emitter) {
     // -- a reference another variable still shares stays a reference --
     emitter.instruction("mov rax, QWORD PTR [r10]");                            // the slot holds the reference's storage
     emitter.instruction("mov QWORD PTR [rbp - 40], rax");                       // keep it across the owner lookup
-    emitter.instruction("call __rt_reference_cell_owner");                      // rax = the managed cell, 0 for storage nobody counts
+    emitter.instruction("call __rt_reference_cell_shared_owner");               // rax = the managed cell, 0 for storage nobody counts
     emitter.instruction("test rax, rax");                                       // is the storage counted?
     emitter.instruction("jz __rt_closure_used_variables_cell");                 // read uncounted storage by value
     emitter.instruction("cmp DWORD PTR [rax - 12], 1");                         // does only the closure still hold it?
@@ -308,7 +308,7 @@ mod tests {
             emit_closure_used_variables(&mut emitter);
             let asm = emitter.output();
             for helper in [
-                "__rt_hash_new", "__rt_reference_cell_owner", "__rt_ref_cell_incref",
+                "__rt_hash_new", "__rt_reference_cell_shared_owner", "__rt_ref_cell_incref",
                 "__rt_mixed_unbox", "__rt_mixed_from_value", "__rt_hash_set",
             ] {
                 assert!(asm.contains(helper), "{target:?} misses {helper}");

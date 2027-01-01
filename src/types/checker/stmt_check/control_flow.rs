@@ -1850,6 +1850,9 @@ impl Checker {
             self.reference_property_promotions
                 .insert(("ArrayIterator".to_string(), "values".to_string()));
         }
+        if self.classes.contains_key("FFI") {
+            classes |= crate::stdclass_by_ref_walk::SITE_FFI;
+        }
         let mut overloaded: Vec<String> = Vec::new();
         if classes & crate::stdclass_by_ref_walk::SITE_ARRAY_ITERATOR != 0 {
             for (name, info) in &self.classes {

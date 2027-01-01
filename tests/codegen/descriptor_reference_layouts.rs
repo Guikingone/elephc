@@ -109,7 +109,7 @@ unset($value, $holder, $target);
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 
-/// Runtime Iterable references refuse boxed fresh locals but preserve existing raw Iterable aliases.
+/// An iterable by-reference parameter chosen at run time takes a local and a property alias alike.
 #[test]
 fn test_unknown_descriptor_iterable_reference_layout_subset() {
     let out = compile_and_run_with_heap_debug(r#"<?php
@@ -135,8 +135,7 @@ $holder->items = new ArrayObject([1, 2, 3]); $writer->$method($alias);
 unset($alias, $holder, $array, $object, $writer, $method);
 "#);
     assert!(out.success, "stdout={} stderr={}", out.stdout, out.stderr);
-    let message = "Unsupported reference argument: caller storage does not match the selected parameter layout";
-    assert_eq!(out.stdout, format!("{message}:array:2|{message}:object:2|raw:2|raw:3|"));
+    assert_eq!(out.stdout, "raw:2|raw:2|raw:2|raw:3|");
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
 

@@ -262,6 +262,17 @@ fn walk_object_statements(recursive: bool) -> Vec<Stmt> {
     let walker = if recursive { ARRAY_WALK_RECURSIVE_DYNAMIC_NAME } else { ARRAY_WALK_DYNAMIC_NAME };
     {
         vec![
+            // FFI's handlers expose no property to walk; the wrapper's own fields stay hidden.
+            s_if(
+                e_binop(
+                    crate::synthetic_class::e_instance_of(e_var("array"), "FFI\\CData"),
+                    crate::parser::ast::BinOp::Or,
+                    crate::synthetic_class::e_instance_of(e_var("array"), "FFI"),
+                ),
+                vec![s_return(e_bool(true))],
+                Vec::new(),
+                None,
+            ),
             // The properties go through the array walker itself, so the callback, its
             // by-reference writes and the recursion are the ones the array form already has.
             // `$props` is declared `mixed` so it is the boxed cell the walker's `mixed`

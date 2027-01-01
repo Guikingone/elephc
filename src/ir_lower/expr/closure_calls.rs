@@ -122,7 +122,10 @@ pub(super) fn lower_closure_call(ctx: &mut LoweringContext<'_, '_>, var: &str, a
             false,
         );
     }
-    if instance_signature.is_none() {
+    // A variable that also held something else keeps its callable boxed: the call reads the
+    // descriptor out of the box like any other dynamic callee.
+    let boxed_callee = ctx.builder.value_php_type(callable.value).codegen_repr() == PhpType::Mixed;
+    if instance_signature.is_none() || boxed_callee {
         let mut callable = root_descriptor_callback(ctx, callable, result_type, expr.span);
         // A parameter's inferred signature can describe a different caller's callback.
         // XML read context must use the descriptor actually selected at this invocation.

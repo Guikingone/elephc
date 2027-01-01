@@ -184,8 +184,7 @@ pub(super) fn emit_iterator_iterator_inner_from_traversable(
     emit_validate_iterator_iterator_aggregate_downcast(ctx)?;
     abi::emit_load_temporary_stack_slot(ctx.emitter, abi::int_result_reg(ctx.emitter), 0);
     abi::emit_release_temporary_stack(ctx.emitter, 32);
-    move_result_to_receiver_arg(ctx);
-    iterators::emit_interface_dispatch_call(ctx, "IteratorAggregate", "getiterator", None)?;
+    crate::codegen::lower_inst::builtins::spl::emit_final_iterator_of_loaded_aggregate(ctx)?;
 
     ctx.emitter.label(&done);
     emit_iterator_inner_property_from_result(ctx, target, slot.offset)
@@ -452,13 +451,6 @@ pub(super) fn emit_branch_if_saved_traversable_implements(
         }
     }
     Ok(())
-}
-
-/// Moves the object result into the receiver ABI slot before an interface method call.
-pub(super) fn move_result_to_receiver_arg(ctx: &mut FunctionContext<'_>) {
-    if ctx.emitter.target.arch == Arch::X86_64 {
-        ctx.emitter.instruction("mov rdi, rax");                                // pass the normalized object result as the method receiver
-    }
 }
 
 /// Writes the normalized Iterator pointer into IteratorIterator::$inner.

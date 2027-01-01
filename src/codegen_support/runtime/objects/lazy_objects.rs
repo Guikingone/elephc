@@ -623,7 +623,7 @@ fn emit_op_aarch64(emitter: &mut Emitter) {
     emitter.instruction("mov x29, sp");                                         // establish the helper frame
     emitter.instruction("str x13, [sp, #16]");                                  // keep the slot address
     emitter.instruction("ldr x0, [x13]");                                       // the cell the slot holds
-    emitter.instruction("bl __rt_reference_cell_owner");                        // the managed cell, or zero
+    emitter.instruction("bl __rt_reference_cell_shared_owner");                 // the managed cell, or zero
     emitter.instruction("cbz x0, __rt_lazy_op_blank_reference_done");           // a borrowed cell is not this object's to replace
     emitter.instruction("ldr x0, [sp, #16]");                                   // the slot address
     emitter.instruction("bl __rt_reference_property_unset");                    // leave a fresh uninitialized cell, then release the old one
@@ -956,7 +956,7 @@ fn emit_op_x86_64(emitter: &mut Emitter) {
     emitter.instruction("lea rax, [rdi + r8]");                                 // the slot address
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // keep it across the ownership test
     emitter.instruction("mov rax, QWORD PTR [rax]");                            // the cell the slot holds
-    emitter.instruction("call __rt_reference_cell_owner");                      // the managed cell, or zero
+    emitter.instruction("call __rt_reference_cell_shared_owner");               // the managed cell, or zero
     emitter.instruction("test rax, rax");                                       // is it this object's cell?
     emitter.instruction("jz __rt_lazy_op_blank_reference_done");                // a borrowed cell is not its to replace
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the slot address

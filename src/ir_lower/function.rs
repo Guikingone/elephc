@@ -2471,7 +2471,9 @@ fn lower_body_into_function(
             } else if let Some(scalar) = by_ref
                 .then(|| function.signature.as_ref())
                 .flatten()
-                .filter(|_| !variadic && *php_type == PhpType::Mixed)
+                .filter(|_| !variadic && (*php_type == PhpType::Mixed
+                    || crate::ir_lower::expr::enum_argument_guards::reference_scalar(php_type)
+                        .is_some_and(|scalar| scalar != php_type)))
                 .and_then(|signature| {
                     // A plain scalar by-reference parameter the program widened to a boxed cell
                     // (`int &$x` stored a string by another path) keeps its declaration: the

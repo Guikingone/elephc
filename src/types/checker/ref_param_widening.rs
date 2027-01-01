@@ -167,7 +167,7 @@ impl Checker {
 
     /// Gives `$this->property` boxed reference-cell storage on every class that declares it,
     /// because a callee keeps a reference to its cell through a boxed parameter.
-    fn box_reference_shared_property(&mut self, class: &str, property: &str) {
+    pub(super) fn box_reference_shared_property(&mut self, class: &str, property: &str) {
         let Some(declaring) = self
             .classes
             .get(class)
@@ -1010,9 +1010,11 @@ impl Checker {
             // (`$x = $arr['k']`, `$x = f()`), and read back as `int(0)` through the raw cell. The
             // answer is to widen, not to guess; the shapes that are cheap to name below keep the
             // common counters and cursors raw.
+            // A nullable or other union cell is boxed already, so widening it costs nothing and lets
+            // the body's binding rule take the value (`?string &$r` assigned an untyped `$v`).
             let unnamed_store = matches!(
                 declared,
-                PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str
+                PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str | PhpType::Union(_)
             ) && values
                 .iter()
                 .any(|value| self.stored_value_type(value, &store_ctx).is_none());
@@ -1050,8 +1052,12 @@ impl Checker {
                 declared,
                 PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::Str
             ) && handed_to_unknown.contains(&name);
+            // A `?int`/`?bool` value is a payload/tag pair, and no array element, hash entry or
+            // boxed local has room for one in place: a raw pair parameter could only reach them
+            // through a copy, which loses the reference. Its cell is always boxed instead.
+            let nullable_pair = declared.codegen_repr() == PhpType::TaggedScalar;
             if widens || promotes_to_hash || positional_on_array || captures_into_scalar
-                || escapes_to_unknown
+                || escapes_to_unknown || nullable_pair
             {
                 widened.push((scope.to_string(), name.to_string()));
             }

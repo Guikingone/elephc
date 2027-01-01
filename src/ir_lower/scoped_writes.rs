@@ -99,11 +99,11 @@ fn tracked_capture(name: &str, ty: &PhpType) -> bool {
         && !matches!(ty.codegen_repr(), PhpType::Buffer(_) | PhpType::Pointer(_) | PhpType::Packed(_))
 }
 
-/// Consumes the resolver's temporary for an include's value: written once and read once, it must
+/// Consumes the temporary for an include's or a compiled `eval`'s value: written once and read once, it must
 /// not keep that value alive after the read. `true === (require 'x.php')` drops the returned
 /// object at the comparison in php; the temporary held it (and its number) until the script ended.
 pub(super) fn take_include_value(ctx: &mut LoweringContext<'_, '_>, name: &str, span: Span) -> Option<LoweredValue> {
-    let include_value = name.starts_with("__elephc_inc_") || name.starts_with("__elephc_incx_");
+    let include_value = ["__elephc_inc_", "__elephc_incx_", "__elephc_eval_"].iter().any(|prefix| name.starts_with(prefix));
     if !include_value || !crate::names::is_generated_local_name(name) || !ctx.has_local_slot(name) {
         return None;
     }

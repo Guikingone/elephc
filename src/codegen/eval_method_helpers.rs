@@ -3296,9 +3296,9 @@ mod catalog_tests {
                         PhpType::Array(_) => "__rt_mixed_box_container_3",
                         _ => "__rt_mixed_from_value",
                     };
-                    assert!(asm.find(copy).unwrap() < asm.find("__rt_reference_cell_owner").unwrap(),
+                    assert!(asm.find(copy).unwrap() < asm.find("__rt_reference_cell_shared_owner").unwrap(),
                         "{target:?}: {return_ty:?}: {asm}");
-                    assert!(asm.find("__rt_reference_cell_owner").unwrap()
+                    assert!(asm.find("__rt_reference_cell_shared_owner").unwrap()
                         < asm.find("__rt_reference_cell_release").unwrap(), "{target:?}: {asm}");
                     assert!(!asm.contains("reference_method_return_owned"), "{target:?}: {asm}");
                 }

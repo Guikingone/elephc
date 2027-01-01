@@ -302,6 +302,9 @@ impl Checker {
                                 crate::types::checker::single_object_class_name(&object_ty)
                             };
                             if let Some(class) = declared_class {
+                                if std::ptr::eq(returned_place, e) {
+                                    self.record_reference_return_place(&class, property);
+                                }
                                 self.reference_property_promotions
                                     .insert((class, property.clone()));
                             } else {

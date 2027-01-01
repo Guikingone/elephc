@@ -26,7 +26,7 @@ pub(crate) fn emit_boxed_reference_return(emitter: &mut Emitter, php_type: &PhpT
     }
     abi::emit_push_reg(emitter, result);
     abi::emit_load_temporary_stack_slot(emitter, result, 16);
-    abi::emit_call_label(emitter, "__rt_reference_cell_owner");
+    abi::emit_call_label(emitter, "__rt_reference_cell_shared_owner");
     abi::emit_call_label(emitter, "__rt_reference_cell_release");
     abi::emit_pop_reg(emitter, result);
     abi::emit_release_temporary_stack(emitter, 16);

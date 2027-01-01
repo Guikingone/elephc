@@ -128,7 +128,7 @@ adoptKnownReferenceCalls(new KnownReferenceCallOwner());
         for (position, _) in body.match_indices(&callee) {
             count += 1;
             let after = &body[position + callee.len()..];
-            let adopt = after.find("__rt_reference_cell_owner").expect("the call must reach raw cell adoption");
+            let adopt = after.find("__rt_reference_cell_shared_owner").expect("the call must reach raw cell adoption");
             let raw = &after[..adopt];
             for conversion in ["__rt_mixed_clone", "__rt_mixed_from_value", "__rt_reference_cell_release"] {
                 assert!(!raw.contains(conversion), "{target}: {name} must reach adoption without {conversion}");

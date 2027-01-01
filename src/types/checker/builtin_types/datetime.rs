@@ -132,6 +132,7 @@ mod bodies_oracle {
             ("CREATE_FROM_FORMAT_SRC (Immutable)", create_from_format::CREATE_FROM_FORMAT_SRC.replace("__CFF_CLASS__", "DateTimeImmutable"), bodies::create_from_format("DateTimeImmutable")),
             ("CREATE_FROM_OBJECT_SRC (Immutable)", factories::CREATE_FROM_OBJECT_SRC.replace("__TARGET__", "DateTimeImmutable"), bodies::create_from_object("DateTimeImmutable")),
             ("CREATE_FROM_TIMESTAMP_SRC (Immutable)", factories::CREATE_FROM_TIMESTAMP_SRC.replace("__CFT_CLASS__", "DateTimeImmutable"), bodies::create_from_timestamp("DateTimeImmutable")),
+            ("DIFF_SRC", interval_diff::DIFF_SRC.to_string(), interval_diff::diff_body()),
             ("SET_ISODATE_SRC", factories::SET_ISODATE_SRC.to_string(), bodies::set_isodate()),
             ("CREATE_FROM_DATE_STRING_SRC", interval_factory::CREATE_FROM_DATE_STRING_SRC.to_string(), bodies::create_from_date_string()),
             ("GETTIMEOFDAY_SRC", parse_misc::GETTIMEOFDAY_SRC.to_string(), bodies::gettimeofday()),

@@ -41,7 +41,7 @@ use super::{
     coerce_loaded_value_to_tagged_scalar, emit_instance_method_descriptor_entry_wrapper,
     emit_loaded_assoc_array_to_mixed,
     emit_loaded_indexed_array_to_mixed, emit_mixed_string_for_persistent_store,
-    emit_ref_arg_writebacks, exceptions, expect_operand, iterators, load_value_to_first_int_arg,
+    emit_ref_arg_writebacks, exceptions, expect_operand, load_value_to_first_int_arg,
     materialize_method_call_args_with_receiver_reg_and_refs, resolve_method_call_target,
     property_values, store_if_result, store_method_call_result, RefArgCellLifetime,
 };

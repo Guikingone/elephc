@@ -572,16 +572,12 @@ fn with_exact_type_fast_path(
     ctx: &mut LoweringContext<'_, '_>, ty: &PhpType, local: &str,
     slow: impl FnOnce(&mut LoweringContext<'_, '_>),
 ) {
-    let already = match ty {
-        PhpType::Int => "is_int",
-        PhpType::Float => "is_float",
-        PhpType::Str => "is_string",
-        PhpType::Bool => "is_bool",
-        _ => return slow(ctx),
-    };
     let span = Span::synthetic();
     let variable = Expr::new(ExprKind::Variable(local.to_string()), span);
-    let exact = lower_expr(ctx, &predicate(already, &variable, span));
+    let Some(exact) = holds_exact_reference_scalar(ty, &variable, span) else {
+        return slow(ctx);
+    };
+    let exact = lower_expr(ctx, &exact);
     let slow_block = ctx.builder.create_named_block("ref.param.type.check", Vec::new());
     let done = ctx.builder.create_named_block("ref.param.type.exact", Vec::new());
     ctx.builder.terminate(Terminator::CondBr {
@@ -630,16 +626,50 @@ fn check_reference_argument_value_slow(
     throw_message(ctx, "TypeError", message, span);
     ctx.builder.position_at_end(ok);
     // A fractional float bound to `int &$x` converts the variable with php's deprecation.
-    if matches!(ty, PhpType::Int) {
+    if let Some(int @ PhpType::Int) = reference_scalar(ty) {
         let site = super::scalar_param_guards::param_decl_site(function, position.saturating_sub(1)).unwrap_or(span);
-        bind_implicit_integer(ctx, ty, &variable, site, false, true);
+        bind_implicit_integer(ctx, int, &variable, site, false, true);
     }
 }
 
 /// Whether a by-reference parameter declared as plain scalar `ty` checks and converts the value
 /// its caller's variable holds when that variable is `mixed`.
 pub(crate) fn reference_scalar_needs_entry_guard(ty: &PhpType) -> bool {
-    matches!(ty, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)
+    reference_scalar(ty).is_some()
+}
+
+/// Returns the scalar a by-reference parameter declares, alone (`int &$x`) or with `null`
+/// (`?int &$x`, whose null stays as it is). `None` for every other declaration.
+pub(crate) fn reference_scalar(ty: &PhpType) -> Option<&PhpType> {
+    let plain = |ty: &PhpType| {
+        matches!(ty, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)
+    };
+    match ty {
+        PhpType::Union(members) => match members.as_slice() {
+            [scalar, PhpType::Void] | [PhpType::Void, scalar] if plain(scalar) => Some(scalar),
+            _ => None,
+        },
+        _ => plain(ty).then_some(ty),
+    }
+}
+
+/// Builds the test that `value` needs no conversion to the scalar `ty` declares: it holds exactly
+/// that scalar, or null where the declaration takes it.
+fn holds_exact_reference_scalar(ty: &PhpType, value: &Expr, span: Span) -> Option<Expr> {
+    let exact = predicate(match reference_scalar(ty)? {
+        PhpType::Int => "is_int",
+        PhpType::Float => "is_float",
+        PhpType::Str => "is_string",
+        _ => "is_bool",
+    }, value, span);
+    Some(if matches!(ty, PhpType::Union(_)) {
+        Expr::new(ExprKind::BinaryOp {
+            left: Box::new(exact), op: BinOp::Or,
+            right: Box::new(predicate("is_null", value, span)),
+        }, span)
+    } else {
+        exact
+    })
 }
 
 /// Converts the value `local` holds to the scalar `ty` a by-reference parameter declares, in
@@ -648,16 +678,17 @@ pub(crate) fn reference_scalar_needs_entry_guard(ty: &PhpType) -> bool {
 pub(crate) fn coerce_reference_scalar_in_place(
     ctx: &mut LoweringContext<'_, '_>, ty: &PhpType, local: &str, span: Span,
 ) {
-    let (already, target) = match ty {
-        PhpType::Int => ("is_int", CastType::Int),
-        PhpType::Float => ("is_float", CastType::Float),
-        PhpType::Str => ("is_string", CastType::String),
-        PhpType::Bool => ("is_bool", CastType::Bool),
+    let target = match reference_scalar(ty) {
+        Some(PhpType::Int) => CastType::Int,
+        Some(PhpType::Float) => CastType::Float,
+        Some(PhpType::Str) => CastType::String,
+        Some(PhpType::Bool) => CastType::Bool,
         _ => return,
     };
     let variable = Expr::new(ExprKind::Variable(local.to_string()), span);
+    let Some(exact) = holds_exact_reference_scalar(ty, &variable, span) else { return; };
     let convert = Stmt::new(StmtKind::If {
-        condition: Expr::new(ExprKind::Not(Box::new(predicate(already, &variable, span))), span),
+        condition: Expr::new(ExprKind::Not(Box::new(exact)), span),
         then_body: vec![Stmt::assign(local, Expr::new(ExprKind::Cast {
             target, expr: Box::new(variable.clone()),
         }, span))],

@@ -89,6 +89,9 @@ pub(crate) const SITE_VALUE_BOUND: u8 = 8;
 /// The source is boxed and may hold a plain object: the loop dispatches on it (`boxed_rewrite`).
 pub(crate) const SITE_BOXED_SOURCE: u8 = 16;
 
+/// The program may hold an `FFI` context, whose handler yields nothing by reference as by value.
+pub(crate) const SITE_FFI: u8 = 32;
+
 /// The span of the by-reference loop a boxed source that holds no plain object keeps.
 pub(crate) fn boxed_source_inner_span(span: Span) -> Span {
     Span { col: span.col.wrapping_add(40_021), ..span }
@@ -273,6 +276,9 @@ pub(crate) fn iterator_rewrite(
             ],
         ));
     }
+    if classes & SITE_FFI != 0 {
+        arms.push((e_instance_of(e_var(&traversable), "FFI"), vec![]));
+    }
     arms.push((
         e_instance_of(e_var(&traversable), "Generator"),
         vec![throw_new(
@@ -295,6 +301,10 @@ pub(crate) fn iterator_rewrite(
     ];
     let mut statements = vec![s_assign(&traversable, array.clone())];
     if classes & SITE_ARRAY_OBJECT != 0 || classes & SITE_ARRAY_ITERATOR != 0 {
+        let mut aggregate = e_instance_of(e_var(&traversable), "IteratorAggregate");
+        if classes & SITE_FFI != 0 {
+            aggregate = e_binop(aggregate, BinOp::And, e_not(e_instance_of(e_var(&traversable), "FFI")));
+        }
         // An aggregate hands out the iterator the walk is decided on (and that one may be an
         // aggregate itself); ArrayObject is an aggregate too, but php walks it directly.
         // Its own deterministic span: a loop span keys the checker's loop contracts, and the
@@ -302,7 +312,7 @@ pub(crate) fn iterator_rewrite(
         statements.push(Stmt::new(
             StmtKind::While {
                 condition: e_binop(
-                    e_instance_of(e_var(&traversable), "IteratorAggregate"),
+                    aggregate,
                     BinOp::And,
                     e_not(e_instance_of(e_var(&traversable), "ArrayObject")),
                 ),

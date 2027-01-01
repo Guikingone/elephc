@@ -6090,6 +6090,30 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
         owner_slot
     }
 
+    /// Drops the cell an earlier turn of an enclosing loop left in a by-reference place
+    /// temporary, so this turn binds a cell of its own.
+    ///
+    /// Each evaluation of `f($c->n)` refers to another property. Storing through the earlier cell
+    /// wrote to that turn's reference, and promoting it again boxed its address.
+    pub(crate) fn unbind_repeated_place_temp(&mut self, name: &str, span: Option<Span>) {
+        if self.loop_stack.is_empty() {
+            return;
+        }
+        let slot = self.declare_local(name, self.local_type(name));
+        let owner_ty = self.builder.local_php_type(slot);
+        self.declare_ref_cell_owner(name, owner_ty);
+        self.emit_void(
+            Op::ReleaseRawLocalSlot, Vec::new(), Some(Immediate::LocalSlot(slot)),
+            Op::ReleaseRawLocalSlot.default_effects(), span,
+        );
+        self.release_ref_cell_owner(name, span);
+        for op in [Op::UnsetLocal, Op::ZeroLocalSlot] {
+            self.emit_void(
+                op, Vec::new(), Some(Immediate::LocalSlot(slot)), op.default_effects(), span,
+            );
+        }
+    }
+
     /// Promotes a typed property's copy-in/copy-out temporary into a cell that judges a callee's
     /// writes against the declared type of `property` (`C::$p`).
     pub(crate) fn promote_local_property_ref_cell(
@@ -6464,76 +6488,134 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
                 if self.builder.insertion_block_is_terminated() {
                     return true;
                 }
-                if typed {
-                    // php judges the referenced value against the property's type first.
-                    let current = self.load_local(local, Some(span));
-                    // A boxed variable lends its own box; only one made here is released below.
-                    let (boxed, boxed_owner) = if local_ty == PhpType::Mixed {
-                        (current, None)
-                    } else {
-                        let boxed = self.emit_value(Op::MixedBox, vec![current.value], None,
-                            PhpType::Mixed, Op::MixedBox.default_effects(), Some(span));
-                        crate::ir_lower::expr::root_owned_call_operand(self, boxed, span)
-                    };
-                    let data = self.intern_string(property);
-                    let flags = self.builder.emit_const_i64(i64::from(self.php_strict_types));
-                    self.emit_void(
-                        Op::PropertyStoreGuard,
-                        vec![object.value, boxed.value, flags],
-                        Some(Immediate::Data(data)),
-                        Op::PropertyStoreGuard.default_effects(),
-                        Some(span),
-                    );
-                    if let Some(owner) = boxed_owner {
-                        crate::ir_lower::expr::retire_owned_call_operand(self, owner, span);
-                    }
-                }
                 if payload == PhpType::Mixed {
                     self.promote_local_mixed_ref_cell(local, Some(span));
                 } else {
                     self.promote_local_ref_cell(local, Some(span));
                 }
-                let marker = self.load_local(local, Some(span));
-                let owner_key = format!("__elephc_local_property_ref_{local}_{property}");
-                let owner = self.declare_ref_cell_owner(&owner_key, PhpType::Mixed);
-                let leased = self.emit_value(
-                    Op::AcquireRefCell,
-                    vec![marker.value],
-                    Some(Immediate::LocalSlot(owner)),
-                    PhpType::Pointer(None),
-                    Op::AcquireRefCell.default_effects(),
-                    Some(span),
-                );
-                self.note_slot_initialized(owner);
-                let property_data = self.intern_string(property);
-                self.emit_void(
-                    Op::BindPropRefCell,
-                    vec![object.value, leased.value],
-                    Some(Immediate::Data(property_data)),
-                    Op::BindPropRefCell.default_effects(),
-                    Some(span),
-                );
-                // The property took its own share: the lease only carried the pointer across.
-                self.release_ref_cell_owner(&owner_key, Some(span));
-                if typed && !already_bound {
-                    // The value every holder now shares is the one php converts to the declared
-                    // type; writing it back through the property applies that conversion.
-                    let value = Expr::new(ExprKind::Variable(local.into()), Span::dummy());
-                    crate::ir_lower::stmt::lower_stmt(
-                        self,
-                        &crate::parser::ast::Stmt::new(
-                            crate::parser::ast::StmtKind::PropertyAssign {
-                                object: Box::new(object_expr.clone()),
-                                property: property.to_string(),
-                                value,
-                            },
-                            Span::dummy(),
-                        ),
-                    );
+                let boxed = !matches!(self.builder.value_php_type(object.value).codegen_repr(), PhpType::Object(_));
+                if !boxed {
+                    self.join_property_to_local_cell(object, object_expr, property, local, typed, already_bound, span);
+                    return true;
                 }
+                // A nullable receiver is boxed: bind through its object, and raise php's error for
+                // the null it may hold instead.
+                let class_data = self.intern_class_name(&class);
+                let condition = self.emit_value(Op::InstanceOf, vec![object.value], Some(Immediate::Data(class_data)),
+                    PhpType::Bool, Op::InstanceOf.default_effects(), Some(span));
+                let held = self.builder.create_named_block("property.ref.object", Vec::new());
+                let refused = self.builder.create_named_block("property.ref.other", Vec::new());
+                let merge = self.builder.create_named_block("property.ref.merge", Vec::new());
+                self.builder.terminate(crate::ir::Terminator::CondBr {
+                    cond: condition.value,
+                    then_target: held,
+                    then_args: Vec::new(),
+                    else_target: refused,
+                    else_args: Vec::new(),
+                });
+                let initial = self.initialized_slots_snapshot();
+                self.builder.position_at_end(refused);
+                crate::ir_lower::stmt::lower_throw_access_error(
+                    self, &format!("Attempt to modify property \"{property}\" on null"), span,
+                );
+                self.builder.position_at_end(held);
+                self.restore_initialized_slots(initial.clone());
+                let object_ty = PhpType::Object(class.clone());
+                let receiver = self.emit_owned_value(Op::MixedUnbox, vec![object.value], None,
+                    object_ty.clone(), Op::mixed_unbox_effects(&object_ty), Some(span));
+                let (receiver, owner) = crate::ir_lower::expr::root_owned_call_operand(self, receiver, span);
+                self.join_property_to_local_cell(receiver, object_expr, property, local, typed, already_bound, span);
+                if let Some(owner) = owner {
+                    crate::ir_lower::expr::retire_owned_call_operand(self, owner, span);
+                }
+                self.builder.terminate(crate::ir::Terminator::Br { target: merge, args: Vec::new() });
+                self.builder.position_at_end(merge);
+                self.restore_initialized_slots(initial);
                 true
             }
         }
+    }
+
+    /// Joins a declared property slot of the object pointer `object` to the reference cell `local`
+    /// was promoted to: php judges the value first, the slot takes its own share of the cell, and
+    /// the value is written back through the property when its declared type may convert it.
+    #[allow(clippy::too_many_arguments)]
+    fn join_property_to_local_cell(
+        &mut self,
+        object: LoweredValue,
+        object_expr: &Expr,
+        property: &str,
+        local: &str,
+        typed: bool,
+        already_bound: bool,
+        span: Span,
+    ) {
+        if typed {
+            // php judges the referenced value against the property's type first.
+            let current = self.load_local(local, Some(span));
+            // A boxed variable lends its own box; only one made here is released below.
+            let (boxed, boxed_owner) = if self.local_type(local).codegen_repr() == PhpType::Mixed {
+                (current, None)
+            } else {
+                let boxed = self.emit_value(Op::MixedBox, vec![current.value], None,
+                    PhpType::Mixed, Op::MixedBox.default_effects(), Some(span));
+                crate::ir_lower::expr::root_owned_call_operand(self, boxed, span)
+            };
+            let data = self.intern_string(property);
+            let flags = self.builder.emit_const_i64(i64::from(self.php_strict_types));
+            self.emit_void(
+                Op::PropertyStoreGuard,
+                vec![object.value, boxed.value, flags],
+                Some(Immediate::Data(data)),
+                Op::PropertyStoreGuard.default_effects(),
+                Some(span),
+            );
+            if let Some(owner) = boxed_owner {
+                crate::ir_lower::expr::retire_owned_call_operand(self, owner, span);
+            }
+        }
+        let marker = self.load_local(local, Some(span));
+        let owner_key = format!("__elephc_local_property_ref_{local}_{property}");
+        let owner = self.declare_ref_cell_owner(&owner_key, PhpType::Mixed);
+        let leased = self.emit_value(
+            Op::AcquireRefCell,
+            vec![marker.value],
+            Some(Immediate::LocalSlot(owner)),
+            PhpType::Pointer(None),
+            Op::AcquireRefCell.default_effects(),
+            Some(span),
+        );
+        self.note_slot_initialized(owner);
+        let property_data = self.intern_string(property);
+        self.emit_void(
+            Op::BindPropRefCell,
+            vec![object.value, leased.value],
+            Some(Immediate::Data(property_data)),
+            Op::BindPropRefCell.default_effects(),
+            Some(span),
+        );
+        // The property took its own share: the lease only carried the pointer across.
+        self.release_ref_cell_owner(&owner_key, Some(span));
+        if typed && !already_bound {
+            // The value every holder now shares is the one php converts to the declared
+            // type; writing it back through the property applies that conversion.
+            self.assign_local_to_property(object_expr, property, local);
+        }
+    }
+
+    /// Lowers the plain store `$object->property = $local` for a statement the compiler adds.
+    fn assign_local_to_property(&mut self, object: &Expr, property: &str, local: &str) {
+        crate::ir_lower::stmt::lower_stmt(
+            self,
+            &crate::parser::ast::Stmt::new(
+                crate::parser::ast::StmtKind::PropertyAssign {
+                    object: Box::new(object.clone()),
+                    property: property.to_string(),
+                    value: Expr::new(ExprKind::Variable(local.into()), Span::dummy()),
+                },
+                Span::dummy(),
+            ),
+        );
     }
 
     /// Binds one local name to the same ref-cell pointer as another local.

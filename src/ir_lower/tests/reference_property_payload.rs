@@ -8,7 +8,7 @@
 //! - The AST-to-EIR unit suite.
 //!
 //! Key details:
-//! - A statically decided mismatch is a source diagnostic; a `Mixed` receiver is never refused
+//! - A statically decided mismatch boxes the property; a `Mixed` receiver is never refused
 //!   wholesale, because the same function is reached by compatible and incompatible classes.
 //! - The guarded load is a distinct opcode from the plain `$x = &$obj->prop` alias, which carries
 //!   no payload claim and must keep its unguarded lowering.
@@ -20,7 +20,6 @@
 
 use crate::codegen::platform::Target;
 use crate::ir::{Op, Terminator};
-use crate::ir_lower::LoweringError;
 use crate::types::PhpType;
 use std::path::Path;
 
@@ -33,41 +32,30 @@ const TARGETS: [&str; 5] = [
     "linux-x86_64",
 ];
 
-/// Lowers `source` for the host target and returns the refusal message it must produce.
-fn refusal(source: &str) -> String {
-    match super::try_lower_source_at_for_target(
-        source,
-        Path::new("main.php"),
-        Path::new("."),
-        Target::detect_host(),
-    ) {
-        Ok(_) => panic!("expected EIR lowering to refuse this program, but it lowered"),
-        Err(LoweringError::Unsupported(error)) => error.message,
-        Err(other) => panic!("expected an unsupported-shape refusal, got {other:?}"),
-    }
-}
-
-/// A statically known property whose slot cannot be read as the declared result is refused.
+/// A statically known property read through a differently stored result gets boxed storage.
 ///
-/// `public int $value` stores a raw integer, while a `mixed` by-reference result makes the caller
-/// dereference the transferred cell as a boxed pointer. The property is shared storage, so
-/// widening it behind the other aliases is not an option and the program is refused instead.
+/// `public int $value` would store a raw integer, while a `mixed` by-reference result makes the
+/// caller dereference the transferred cell as a boxed pointer. The checker boxes the property for
+/// every holder, so the cell the function returns carries the representation its caller reads.
 #[test]
-fn typed_property_payload_mismatch_is_refused() {
-    let message = refusal(
-        r#"<?php
+fn typed_property_returned_as_mixed_is_boxed_on_every_target() {
+    for name in TARGETS {
+        let module = super::lower_source_at_for_target(
+            r#"<?php
 class PayloadHolder { public int $value = 7; }
 function &payloadSlot(PayloadHolder $holder): mixed { return $holder->value; }
 $holder = new PayloadHolder();
 $alias = &payloadSlot($holder);
 echo $alias;
 "#,
-    );
-    assert!(
-        message.contains("Unsupported by-reference return")
-            && message.contains("payload representation"),
-        "{message}"
-    );
+            Path::new("main.php"), Path::new("."), Target::parse(name).unwrap(),
+        );
+        let holder = &module.class_infos["PayloadHolder"];
+        let slot = holder.visible_property_index("value").unwrap();
+        assert_eq!(holder.properties[slot].1, PhpType::Mixed, "{name}");
+        crate::codegen::generate_user_asm_from_ir(&module, false, false)
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    }
 }
 
 /// A property holding a SUBCLASS instance is still transferable through a base-typed result.

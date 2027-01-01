@@ -194,7 +194,7 @@ pub(crate) fn emit_closure_bind(emitter: &mut Emitter) {
     emitter.label("__rt_closure_bind_ref");
     emitter.instruction("ldr x9, [sp, #48]");                                   // reload the capture slot pointer
     emitter.instruction("ldr x0, [x9]");                                        // the captured reference payload address
-    emitter.instruction("bl __rt_reference_cell_owner");                        // x0 = the managed cell that owns that payload
+    emitter.instruction("bl __rt_reference_cell_shared_owner");                 // x0 = the managed cell that owns that payload
     emitter.instruction("bl __rt_incref");                                      // the copy takes its own lease, retired by descriptor_release
     emitter.instruction("b __rt_closure_bind_next");                            // this capture is done
 
@@ -391,7 +391,7 @@ fn emit_closure_bind_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_closure_bind_ref");
     emitter.instruction("mov r8, [rsp+48]");                                    // reload the capture slot pointer
     emitter.instruction("mov rax, [r8]");                                       // the captured reference payload address
-    emitter.instruction("call __rt_reference_cell_owner");                      // rax = the managed cell that owns that payload
+    emitter.instruction("call __rt_reference_cell_shared_owner");               // rax = the managed cell that owns that payload
     emitter.instruction("call __rt_incref");                                    // the copy takes its own lease, retired by descriptor_release
     emitter.instruction("jmp __rt_closure_bind_next");                          // this capture is done
 

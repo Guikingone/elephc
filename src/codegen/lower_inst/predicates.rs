@@ -456,7 +456,7 @@ pub(super) fn emit_closure_identity(
         }
         PhpType::Mixed | PhpType::Union(_) if matches!(value_ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_)) => {
             ctx.load_value_to_reg(value, result)?;
-            abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+            abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox_lenient");
             let payload = match ctx.emitter.target.arch {
                 Arch::AArch64 => {
                     if accept_objects {

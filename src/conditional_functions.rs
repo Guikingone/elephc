@@ -18,6 +18,8 @@
 //! - A name an include-loaded variant group already owns (another file declares it outright) takes
 //!   the conditional declarations as further variants of that group, so whichever statement runs
 //!   binds the function. Both kinds of activation then raise php's fatal when the name is taken.
+//! - A declaration in the body of a function or method binds the same way each time the body runs,
+//!   and a second run meets php's redeclaration fatal.
 //! - A conditional declaration of a name this build already provides as a builtin is left exactly
 //!   where it is: the checker refuses `Cannot redeclare built-in function` for a variant group, and
 //!   such a guard (`if (!function_exists('strlen'))`) is dead in a build that has the builtin.
@@ -56,6 +58,7 @@ pub fn bind_conditional_declarations(program: Program, target: Target) -> Progra
         groups: BTreeMap::new(),
         ordinal: 0,
         dead: false,
+        in_callable: false,
     };
     let mut program = rewriter.rewrite_stmts(program, false);
     if rewriter.hoisted.is_empty() {
@@ -261,8 +264,8 @@ fn collect_unconditional_bindings(
 ///
 /// `Synthetic`, `NamespaceBlock` and `IncludeOnceGuard` are transparent wrappers: a declaration
 /// directly inside one still binds when its file is compiled. Every other body listed here is
-/// entered only when control reaches it. Function and class bodies are deliberately absent — a
-/// `function` nested in another function body is a separate PHP feature with its own handling.
+/// entered only when control reaches it. Function and class bodies are deliberately absent: they
+/// open another scope, which [`Rewriter::rewrite_callable_body`] enters.
 pub(crate) fn child_bodies<'a>(kind: &'a StmtKind, conditional: bool) -> Vec<(&'a Vec<Stmt>, bool)> {
     match kind {
         StmtKind::Synthetic(body)
@@ -342,6 +345,9 @@ struct Rewriter {
     /// wrapper) and declares the older, differently-typed `grapheme_*` shapes below it, which
     /// would otherwise be refused as signature-mismatched variants of the live ones.
     dead: bool,
+    /// Whether the statements being rewritten are in the body of a function or method, which can
+    /// run more than once.
+    in_callable: bool,
 }
 
 impl Rewriter {
@@ -368,8 +374,9 @@ impl Rewriter {
                 if let Some(variant) = self.variant_name_for(name, stmt.source_mode) {
                     let public_name = name.clone();
                     let span = stmt.span;
-                    if let StmtKind::FunctionDecl { name, .. } = &mut stmt.kind {
+                    if let StmtKind::FunctionDecl { name, body, .. } = &mut stmt.kind {
                         *name = variant.clone();
+                        *body = self.rewrite_callable_body(std::mem::take(body));
                     }
                     self.groups
                         .entry(public_name.clone())
@@ -389,6 +396,9 @@ impl Rewriter {
                     mark.strict_types = strict_types;
                     return match previous {
                         Some(previous) => refusing_redeclaration(&public_name, previous, mark),
+                        None if self.in_callable => {
+                            refusing_redeclaration(&public_name, Some(span), mark)
+                        }
                         None => mark,
                     };
                 }
@@ -533,8 +543,35 @@ impl Rewriter {
                     .collect(),
                 finally_body: finally_body.map(|body| self.rewrite_stmts(body, true)),
             },
+            StmtKind::ClassDecl { .. } | StmtKind::EnumDecl { .. } | StmtKind::TraitDecl { .. } => {
+                let mut kind = kind;
+                if let StmtKind::ClassDecl { methods, .. }
+                | StmtKind::EnumDecl { methods, .. }
+                | StmtKind::TraitDecl { methods, .. } = &mut kind
+                {
+                    for method in methods {
+                        method.body = self.rewrite_callable_body(std::mem::take(&mut method.body));
+                    }
+                }
+                kind
+            }
+            mut kind @ StmtKind::FunctionDecl { .. } => {
+                if let StmtKind::FunctionDecl { body, .. } = &mut kind {
+                    *body = self.rewrite_callable_body(std::mem::take(body));
+                }
+                kind
+            }
             other => other,
         }
+    }
+
+    /// Rewrites the body of a function or method: each call of it declares the functions inside,
+    /// and a second call finds them taken.
+    fn rewrite_callable_body(&mut self, body: Vec<Stmt>) -> Vec<Stmt> {
+        let (dead, in_callable) = (std::mem::take(&mut self.dead), std::mem::replace(&mut self.in_callable, true));
+        let body = self.rewrite_stmts(body, true);
+        (self.dead, self.in_callable) = (dead, in_callable);
+        body
     }
 
     /// Returns the private variant symbol to give one conditional declaration, or `None` to leave it.

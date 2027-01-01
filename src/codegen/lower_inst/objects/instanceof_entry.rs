@@ -207,7 +207,7 @@ pub(in crate::codegen::lower_inst) fn lower_closure_class_check(
     let eval_object = ctx.next_label("closure_check_eval_object");
     let done = ctx.next_label("closure_check_done");
     ctx.load_value_to_reg(value, abi::int_result_reg(ctx.emitter))?;
-    abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+    abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox_lenient");
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction("cmp x0, #6");                              // runtime tag 6 is an object, possibly an eval closure
@@ -257,7 +257,7 @@ fn emit_incomplete_class_instanceof(
         }
         PhpType::Mixed | PhpType::Union(_) => {
             ctx.load_value_to_reg(value, abi::int_result_reg(ctx.emitter))?;
-            abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+            abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox_lenient");
             let false_label = ctx.next_label("incomplete_instanceof_false");
             let done = ctx.next_label("incomplete_instanceof_done");
             match ctx.emitter.target.arch {
@@ -377,9 +377,11 @@ fn static_type_satisfies_instanceof(
         };
         current = info.parent.as_deref().map(|parent| parent.trim_start_matches('\\'));
     }
-    crate::codegen::lower_inst::array_access_runtime::class_implements_interface(
-        ctx, class_name, target,
-    )
+    // An interface `FFI\CData` implements for the compiler's own dispatch is not PHP-visible.
+    elephc_builtin_contract::interface_is_php_visible(class_name, target)
+        && crate::codegen::lower_inst::array_access_runtime::class_implements_interface(
+            ctx, class_name, target,
+        )
 }
 
 /// Whether `value` is the exception a `catch` clause just fetched.

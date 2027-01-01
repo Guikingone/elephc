@@ -210,6 +210,7 @@ impl Checker {
             warnings: Vec::new(),
             foreach_warnings: HashMap::default(),
             reference_property_promotions: HashSet::default(),
+            reference_return_places: HashSet::default(),
             reference_property_bindings: Vec::new(),
             loop_flow_frames: Vec::new(),
             finally_flow_frames: Vec::new(),

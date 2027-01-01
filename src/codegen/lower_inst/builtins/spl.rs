@@ -627,35 +627,15 @@ fn iterator_apply_runtime_string_targets(
         .iter()
         .filter(|function| !function.flags.is_main)
         .filter(|function| function.params.is_empty())
-        .filter_map(|function| {
-            let return_ty = function.return_php_type.codegen_repr();
-            if !iterator_apply_callback_return_supported(&return_ty) {
-                return None;
-            }
-            Some(IteratorApplyCallbackTarget {
-                name: function.name.clone(),
-                label: function_symbol(&function.name),
-                return_ty,
-            })
+        .map(|function| IteratorApplyCallbackTarget {
+            name: function.name.clone(),
+            label: function_symbol(&function.name),
+            return_ty: function.return_php_type.codegen_repr(),
         })
         .collect::<Vec<_>>();
     targets.sort_by(|left, right| left.label.cmp(&right.label));
     targets.dedup_by(|left, right| left.label == right.label);
     targets
-}
-
-/// Returns true when callback truthiness can be tested by this lowering.
-fn iterator_apply_callback_return_supported(return_ty: &PhpType) -> bool {
-    matches!(
-        return_ty.codegen_repr(),
-        PhpType::Bool
-            | PhpType::Int
-            | PhpType::Float
-            | PhpType::Void
-            | PhpType::Never
-            | PhpType::Mixed
-            | PhpType::Union(_)
-    )
 }
 
 /// Returns the original callback argument container for descriptor-backed callbacks.
@@ -1395,12 +1375,46 @@ fn emit_count_loaded_traversable_object(ctx: &mut FunctionContext<'_>) -> Result
 
     ctx.emitter.label(&aggregate_case);
     abi::emit_pop_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
-    move_result_to_receiver_arg(ctx);
-    iterators::emit_interface_dispatch_call(ctx, "IteratorAggregate", "getiterator", None)?;
-    // getIterator() hands back an owned iterator: released once drained.
+    emit_final_iterator_of_loaded_aggregate(ctx)?;
+    // The iterator handed back is owned: released once drained.
     emit_count_loaded_iterator_object(ctx, true)?;
 
     ctx.emitter.label(&done);
+    Ok(())
+}
+
+/// Replaces a loaded `IteratorAggregate` with the owned iterator its `getIterator()` leads to.
+///
+/// php calls `getIterator()` again while the answer is itself an aggregate. Each intermediate
+/// aggregate is kept in a temporary stack slot during its own call, then released.
+pub(in crate::codegen::lower_inst) fn emit_final_iterator_of_loaded_aggregate(
+    ctx: &mut FunctionContext<'_>,
+) -> Result<()> {
+    let result_reg = abi::int_result_reg(ctx.emitter);
+    let probe = ctx.next_label("nested_aggregate_probe");
+    let nested = ctx.next_label("nested_aggregate_call");
+    let done = ctx.next_label("nested_aggregate_done");
+    move_result_to_receiver_arg(ctx);
+    iterators::emit_interface_dispatch_call(ctx, "IteratorAggregate", "getiterator", None)?;
+    ctx.emitter.label(&probe);
+    abi::emit_push_reg(ctx.emitter, result_reg);
+    emit_branch_if_saved_receiver_implements(ctx, "Iterator", &done)?;
+    emit_branch_if_saved_receiver_implements(ctx, "IteratorAggregate", &nested)?;
+    abi::emit_jump(ctx.emitter, &done);
+
+    ctx.emitter.label(&nested);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, result_reg, 0);
+    move_result_to_receiver_arg(ctx);
+    iterators::emit_interface_dispatch_call(ctx, "IteratorAggregate", "getiterator", None)?;
+    abi::emit_push_reg(ctx.emitter, result_reg);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, result_reg, 16);
+    abi::emit_call_label(ctx.emitter, "__rt_decref_object");                   // release the intermediate aggregate
+    abi::emit_pop_reg(ctx.emitter, result_reg);
+    abi::emit_release_temporary_stack(ctx.emitter, 16);
+    abi::emit_jump(ctx.emitter, &probe);
+
+    ctx.emitter.label(&done);
+    abi::emit_pop_reg(ctx.emitter, result_reg);
     Ok(())
 }
 
@@ -1456,9 +1470,8 @@ fn emit_apply_loaded_traversable_object(
 
     ctx.emitter.label(&aggregate_case);
     abi::emit_pop_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
-    move_result_to_receiver_arg(ctx);
-    iterators::emit_interface_dispatch_call(ctx, "IteratorAggregate", "getiterator", None)?;
-    // getIterator() hands back an owned iterator: released once drained.
+    emit_final_iterator_of_loaded_aggregate(ctx)?;
+    // The iterator handed back is owned: released once drained.
     emit_apply_loaded_iterator_object(ctx, callback, true)?;
 
     ctx.emitter.label(&done);
@@ -1610,9 +1623,8 @@ fn emit_to_array_loaded_traversable_object(
 
     ctx.emitter.label(&aggregate_case);
     abi::emit_pop_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
-    move_result_to_receiver_arg(ctx);
-    iterators::emit_interface_dispatch_call(ctx, "IteratorAggregate", "getiterator", None)?;
-    // getIterator() hands back an owned iterator: released once drained.
+    emit_final_iterator_of_loaded_aggregate(ctx)?;
+    // The iterator handed back is owned: released once drained.
     emit_to_array_loaded_iterator_object(ctx, preserve_keys, true)?;
 
     ctx.emitter.label(&done);
@@ -2147,7 +2159,7 @@ fn emit_static_apply_callback_invocation(
     abi::emit_release_temporary_stack(ctx.emitter, caller_stack_pad_bytes);
     abi::emit_release_temporary_stack(ctx.emitter, overflow_bytes);
     emit_increment_saved_apply_count(ctx);
-    emit_branch_if_callback_result_false(ctx, return_ty, loop_end)
+    emit_branch_if_callback_result_false(ctx, return_ty, false, loop_end)
 }
 
 /// Invokes a saved callable descriptor and tests its boxed Mixed result for truthiness.
@@ -2177,7 +2189,7 @@ fn emit_descriptor_apply_callback_invocation(
         )?;
     }
     emit_increment_saved_apply_count(ctx);
-    emit_branch_if_callback_result_false(ctx, &PhpType::Mixed, loop_end)
+    emit_branch_if_callback_result_false(ctx, &PhpType::Mixed, true, loop_end)
 }
 
 /// Dispatches a saved runtime string callback to a zero-argument user function.
@@ -2203,7 +2215,7 @@ fn emit_dynamic_string_apply_callback_invocation(
         ctx.emitter.label(label);
         abi::emit_call_label(ctx.emitter, &target.label);
         emit_increment_saved_apply_count(ctx);
-        emit_branch_if_callback_result_false(ctx, &target.return_ty, loop_end)?;
+        emit_branch_if_callback_result_false(ctx, &target.return_ty, false, loop_end)?;
         abi::emit_jump(ctx.emitter, &done_label);
     }
 
@@ -2306,9 +2318,13 @@ fn emit_dynamic_string_apply_callback_abort(ctx: &mut FunctionContext<'_>) {
 }
 
 /// Branches to `loop_end` when the just-returned iterator_apply callback result is falsy.
+///
+/// php tests any value for truth, then frees it. `owned_box` says the result already is an owned
+/// Mixed box (the descriptor invoker); a direct call hands back whatever its return marker says.
 fn emit_branch_if_callback_result_false(
     ctx: &mut FunctionContext<'_>,
     callback_return_ty: &PhpType,
+    owned_box: bool,
     loop_end: &str,
 ) -> Result<()> {
     match callback_return_ty.codegen_repr() {
@@ -2317,14 +2333,18 @@ fn emit_branch_if_callback_result_false(
         PhpType::Void | PhpType::Never => {
             abi::emit_load_int_immediate(ctx.emitter, abi::int_result_reg(ctx.emitter), 0);
         }
-        PhpType::Mixed | PhpType::Union(_) => {
+        _ => {
+            if !owned_box {
+                iterators::box_compiled_iterator_result(ctx, callback_return_ty);
+            }
+            let result_reg = abi::int_result_reg(ctx.emitter);
+            abi::emit_push_reg(ctx.emitter, result_reg);
             abi::emit_call_label(ctx.emitter, "__rt_mixed_cast_bool");
-        }
-        other => {
-            return Err(CodegenIrError::unsupported(format!(
-                "iterator_apply callback return PHP type {:?}",
-                other
-            )))
+            abi::emit_push_reg(ctx.emitter, result_reg);
+            abi::emit_load_temporary_stack_slot(ctx.emitter, result_reg, 16);
+            abi::emit_decref_if_refcounted(ctx.emitter, &PhpType::Mixed);
+            abi::emit_pop_reg(ctx.emitter, result_reg);
+            abi::emit_release_temporary_stack(ctx.emitter, 16);
         }
     }
     match ctx.emitter.target.arch {

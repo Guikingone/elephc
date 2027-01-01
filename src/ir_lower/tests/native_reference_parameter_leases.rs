@@ -66,7 +66,7 @@ fn verify_generator_reference_parameter_guard_borrows(target: &str) {
     let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
     let body = assembly.split_once(&format!("@fn name={} symbol=", validator.name)).unwrap().1
         .split_once(&format!("@endfn name={}", validator.name)).unwrap().0;
-    assert!(body.contains("__rt_reference_cell_owner") && body.contains("__rt_incref"),
+    assert!(body.contains("__rt_reference_cell_shared_owner") && body.contains("__rt_incref"),
         "{target}: borrow authenticated storage while validating parameters");
     assert!(!body.contains("__rt_reference_parameter_acquire"),
         "{target}: only the real native invocation can claim argument owners");

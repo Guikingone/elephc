@@ -237,7 +237,7 @@ pub(super) fn emit_runtime_closure_descriptor_with_captures(
                 ctx.emitter, result_reg, descriptor_reg,
                 callable_descriptor::CALLABLE_DESC_RUNTIME_CAPTURE_OFFSET + idx * 16,
             );
-            abi::emit_call_label(ctx.emitter, "__rt_reference_cell_owner");
+            abi::emit_call_label(ctx.emitter, "__rt_reference_cell_shared_owner");
             abi::emit_call_label(ctx.emitter, "__rt_incref");
             continue;
         }

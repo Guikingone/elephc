@@ -322,6 +322,7 @@ fn lower_signature_argument(
         } else {
             super::merge_temps::coerce_value_for_temp(ctx, read, &temp_ty, place_arg.span)
         };
+        ctx.unbind_repeated_place_temp(&temp, Some(place_arg.span));
         ctx.store_local(&temp, read, temp_ty.clone(), Some(place_arg.span));
         let details = match &place.kind {
             ExprKind::PropertyAccess { object, property } => receiver_class_name(ctx, object)
@@ -4040,7 +4041,7 @@ fn guard_union_object_param(
     arg: &Expr,
 ) -> LoweredValue {
     let span = Some(arg.span);
-    let value = emit_object_param_check(ctx, sig, index, value, class_name, given, arg, true);
+    let value = emit_object_param_check(ctx, sig, index, value, class_name, given, arg);
     let object_ty = PhpType::Object(class_name.to_string());
     let result = ctx.emit_owned_value(
         Op::MixedUnbox,
@@ -4079,8 +4080,9 @@ pub(super) fn check_boxed_slot_object_param(
 }
 
 /// Emits the `instanceof` test of [`guard_union_object_param`] and its refusal, leaving the
-/// builder in the accepting block; returns the (boxed) value tested. With `release`, an owned
-/// value is released before the refusal throws.
+/// builder in the accepting block; returns the (boxed) value tested. An owned value is released
+/// once by the refusal: rooted for the unwinder when php's callee frame raises it, or before the
+/// throw otherwise.
 #[allow(clippy::too_many_arguments)]
 fn emit_object_param_check(
     ctx: &mut LoweringContext<'_, '_>,
@@ -4090,7 +4092,6 @@ fn emit_object_param_check(
     class_name: &str,
     given: Option<&str>,
     arg: &Expr,
-    release: bool,
 ) -> LoweredValue {
     let span = Some(arg.span);
     // `InstanceOf` and the accepted branch's unbox both expect boxed storage. A
@@ -4131,9 +4132,6 @@ fn emit_object_param_check(
         else_args: Vec::new(),
     });
     ctx.builder.position_at_end(rejected);
-    if release && ctx.value_needs_release_after_use(value) {
-        crate::ir_lower::ownership::release_if_owned(ctx, value, span);
-    }
     let param_name = sig
         .params
         .get(index)
@@ -5798,7 +5796,7 @@ pub(super) fn lower_by_ref_array_element_arg_with_signature(
     };
     let local_ty = ctx.local_type(array_name).codegen_repr();
     let (_, param_ty) = sig.params.get(index)?;
-    if let PhpType::AssocArray { key, value } = &local_ty {
+    if let PhpType::AssocArray { value, .. } = &local_ty {
         // A ref-bound table is shared with another frame that keeps its declared layout; the
         // typed write-back rewrite in `ref_place_args` handles those elements instead.
         if param_ty.codegen_repr() == PhpType::Mixed
@@ -5821,22 +5819,7 @@ pub(super) fn lower_by_ref_array_element_arg_with_signature(
             // `$map["k"]` read the box `append(array &$v)` published as a raw `array<int>`, and
             // `implode()` printed its slot pointers. Binding the concrete entry also left the
             // local typed `int` while the callee stored an object in it.
-            let parent = ctx.load_local(array_name, Some(array.span));
-            let owned =
-                crate::ir_lower::ownership::acquire_if_refcounted(ctx, parent, Some(arg.span));
-            let widened_ty = PhpType::AssocArray {
-                key: key.clone(),
-                value: Box::new(PhpType::Mixed),
-            };
-            let converted = ctx.emit_value(
-                Op::HashToMixed,
-                vec![owned.value],
-                None,
-                widened_ty.clone(),
-                Op::HashToMixed.default_effects(),
-                Some(arg.span),
-            );
-            ctx.store_call_argument_local(array_name, converted, widened_ty, Some(arg.span));
+            widen_local_element_storage(ctx, array_name, array.span, arg.span);
         }
         return Some(managed_element_ref_cell_arg(
             ctx, array_name, array.span, element_index, param_ty, arg.span,
@@ -5862,21 +5845,7 @@ pub(super) fn lower_by_ref_array_element_arg_with_signature(
     if param_ty.codegen_repr() == PhpType::Mixed && elem_ty.codegen_repr() != PhpType::Mixed {
         // The callee replaces a Mixed pointer through this element's actual slot, not a
         // detached temporary. Widen the outer array's slots before exposing that address.
-        // Retaining the borrowed source lets the consuming conversion separate COW aliases.
-        let parent = ctx.load_local(array_name, Some(array.span));
-        let owned = crate::ir_lower::ownership::acquire_if_refcounted(ctx, parent, Some(arg.span));
-        let boxed_parent_ty = PhpType::Array(Box::new(PhpType::Mixed));
-        let converted = ctx.emit_value(
-            Op::ArrayToMixed,
-            vec![owned.value],
-            None,
-            boxed_parent_ty.clone(),
-            Op::ArrayToMixed.default_effects(),
-            Some(arg.span),
-        );
-        ctx.store_call_argument_local(
-            array_name, converted, boxed_parent_ty, Some(arg.span),
-        );
+        widen_local_element_storage(ctx, array_name, array.span, arg.span);
         // The parent now stores boxed slots, so this element is a managed cell like any other
         // `array<mixed>` element. Handing out a bare interior address instead left the FIRST of
         // two aliases of one element pointing at a slot the second argument then replaced with a
@@ -5902,6 +5871,41 @@ pub(super) fn lower_by_ref_array_element_arg_with_signature(
         )
         .expect("array_elem_addr produces a value");
     Some(value)
+}
+
+/// Widens a local list's or hash's element storage to boxed slots and retypes the local.
+///
+/// A callee that stores a wider value through an element needs slots able to hold it, and every
+/// later read of the local must use that layout. A local with boxed slots already, or that is no
+/// concrete array, is left alone. The borrowed source is retained first, so the consuming
+/// conversion separates copy-on-write aliases.
+fn widen_local_element_storage(
+    ctx: &mut LoweringContext<'_, '_>,
+    array_name: &str,
+    array_span: Span,
+    arg_span: Span,
+) {
+    let (op, widened_ty) = match ctx.local_type(array_name).codegen_repr() {
+        PhpType::AssocArray { key, value } if value.codegen_repr() != PhpType::Mixed => (
+            Op::HashToMixed,
+            PhpType::AssocArray { key, value: Box::new(PhpType::Mixed) },
+        ),
+        PhpType::Array(element) if element.codegen_repr() != PhpType::Mixed => {
+            (Op::ArrayToMixed, PhpType::Array(Box::new(PhpType::Mixed)))
+        }
+        _ => return,
+    };
+    let parent = ctx.load_local(array_name, Some(array_span));
+    let owned = crate::ir_lower::ownership::acquire_if_refcounted(ctx, parent, Some(arg_span));
+    let converted = ctx.emit_value(
+        op,
+        vec![owned.value],
+        None,
+        widened_ty.clone(),
+        op.default_effects(),
+        Some(arg_span),
+    );
+    ctx.store_call_argument_local(array_name, converted, widened_ty, Some(arg_span));
 }
 
 /// Binds a local container's element as a leased managed reference cell for a by-reference call.
@@ -6499,6 +6503,10 @@ pub(super) fn emit_property_type_guard(
             let snapshot = ctx.load_local(temp, Some(guard.span));
             let snapshot = if callee_ty.codegen_repr() == PhpType::Bool {
                 super::unary_logic::lower_truthy_bool(ctx, snapshot, Some(guard.span))
+            } else if callee_ty.codegen_repr() == PhpType::Mixed {
+                // The temporary's cell may already hold this very box: publishing the same pointer
+                // keeps the owner it has, so a share taken for the store would never be dropped.
+                crate::ir_lower::ownership::copy_assignment_value(ctx, snapshot, Some(guard.span))
             } else {
                 super::merge_temps::coerce_value_for_temp(
                     ctx,

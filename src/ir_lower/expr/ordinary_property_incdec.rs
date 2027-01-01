@@ -323,14 +323,19 @@ pub(crate) fn step_value(
             (crate::ir_lower::ownership::acquire_if_refcounted(ctx, old, Some(expr.span)), true),
         PhpType::Mixed | PhpType::Str => (old, false),
         PhpType::Void | PhpType::TaggedScalar | PhpType::Bool | PhpType::False =>
-            (ctx.box_value_as_mixed(old, ty, Some(expr.span)), true),
+            (ctx.box_value_as_mixed(old, PhpType::Mixed, Some(expr.span)), true),
         _ => {
             let one = lower_int_literal(ctx, 1, expr);
             return prepared_binary::lower_prepared_binary(ctx, old, &op, one, expr.span);
         }
     };
     let one = lower_int_literal(ctx, 1, expr);
-    let stepped = object_operators::lower_dynamic_object_binary(ctx, operand, &op, one, expr, false,
+    // A property or element step reaches here as `old + 1`; the operator dispatch shared by boxed
+    // operands picks its graph by expression kind, and adding one is not a step for a string,
+    // a null or a bool.
+    let step = Expr::new(if increment { ExprKind::PreIncrement(String::new()) }
+        else { ExprKind::PreDecrement(String::new()) }, expr.span);
+    let stepped = object_operators::lower_dynamic_object_binary(ctx, operand, &op, one, &step, false,
         |ctx| lower_str_inc_dec(ctx, operand, increment, expr))
         .unwrap_or_else(|| lower_str_inc_dec(ctx, operand, increment, expr));
     if cloned { crate::ir_lower::ownership::release_if_owned(ctx, operand, Some(expr.span)); }
@@ -345,8 +350,8 @@ pub(crate) fn step_value(
 pub(crate) fn bool_incdec_warning(
     ctx: &mut LoweringContext<'_, '_>, old: LoweredValue, increment: bool, expr: &Expr,
 ) {
-    let ty = ctx.builder.value_php_type(old.value);
-    let boxed = ctx.box_value_as_mixed(old, ty, Some(expr.span));
+    // The box carries its own type: one typed `bool` owned nothing and was never released.
+    let boxed = ctx.box_value_as_mixed(old, PhpType::Mixed, Some(expr.span));
     let result = lower_str_inc_dec(ctx, boxed, increment, expr);
     crate::ir_lower::ownership::release_if_owned(ctx, result, Some(expr.span));
     crate::ir_lower::ownership::release_if_owned(ctx, boxed, Some(expr.span));

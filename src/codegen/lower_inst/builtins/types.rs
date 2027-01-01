@@ -1332,7 +1332,7 @@ pub(crate) fn lower_is_resource(ctx: &mut FunctionContext<'_>, inst: &Instructio
         ty if ty.codegen_repr() == PhpType::Mixed
             && matches!(ctx.value_ir_type(value)?, IrType::Heap(IrHeapKind::Mixed | IrHeapKind::Union)) => {
             ctx.load_value_to_result(value)?;
-            abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
+            abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox_lenient");
             match ctx.emitter.target.arch {
                 Arch::AArch64 => {
                     ctx.emitter.instruction("cmp x0, #9");                      // a live resource must have the resource tag

@@ -629,7 +629,7 @@ relayThroughElementAlias();
         let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false)
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         let lookup = assembly
-            .find("__rt_reference_cell_owner")
+            .find("__rt_reference_cell_shared_owner")
             .expect("the lease asks for the cell's owner");
         let guard = assembly
             .find("__rt_borrowed_reference_return_error")
@@ -857,7 +857,7 @@ echo $alias;
         let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false)
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         let lookup = assembly
-            .find("__rt_reference_cell_owner")
+            .find("__rt_reference_cell_shared_owner")
             .expect("the acquisition asks for the address's managed owner");
         let borrow = assembly
             .find("__rt_reference_cell_is_unmanaged_borrow")

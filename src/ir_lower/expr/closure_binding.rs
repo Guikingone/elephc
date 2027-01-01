@@ -222,7 +222,9 @@ fn lower_native_closure_rebinding(
         crate::ir_lower::ownership::copy_assignment_value(ctx, closure, Some(expr.span))
     } else {
         let pinned = crate::ir_lower::ownership::acquire_lifetime_pin_if_refcounted(ctx, closure, Some(expr.span));
-        if ctx.value_is_owning_temporary(closure) {
+        // A callable read from boxed storage is unboxed with its own share; the release is pruned
+        // when the load turns out to borrow.
+        if ctx.value_needs_release_after_use(closure) {
             crate::ir_lower::ownership::release_if_owned(ctx, closure, Some(expr.span));
         }
         pinned
@@ -318,7 +320,11 @@ pub(super) fn root_closure_bind_operand(
     span: Span,
 ) -> (LoweredValue, Option<LocalSlotId>) {
     let value = if ctx.value_is_owning_temporary(value) { value } else {
-        crate::ir_lower::ownership::acquire_lifetime_pin_if_refcounted(ctx, value, Some(span))
+        let pinned = crate::ir_lower::ownership::acquire_lifetime_pin_if_refcounted(ctx, value, Some(span));
+        if ctx.value_needs_release_after_use(value) {
+            crate::ir_lower::ownership::release_if_owned(ctx, value, Some(span));
+        }
+        pinned
     };
     root_owned_call_operand(ctx, value, span)
 }

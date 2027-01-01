@@ -199,6 +199,10 @@ mod merged_block_string_owners;
 mod throwable_previous_reads;
 #[path = "runtime_gc/boxed_param_property_receiver.rs"]
 mod boxed_param_property_receiver;
+#[path = "runtime_gc/nested_aggregates.rs"]
+mod nested_aggregates;
+#[path = "runtime_gc/shared_reference_storage.rs"]
+mod shared_reference_storage;
 #[path = "runtime_gc/by_ref_place_args.rs"]
 mod by_ref_place_args;
 #[path = "runtime_gc/nullable_ref_writeback.rs"]

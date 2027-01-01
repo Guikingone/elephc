@@ -35,23 +35,13 @@ pub(in crate::codegen::lower_inst) fn lower_bind_prop_ref_cell(
     abi::emit_pop_reg(ctx.emitter, source_reg);
     abi::emit_pop_reg(ctx.emitter, object_reg);
 
-    abi::emit_push_reg(ctx.emitter, object_reg);
-    abi::emit_push_reg(ctx.emitter, source_reg);
-    abi::emit_load_from_address(
-        ctx.emitter,
-        abi::int_result_reg(ctx.emitter),
-        object_reg,
-        slot.offset,
-    );
-    abi::emit_release_local_ref_cell(
-        ctx.emitter,
-        abi::int_result_reg(ctx.emitter),
-        &slot.php_type,
-    );
-    abi::emit_pop_reg(ctx.emitter, source_reg);
-    abi::emit_pop_reg(ctx.emitter, object_reg);
+    // The slot holds its new cell before the previous one is released: a destructor that runs
+    // there reads the property.
+    let previous_reg = abi::int_result_reg(ctx.emitter);
+    abi::emit_load_from_address(ctx.emitter, previous_reg, object_reg, slot.offset);
     abi::emit_store_to_address(ctx.emitter, source_reg, object_reg, slot.offset);
     abi::emit_store_zero_to_address(ctx.emitter, object_reg, slot.offset + 8);
+    abi::emit_release_local_ref_cell(ctx.emitter, previous_reg, &slot.php_type);
     Ok(())
 }
 
@@ -69,7 +59,10 @@ pub(super) fn emit_property_store(
         return emit_reference_property_write(ctx, value, slot, base_reg);
     }
     let value_ty = ctx.value_php_type(value)?;
+    // A boxed slot holds null as a box like any other value: its readers hand the pointer on, and
+    // an array element or a by-value iteration reads the tag behind it.
     if is_pointer_sized_property_type(&slot.php_type)
+        && slot.php_type.codegen_repr() != PhpType::Mixed
         && is_pointer_slot_null_sentinel(ctx, value, &value_ty)?
     {
         release_previous_property_value(ctx, base_reg, &slot.release_type(), slot.offset, None);
@@ -251,7 +244,7 @@ pub(super) fn emit_reference_property_bind_pointer(
         let borrowed = ctx.next_label("reference_property_bind_borrowed");
         abi::emit_push_reg(ctx.emitter, base_reg);
         abi::emit_push_reg(ctx.emitter, pointer_reg);
-        abi::emit_call_label(ctx.emitter, "__rt_reference_cell_owner");
+        abi::emit_call_label(ctx.emitter, "__rt_reference_cell_shared_owner");
         abi::emit_branch_if_int_result_zero(ctx.emitter, &borrowed);
         abi::emit_call_label(ctx.emitter, "__rt_incref");
         ctx.emitter.label(&borrowed);
@@ -263,9 +256,9 @@ pub(super) fn emit_reference_property_bind_pointer(
         abi::emit_store_zero_to_address(ctx.emitter, base_reg, slot.offset + 8);
         abi::emit_reg_move(ctx.emitter, pointer_reg, previous);
         let displaced_borrowed = ctx.next_label("reference_property_bind_displaced_borrowed");
-        abi::emit_call_label(ctx.emitter, "__rt_reference_cell_owner");
+        abi::emit_call_label(ctx.emitter, "__rt_reference_cell_shared_owner");
         abi::emit_branch_if_int_result_zero(ctx.emitter, &displaced_borrowed);
-        abi::emit_call_label(ctx.emitter, "__rt_reference_cell_release");
+        abi::emit_call_label(ctx.emitter, "__rt_decref_any");
         ctx.emitter.label(&displaced_borrowed);
         return Ok(());
     }

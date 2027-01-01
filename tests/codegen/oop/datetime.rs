@@ -4554,3 +4554,38 @@ echo "\n";
     );
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// Verifies `DateTimeInterface::diff` counts months and days as timelib does in both directions:
+/// into the past the borrowed month is the earlier date's own, and microseconds stay exact.
+#[test]
+fn test_datetime_diff_borrows_like_timelib_in_both_directions() {
+    let out = compile_and_run(
+        r####"<?php
+date_default_timezone_set('UTC');
+$d = new DateTimeImmutable('@1676224139');
+foreach (['2027-01-01 12:00:00', '2026-03-31', '2024-02-29 10:00', '2023-02-12 17:48:58', '2023-03-01 17:48:58'] as $s) foreach (['UTC', 'Europe/Paris', 'America/New_York'] as $z) {
+  $n = new DateTimeImmutable($s, new DateTimeZone($z));
+  foreach ([$n->diff($d), $d->diff($n)] as $i) echo $i->format('%R%yy%mm%dd %H:%I:%S %a|');
+  echo "\n";
+}
+$a = new DateTimeImmutable('2020-01-31 00:00:00.000001'); $b = new DateTimeImmutable('2020-03-01 00:00:00.516150');
+echo $a->diff($b)->format('%m %d %F %f'), ' ', $b->diff($a)->format('%R %m %d %F'), "\n";"####,
+    );
+    assert_eq!(out, r####"-3y10m16d 18:11:01 1418|+3y10m19d 18:11:01 1418|
+-3y10m16d 17:11:01 1418|+3y10m19d 17:11:01 1418|
+-3y10m16d 23:11:01 1418|+3y10m19d 23:11:01 1418|
+-3y1m18d 06:11:01 1142|+3y1m18d 06:11:01 1142|
+-3y1m18d 04:11:01 1142|+3y1m18d 04:11:01 1142|
+-3y1m18d 10:11:01 1142|+3y1m18d 10:11:01 1142|
+-1y0m16d 16:11:01 381|+1y0m16d 16:11:01 381|
+-1y0m16d 15:11:01 381|+1y0m16d 15:11:01 381|
+-1y0m16d 21:11:01 381|+1y0m16d 21:11:01 381|
++0y0m0d 00:00:01 0|-0y0m0d 00:00:01 0|
++0y0m0d 01:00:01 0|-0y0m0d 01:00:01 0|
+-0y0m0d 04:59:59 0|+0y0m0d 04:59:59 0|
+-0y0m16d 23:59:59 16|+0y0m16d 23:59:59 16|
+-0y0m16d 22:59:59 16|+0y0m16d 22:59:59 16|
+-0y0m17d 04:59:59 17|+0y0m17d 04:59:59 17|
+0 30 516149 516149 - 1 1 516149
+"####);
+}

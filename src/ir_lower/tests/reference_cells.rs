@@ -415,7 +415,7 @@ echo $callback();
         );
         let asm = crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
         let asm = asm.split_once("captureManagedArgument:\n").unwrap().1;
-        let owner = asm.find("__rt_reference_cell_owner").expect("capture checks for an owned cell");
+        let owner = asm.find("__rt_reference_cell_shared_owner").expect("capture checks for an owned cell");
         let next_call = if name == "linux-x86_64" {
             asm[owner..].lines().skip(1).find(|line| line.trim_start().starts_with("call "))
         } else {
@@ -566,7 +566,7 @@ consumeReturnedReference();
             "{name}: ordinary calls read the referenced value, not the cell address");
         let assembly = crate::codegen::generate_user_asm_from_ir(&module, false, false)
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
-        assert!(assembly.contains("__rt_reference_cell_owner"), "{name}");
+        assert!(assembly.contains("__rt_reference_cell_shared_owner"), "{name}");
         assert!(assembly.contains("__rt_local_ref_cell_release"), "{name}");
     }
 }

@@ -911,7 +911,9 @@ echo fallback(null);
             let loads: Vec<_> = function.instructions.iter().filter(|inst|
                 inst.op == Op::LoadLocal && inst.immediate == Some(Immediate::LocalSlot(slot))).collect();
             assert!(!loads.is_empty(), "{name}");
-            assert!(loads.iter().all(|inst| inst.result_type == IrType::TaggedScalar),
+            // `resetValue(?int &$value)` always takes a boxed cell, so its argument is boxed
+            // throughout: no load may read the other representation.
+            assert!(loads.iter().all(|inst| inst.result_type == IrType::Heap(IrHeapKind::Mixed)),
                 "{name}: {}", crate::ir::print_function(function));
         }
         for function_name in ["convertedFallback", "incrementedFallback", "dynamicFallback", "conditionalWidenFallback", "freshGuardIncrement", "loopGuardIncrement",
@@ -924,7 +926,8 @@ echo fallback(null);
         for function_name in ["incomingGuardIncrement", "incomingLoopIncrement"] {
             let incoming = module.functions.iter().find(|function|
                 function.name == function_name).unwrap();
-            assert!(incoming.instructions.iter().any(|inst| inst.op == Op::ICheckedAddToInt), "{name}: {function_name}");
+            // The caller's variable may have no type: past PHP_INT_MAX php stores a float there.
+            assert!(incoming.instructions.iter().all(|inst| inst.op != Op::ICheckedAddToInt), "{name}: {function_name}");
         }
         crate::codegen::generate_user_asm_from_ir(&module, false, false).unwrap();
     }

@@ -197,7 +197,7 @@ pub(super) fn preserve_and_release_reference_bool(ctx: &mut FunctionContext<'_>)
     abi::emit_load_from_address(ctx.emitter, result, result, 0);
     abi::emit_push_reg(ctx.emitter, result);
     abi::emit_load_temporary_stack_slot(ctx.emitter, result, 16);
-    abi::emit_call_label(ctx.emitter, "__rt_reference_cell_owner");
+    abi::emit_call_label(ctx.emitter, "__rt_reference_cell_shared_owner");
     abi::emit_call_label(ctx.emitter, "__rt_reference_cell_release");
     abi::emit_pop_reg(ctx.emitter, result);
     abi::emit_release_temporary_stack(ctx.emitter, 16);

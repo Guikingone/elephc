@@ -659,15 +659,34 @@ pub(crate) fn guard_reference_scalar_local(
         crate::types::diagnostic_names::php_type_name(declared),
     );
     let suffix = format!(" given{}", ctx.called_in(span, line));
-    let diagnostic_span = match declared {
+    let scalar = super::enum_argument_guards::reference_scalar(declared).unwrap_or(declared);
+    let diagnostic_span = match scalar {
         PhpType::Int => param_decl_site(&callable, index).unwrap_or(span),
         _ => span,
     };
     let value = ctx.load_local(local, Some(span));
+    // `?int &$x` takes null as it is; anything else binds as `int &$x` would.
+    let bound = (scalar != declared).then(|| {
+        let null = ctx.emit_value(
+            Op::IsNull, vec![value.value], None, PhpType::Bool, Op::IsNull.default_effects(), Some(span),
+        );
+        let check = ctx.builder.create_named_block("ref.scalar.not_null", Vec::new());
+        let bound = ctx.builder.create_named_block("ref.scalar.bound", Vec::new());
+        ctx.builder.terminate(Terminator::CondBr {
+            cond: null.value, then_target: bound, then_args: Vec::new(),
+            else_target: check, else_args: Vec::new(),
+        });
+        ctx.builder.position_at_end(check);
+        bound
+    });
     emit_scalar_guard(
-        ctx, value, declared, &prefix, &suffix, span,
+        ctx, value, scalar, &prefix, &suffix, span,
         ScalarGuardEmit { release_on_refusal: false, also_release: Vec::new(), diagnostic_span, complete: false, framed: None, position: None },
     );
+    if let Some(bound) = bound {
+        ctx.builder.terminate(Terminator::Br { target: bound, args: Vec::new() });
+        ctx.builder.position_at_end(bound);
+    }
 }
 
 /// Per-site options of [`emit_scalar_guard`].
