@@ -292,8 +292,10 @@ pub(crate) fn lower_user_function(
     function.flags.by_ref_return = signature.by_ref_return && !signature.is_generator;
     function.flags.is_null_return = is_null_only_return_type(return_type);
     // A typed promotable clone is the original function to PHP: backtraces and introspection
-    // name the original, and `function_exists()` never lists the clone.
+    // name the original, and `function_exists()` never lists the clone. An instantiated PHPDoc
+    // template is the function as written for the same reason.
     function.source_name = crate::generics::promotable_clones::promotable_clone_source_name(name)
+        .or_else(|| crate::generics::methods::doc_twin_source_name(name))
         .map(str::to_string);
     function.source_signature = Some(source_signature(name, &eir_signature));
     function.signature = Some(eir_runtime_metadata_signature(&eir_signature));
@@ -4002,6 +4004,64 @@ fn direct_closure_return_expr_type(
         if let Some(plan) = crate::types::object_operators::binary_plan(op, &left_ty, &right_ty) {
             return plan.result_type(op);
         }
+        // `%`, `<<`, `>>` and the bitwise operators yield an int for every operand but an object
+        // that overloads them (`BcMath\Number`, `GMP`), which a boxed operand may hold: the
+        // syntactic `int` then converted the object the body computed.
+        let boxed = |ty: &PhpType| matches!(ty.codegen_repr(), PhpType::Mixed | PhpType::Union(_));
+        if matches!(
+            op,
+            BinOp::Mod | BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::BitAnd | BinOp::BitOr
+                | BinOp::BitXor
+        ) && (boxed(&left_ty) || boxed(&right_ty))
+            && ctx.program_has_operator_classes()
+        {
+            return PhpType::Mixed;
+        }
+        // `$x * 1`, `$x + 0` and `$x - 0` keep the number their operand holds, and `+$x` is
+        // `$x * 1`: only an integer operand makes the syntactic `int` right.
+        if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
+            let float = |ty: &PhpType| *ty == PhpType::Float;
+            let integer = |ty: &PhpType| matches!(ty, PhpType::Int | PhpType::Bool | PhpType::False | PhpType::Void);
+            if boxed(&left_ty) || boxed(&right_ty) {
+                return PhpType::Mixed;
+            }
+            if float(&left_ty) || float(&right_ty) {
+                if (float(&left_ty) || integer(&left_ty)) && (float(&right_ty) || integer(&right_ty)) {
+                    return PhpType::Float;
+                }
+                return PhpType::Mixed;
+            }
+            if left_ty == PhpType::Str || right_ty == PhpType::Str {
+                return PhpType::Mixed;
+            }
+        }
+    }
+    match &expr.kind {
+        // `-$x` is an int only for a literal: another integer may overflow into a float, and every
+        // other operand keeps its own number.
+        ExprKind::Negate(inner) => {
+            return match direct_closure_return_expr_type(inner, captures, params, ctx) {
+                PhpType::Float => PhpType::Float,
+                PhpType::Int if matches!(inner.kind, ExprKind::IntLiteral(value) if value != i64::MIN) => {
+                    PhpType::Int
+                }
+                _ => PhpType::Mixed,
+            };
+        }
+        // These read a value this signature does not type; the syntactic default answers `int`.
+        ExprKind::PreIncrement(_)
+        | ExprKind::PostIncrement(_)
+        | ExprKind::PreDecrement(_)
+        | ExprKind::PostDecrement(_)
+        | ExprKind::StaticPropertyAccess { .. }
+        | ExprKind::DynamicStaticPropertyAccess { .. }
+        | ExprKind::IncludeValue { .. } => return PhpType::Mixed,
+        ExprKind::ConstRef(name)
+            if elephc_builtin_contract::lookup_constant(name.as_str()).is_none() =>
+        {
+            return PhpType::Mixed;
+        }
+        _ => {}
     }
     if let ExprKind::PropertyAccess { object, property } = &expr.kind {
         let receiver_name = match &object.kind {

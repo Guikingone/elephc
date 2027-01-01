@@ -609,12 +609,12 @@ pub(super) fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, na
         if let Some(signature) = sig.as_ref() {
             // The rewrite checks a `mixed` variable bound to a scalar by-reference parameter, and
             // its `TypeError` names the callee.
-            let outer_description = ctx.call_description.replace(canonical.to_string());
+            let outer_description = ctx.call_description.replace(php_callee_name(canonical).to_string());
             let rewritten =
                 ref_place_args::rewrite_direct_function_property_ref_args(ctx, signature, args);
             ctx.call_description = outer_description;
             if let Some(rewrite) = rewritten {
-                let previous = ctx.call_description.replace(canonical.to_string());
+                let previous = ctx.call_description.replace(php_callee_name(canonical).to_string());
                 let previous_call_site = ctx.call_site_span.replace(expr.span);
                 let result = lower_function_call(ctx, name, &rewrite.args, expr);
                 ctx.call_description = previous;
@@ -709,7 +709,7 @@ pub(super) fn lower_function_call_unviewed(ctx: &mut LoweringContext<'_, '_>, na
     // bind through the C ABI and are never checked by the PHP scalar parameter guard.
     let previous_call_site = ctx.call_site_span.replace(expr.span);
     let previous_description = if is_user_function {
-        Some(ctx.call_description.replace(canonical.to_string()))
+        Some(ctx.call_description.replace(php_callee_name(canonical).to_string()))
     } else if is_extern {
         Some(ctx.call_description.take())
     } else {
@@ -2317,4 +2317,10 @@ fn lower_by_ref_call_through_temps(
         }
     }
     Some(result)
+}
+
+/// The callee name php prints in a `TypeError`: an instantiated PHPDoc template is the function
+/// as written.
+fn php_callee_name(canonical: &str) -> &str {
+    crate::generics::methods::doc_twin_source_name(canonical).unwrap_or(canonical)
 }

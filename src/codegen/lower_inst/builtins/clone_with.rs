@@ -684,9 +684,11 @@ fn emit_mixed_object_type_guard(
     abi::emit_store_to_sp(ctx.emitter, &result_reg, 0);
     abi::emit_call_label(ctx.emitter, "__rt_mixed_unbox");
     emit_branch_if_tag_is_object(ctx, &result_reg, &object_label);
-    super::super::exceptions::emit_type_error(
+    let refused_label = ctx.next_label("clone_argument_refused");
+    super::arrays::union_type_guard::emit_mixed_wrong_tag_type_error_dispatch(
         ctx,
-        "clone(): Argument #1 ($object) must be of type object",
+        &refused_label,
+        &|given| format!("clone(): Argument #1 ($object) must be of type object, {given} given"),
     );
     ctx.emitter.label(&object_label);
     abi::emit_load_temporary_stack_slot(ctx.emitter, &result_reg, 0);

@@ -413,7 +413,12 @@ pub(super) fn lower_dynamic_scoped_constant(
     let receiver_type = ctx.builder.value_php_type(receiver_value.value);
     if let Some(class_name) = singular_object_class(&receiver_type)
         .and_then(|(class_name, _)| normalized_class_name(class_name))
-        .or_else(|| super::callable_resolution::instance_callable_object_class(ctx, receiver))
+        .or_else(|| {
+            // A closure's `$this` is boxed (it can be rebound): its class is read from the box below.
+            matches!(receiver_value.ir_type, IrType::Heap(IrHeapKind::Object))
+                .then(|| super::callable_resolution::instance_callable_object_class(ctx, receiver))
+                .flatten()
+        })
     {
         let runtime_class_id = ctx.emit_value(
             Op::ObjectClassId,

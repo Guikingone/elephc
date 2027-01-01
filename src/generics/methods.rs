@@ -101,6 +101,12 @@ pub fn is_doc_twin(name: &str) -> bool {
     name.ends_with(super::DOC_TWIN_SUFFIX)
 }
 
+/// The name php knows an instantiated PHPDoc function twin by: the function as written, without
+/// the hidden suffix and the type arguments. `None` for any other function.
+pub fn doc_twin_source_name(name: &str) -> Option<&str> {
+    name.split_once(super::DOC_TWIN_SUFFIX).map(|(written, _)| written)
+}
+
 /// The key a template is found by: the class and the method, both normalized.
 pub fn template_key(class: &str, method: &str) -> (String, String) {
     (

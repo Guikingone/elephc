@@ -720,7 +720,7 @@ echo get_class(clone(pick(1)));
     assert_eq!(
         out,
         "clone(): Argument #1 ($object) must be of type object, int given;\
-clone(): Argument #1 ($object) must be of type object;Box"
+clone(): Argument #1 ($object) must be of type object, int given;Box"
     );
 }
 
@@ -813,7 +813,7 @@ echo get_class($locked->copy());
     );
     assert_eq!(
         out,
-        "open;OpenBox:4;clone(): Argument #1 ($object) must be of type object;\
+        "open;OpenBox:4;clone(): Argument #1 ($object) must be of type object, int given;\
 Call to private method LockedClone::__clone() from global scope;private;LockedClone"
     );
 }

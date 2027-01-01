@@ -141,6 +141,34 @@ fn collect(
     depth: usize,
     cases: &mut Vec<(String, String)>,
 ) {
+    // Only the branch php takes is evaluated: `T::A ? T::B : T::C` never creates `T::C`.
+    match &expr.kind {
+        ExprKind::Ternary { condition, then_expr, else_expr } => {
+            collect(tables, enums, scope, condition, depth, cases);
+            let taken = known_truth(tables, enums, scope, condition, depth);
+            if taken != Some(false) {
+                collect(tables, enums, scope, then_expr, depth, cases);
+            }
+            if taken != Some(true) {
+                collect(tables, enums, scope, else_expr, depth, cases);
+            }
+            return;
+        }
+        ExprKind::ShortTernary { value, default } => {
+            collect(tables, enums, scope, value, depth, cases);
+            if known_truth(tables, enums, scope, value, depth) != Some(true) {
+                collect(tables, enums, scope, default, depth, cases);
+            }
+            return;
+        }
+        ExprKind::ArrayLiteral(items) => {
+            for item in items {
+                collect(tables, enums, scope, item, depth, cases);
+            }
+            return;
+        }
+        _ => {}
+    }
     visit_constant_reads(expr, &mut |read| {
         let ExprKind::ScopedConstantAccess { receiver, name } = &read.kind else { return };
         let Some(class) = receiver_class(tables, scope, receiver) else { return };
@@ -158,4 +186,34 @@ fn collect(
             }
         }
     });
+}
+
+/// The truth of an initializer's condition when its source settles it: a literal, an enum case
+/// (an object, always true), or a class constant holding one of those.
+fn known_truth(
+    tables: ConstantTables<'_>,
+    enums: &FastMap<String, EnumInfo>,
+    scope: &str,
+    expr: &Expr,
+    depth: usize,
+) -> Option<bool> {
+    match &expr.kind {
+        ExprKind::BoolLiteral(value) => Some(*value),
+        ExprKind::IntLiteral(value) => Some(*value != 0),
+        ExprKind::StringLiteral(text) => Some(!matches!(text.as_str(), "" | "0")),
+        ExprKind::Null => Some(false),
+        ExprKind::Not(inner) => known_truth(tables, enums, scope, inner, depth).map(|truth| !truth),
+        ExprKind::ScopedConstantAccess { receiver, name } => {
+            let class = receiver_class(tables, scope, receiver)?;
+            if enums.get(&class).is_some_and(|info| info.cases.iter().any(|case| &case.name == name)) {
+                return Some(true);
+            }
+            if depth >= MAX_CONSTANT_FOLLOW_DEPTH {
+                return None;
+            }
+            let (owner, value) = lookup_constant_value(&tables, &class, name)?;
+            known_truth(tables, enums, &owner, &value, depth + 1)
+        }
+        _ => None,
+    }
 }

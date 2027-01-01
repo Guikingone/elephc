@@ -499,6 +499,36 @@ pub(super) fn materialized_expr_type_for_merge(ctx: &LoweringContext<'_, '_>, ex
         // answers `int`, which stamps a literal `array<int>` and then calls a method on
         // the nullable read of that slot.
         ExprKind::Clone(inner) => materialized_expr_type_for_merge(ctx, inner),
+        // `-$x` of a float is a float; an int may overflow into one, so it is boxed like any other
+        // operand. A literal keeps its own type.
+        ExprKind::Negate(inner) => match materialized_expr_type_for_merge(ctx, inner) {
+            PhpType::Float => PhpType::Float,
+            _ => fallback_expr_type(expr),
+        },
+        // The value read by a counter is its variable's when that is a number.
+        ExprKind::PreIncrement(name) | ExprKind::PostIncrement(name)
+        | ExprKind::PreDecrement(name) | ExprKind::PostDecrement(name) => {
+            let post = matches!(expr.kind, ExprKind::PostIncrement(_) | ExprKind::PostDecrement(_));
+            match normalize_value_php_type(ctx.local_type(name)) {
+                PhpType::Float => PhpType::Float,
+                PhpType::Int if post => PhpType::Int,
+                _ => PhpType::Mixed,
+            }
+        }
+        // These yield an int unless a boxed operand holds an object overloading them (`GMP`).
+        ExprKind::BinaryOp {
+            left,
+            op: BinOp::Mod | BinOp::ShiftLeft | BinOp::ShiftRight,
+            right,
+        } if ctx.program_has_operator_classes() => {
+            let boxed = |operand: &Expr| {
+                matches!(
+                    materialized_expr_type_for_merge(ctx, operand).codegen_repr(),
+                    PhpType::Mixed | PhpType::Union(_)
+                )
+            };
+            if boxed(left) || boxed(right) { PhpType::Mixed } else { fallback_expr_type(expr) }
+        }
         ExprKind::BinaryOp { left, op, right } if mixed_numeric_op(op).is_some() => {
             let left_ty = materialized_expr_type_for_merge(ctx, left).codegen_repr();
             let right_ty = materialized_expr_type_for_merge(ctx, right).codegen_repr();

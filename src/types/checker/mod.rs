@@ -321,6 +321,8 @@ pub(crate) struct Checker {
     /// Deduplicated by instantiated name, so the fixpoint terminates for any program without
     /// polymorphic recursion.
     pub requested_instantiations: Vec<(String, crate::generics::Bindings)>,
+    /// Functions whose PHPDoc template reading a call contradicted: checked as php declares them.
+    pub refused_docblock_twins: HashSet<String>,
     /// Typed clones the direct calls of this check redirected to, deduplicated by clone name.
     pub requested_promotable_clones: Vec<crate::generics::promotable_clones::PromotableCloneRequest>,
     /// (enclosing function, call site) -> the instantiated function that call resolved to.

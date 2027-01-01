@@ -1068,7 +1068,9 @@ pub fn inject_if_used(
         combined.extend(declarations);
     }
     if needs_string_bitnot {
-        let declarations = crate::string_bitnot_prelude::declarations();
+        let declarations = crate::string_bitnot_prelude::declarations(
+            crate::program_declares::program_declares_anywhere(&program, "__elephc_gmp_com"),
+        );
         inventory.record_program(BACKEND_GAP_GROUP, &declarations);
         combined.extend(declarations);
     }

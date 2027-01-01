@@ -228,6 +228,43 @@ impl Checker {
         Ok(Some(PhpType::Mixed))
     }
 
+    /// Checks a direct call of `name` through its PHPDoc twin template `twin`.
+    ///
+    /// `None` means the annotation does not describe this call while the function php declares
+    /// accepts it: php never reads PHPDoc, so the caller checks the plain declaration instead.
+    /// `@return T` over a body that answers a string for an `int` argument is one such call.
+    fn check_docblock_twin_call(
+        &mut self,
+        name: &str,
+        twin: &str,
+        args: &[Expr],
+        span: crate::span::Span,
+        caller_env: &TypeEnv,
+    ) -> Option<Result<PhpType, CompileError>> {
+        if self.refused_docblock_twins.contains(name) {
+            return None;
+        }
+        let requested = self.requested_instantiations.len();
+        let site = (self.current_loop_storage_scope.clone(), span);
+        let previous_site = self.generic_call_sites.get(&site).cloned();
+        let result = self
+            .instantiate_generic_call(twin, args, span, caller_env)
+            .and_then(|instantiated| self.check_function_call(&instantiated, args, span, caller_env));
+        let Err(error) = result else { return Some(result) };
+        // Later calls go straight to the plain declaration; the check below relies on it too.
+        self.refused_docblock_twins.insert(name.to_string());
+        if self.check_function_call(name, args, span, caller_env).is_err() {
+            self.refused_docblock_twins.remove(name);
+            return Some(Err(error));
+        }
+        self.requested_instantiations.truncate(requested);
+        match previous_site {
+            Some(previous) => self.generic_call_sites.insert(site, previous),
+            None => self.generic_call_sites.remove(&site),
+        };
+        None
+    }
+
     /// Checks a function call, including externs, declared functions, variants,
     /// builtins, call-argument normalization, and return-type inference.
     pub fn check_function_call(
@@ -286,8 +323,9 @@ impl Checker {
             .get(&twin)
             .is_some_and(|decl| !decl.type_params.is_empty())
         {
-            let instantiated = self.instantiate_generic_call(&twin, args, span, caller_env)?;
-            return self.check_function_call(&instantiated, args, span, caller_env);
+            if let Some(result) = self.check_docblock_twin_call(name, &twin, args, span, caller_env) {
+                return result;
+            }
         }
 
         // `identity<int>(41)` — the type arguments were WRITTEN, and the parser put them in the

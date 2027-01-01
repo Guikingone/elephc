@@ -2186,3 +2186,59 @@ echo json_encode(array_merge(id([5]), ...id(rows()))), "\n";
     );
     assert_eq!(out, "se{\"0\":1,\"k\":2}\nse{\"0\":5,\"1\":1,\"k\":2}\n");
 }
+
+/// Verifies an arrow function or a closure returning one expression hands back the value it
+/// computed: a negation, a counter, a static property, a constant and an identity over an
+/// untyped operand were typed `int`, which truncated floats and turned strings into `0`.
+#[test]
+fn test_closure_expression_results_keep_their_run_time_type() {
+    let out = compile_and_run(
+        r#"<?php
+class K { public static $s = 'st'; public static $g = 2.5; const N = 'nm'; function self() { return fn() => $this::N; } }
+const GC = 'gconst';
+$x = 1.5; $s = 'Az';
+$fs = [
+    fn($a) => -$a, fn($a) => +$a, fn($a) => ++$a, fn($a) => $a++, fn($a) => --$a, fn() => -$x,
+    fn() => ++$s, fn() => $s++, fn() => K::$s, fn() => K::$g, fn() => GC, fn() => M_PI > 3,
+    fn($a) => -($a * 2), fn($a) => $a * 1, fn($a) => $a - 0, fn($a) => match (true) { $a > 1 => -$a, default => 'd' },
+    (new K)->self(), function ($a) { return -$a; }, function () use ($x) { return -$x; },
+];
+foreach ($fs as $f) { echo json_encode($f(2.5)), ' '; }
+echo json_encode(array_map(fn($a) => -$a, [1.5, 2, '3.5'])), ' ';
+var_dump((fn($a) => -$a)(1.5), 2.5 |> (fn($a) => -$a), (fn(int $a) => -$a)(PHP_INT_MIN));
+"#,
+    );
+    assert_eq!(
+        out,
+        "-2.5 2.5 3.5 2.5 1.5 -1.5 \"Ba\" \"Az\" \"st\" 2.5 \"gconst\" true -5 2.5 2.5 -2.5 \"nm\" -2.5 -1.5 \
+         [-1.5,-2,-3.5] float(-1.5)\nfloat(-2.5)\nfloat(9.223372036854776E+18)\n"
+    );
+}
+
+/// Verifies a branch or an array literal holding `-$x`, `$x++` or `$x * 1` keeps the number of
+/// an untyped operand: the slot was typed `int` and dropped the fraction.
+#[test]
+fn test_branches_and_literals_keep_the_number_of_a_negated_or_counted_operand() {
+    let out = compile_and_run(
+        r#"<?php
+function f($a, $c) {
+    $x = $a;
+    return [
+        $c ? -$a : 0, $c ? +$a : 0, $c ? $x++ : 0, $c ? ++$x : 0, $c ? $a * 1 : 0,
+        match ($c) { true => -$a, default => 1 }, -$a ?: 0, null ?? -$a,
+        [-$a, 1], ['k' => -$a], [$x++, 1], [-$a],
+    ];
+}
+echo json_encode(f(1.5, true)), json_encode(f('2.5', true)), json_encode(f(2, true)), "\n";
+$z = 'az'; $q = [$z++, $z]; $p = PHP_INT_MAX; $y = [$p++, $p]; $b = PHP_INT_MIN;
+echo json_encode($q), ' '; var_dump($y[0], $y[1], [-$b][0]);
+"#,
+    );
+    assert_eq!(
+        out,
+        "[-1.5,1.5,1.5,3.5,1.5,-1.5,-1.5,-1.5,[-1.5,1],{\"k\":-1.5},[3.5,1],[-1.5]]\
+         [-2.5,2.5,\"2.5\",4.5,2.5,-2.5,-2.5,-2.5,[-2.5,1],{\"k\":-2.5},[4.5,1],[-2.5]]\
+         [-2,2,2,4,2,-2,-2,-2,[-2,1],{\"k\":-2},[4,1],[-2]]\n\
+         [\"az\",\"ba\"] int(9223372036854775807)\nfloat(9.223372036854776E+18)\nfloat(9.223372036854776E+18)\n"
+    );
+}

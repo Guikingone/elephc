@@ -16,6 +16,7 @@
 use crate::parser::ast::{BinOp, CastType, Expr, ExprKind, Program, Stmt, TypeExpr};
 use crate::span::Span;
 use crate::synthetic_class::{
+    e_bool, e_instance_of,
     e_binop, e_call, e_cast, e_index, e_int, e_new, e_post_inc, e_str, e_ternary, e_var, function,
     internal_declarations, s_assign, s_expr, s_for, s_if, s_return, s_throw, t_mixed,
 };
@@ -49,40 +50,51 @@ fn int_bitnot(value: Expr) -> Expr {
 
 /// `__elephc_mixed_bitnot` — php's `~` over a value known only at run time: a string is
 /// complemented byte by byte, an int or float is complemented as an integer, and null, bool,
-/// array and object operands throw php's `Cannot perform bitwise not on <type>` TypeError.
-fn decl_fn_elephc_mixed_bitnot() -> Stmt {
+/// array and object operands throw php's `Cannot perform bitwise not on <type>` TypeError. With
+/// `gmp` (the program declares the GMP surface), a `GMP` object answers its one's complement.
+fn decl_fn_elephc_mixed_bitnot(gmp: bool) -> Stmt {
     let value_name = e_ternary(
         e_call("is_bool", vec![e_var("v")]),
         e_ternary(e_var("v"), e_str("true"), e_str("false")),
         e_call("get_debug_type", vec![e_var("v")]),
     );
+    let mut body = Vec::new();
+    if gmp {
+        body.push(s_if(
+            e_instance_of(e_var("v"), "GMP"),
+            vec![s_return(e_call("__elephc_gmp_com", vec![e_bool(false), e_var("v")]))],
+            vec![],
+            None,
+        ));
+    }
+    body.extend([
+        s_if(
+            e_call("is_string", vec![e_var("v")]),
+            vec![s_return(e_call(STRING_BITNOT_NAME, vec![e_var("v")]))],
+            vec![],
+            None,
+        ),
+        s_if(
+            e_binop(e_call("is_int", vec![e_var("v")]), BinOp::Or, e_call("is_float", vec![e_var("v")])),
+            vec![s_return(int_bitnot(e_var("v")))],
+            vec![],
+            None,
+        ),
+        s_throw(e_new(
+            "TypeError",
+            vec![e_binop(e_str("Cannot perform bitwise not on "), BinOp::Concat, value_name)],
+        )),
+    ]);
     function(MIXED_BITNOT_NAME)
         .param("v", t_mixed())
         .returns(t_mixed())
-        .body(vec![
-            s_if(
-                e_call("is_string", vec![e_var("v")]),
-                vec![s_return(e_call(STRING_BITNOT_NAME, vec![e_var("v")]))],
-                vec![],
-                None,
-            ),
-            s_if(
-                e_binop(e_call("is_int", vec![e_var("v")]), BinOp::Or, e_call("is_float", vec![e_var("v")])),
-                vec![s_return(int_bitnot(e_var("v")))],
-                vec![],
-                None,
-            ),
-            s_throw(e_new(
-                "TypeError",
-                vec![e_binop(e_str("Cannot perform bitwise not on "), BinOp::Concat, value_name)],
-            )),
-        ])
+        .body(body)
         .build()
 }
 
-/// Builds the helpers.
-pub(crate) fn declarations() -> Program {
-    internal_declarations(|| vec![decl_fn_elephc_string_bitnot(), decl_fn_elephc_mixed_bitnot()])
+/// Builds the helpers; `gmp` says whether the program declares the GMP surface.
+pub(crate) fn declarations(gmp: bool) -> Program {
+    internal_declarations(|| vec![decl_fn_elephc_string_bitnot(), decl_fn_elephc_mixed_bitnot(gmp)])
 }
 
 /// Whether `program` spells a `~` anywhere, the only way the helper can be reached.

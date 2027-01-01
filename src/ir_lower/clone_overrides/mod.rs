@@ -529,6 +529,12 @@ fn clone_name_may_reach_a_callable(module: &Module) -> bool {
         function.instructions.iter().any(|inst| {
             // Only `const_str` reads the STRING pool; other ops' data ids index other pools (an
             // `ObjectNew` names a class-name entry), so the same number means nothing here.
+            // `clone(...)` names the builtin in its own descriptor, without a string value.
+            if inst.op == Op::FirstClassCallableNew
+                && matches!(inst.immediate, Some(Immediate::Data(id)) if clone_ids.contains(&id))
+            {
+                return true;
+            }
             let hit = inst.op == Op::ConstStr
                 && matches!(inst.immediate, Some(Immediate::Data(id)) if clone_ids.contains(&id));
             if !hit {

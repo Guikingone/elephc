@@ -66,6 +66,18 @@ impl Checker {
         {
             return Ok(PhpType::Mixed);
         }
+        // A boxed operand may hold an object overloading these too (`GMP`), so the result is an int
+        // only when the program declares no such class.
+        if matches!(
+            op,
+            BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor
+        ) && (matches!(lt.codegen_repr(), PhpType::Mixed) || matches!(rt.codegen_repr(), PhpType::Mixed))
+            && (is_integer_operand_type(self, &lt) || lt == PhpType::Str)
+            && (is_integer_operand_type(self, &rt) || rt == PhpType::Str)
+            && self.program_has_operator_classes()
+        {
+            return Ok(PhpType::Mixed);
+        }
         // An object operand has no conversion: php raises `TypeError: Unsupported operand types:
         // Foo + int` when the expression runs, so the refusal belongs to the run time.
         if matches!(lt, PhpType::Object(_)) || matches!(rt, PhpType::Object(_)) {

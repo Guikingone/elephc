@@ -474,12 +474,14 @@ pub(super) fn emit_scope_extras(
 mod tests {
     use crate::codegen_support::platform::Target;
 
-    /// Returns the assembly between one function's source-map markers.
+    /// Returns the assembly between one function's source-map markers. The shared refusal a
+    /// parameter check calls is published under its caller's php name, so it is skipped.
     fn function_body<'a>(assembly: &'a str, name: &str) -> &'a str {
         assembly
-            .split_once(&format!("@fn name={name} symbol="))
+            .split(&format!("@fn name={name} symbol="))
+            .skip(1)
+            .find(|rest| !rest.lines().next().unwrap_or_default().contains("refusal"))
             .unwrap_or_else(|| panic!("missing function {name}"))
-            .1
             .split_once(&format!("@endfn name={name}"))
             .unwrap()
             .0

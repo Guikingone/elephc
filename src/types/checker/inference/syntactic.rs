@@ -673,6 +673,23 @@ pub fn infer_expr_type_syntactic(expr: &Expr) -> PhpType {
         // `!` always yields a bool, as the checker and `lower_not` type it; the `int` default
         // made a merge of `!$flag` with an int collapse into an int slot.
         ExprKind::Not(_) => PhpType::Bool,
+        // `-$x` keeps the number its operand holds, and only a constant operand tells it here: the
+        // `int` default stored `$c ? -$price : 0` in an int slot and lost the fraction.
+        ExprKind::Negate(inner) => match &inner.kind {
+            ExprKind::IntLiteral(value) if *value != i64::MIN => PhpType::Int,
+            ExprKind::FloatLiteral(_) => PhpType::Float,
+            ExprKind::ConstRef(name)
+                if elephc_builtin_contract::lookup_constant(name.as_str()).is_some() =>
+            {
+                infer_expr_type_syntactic(inner)
+            }
+            _ => PhpType::Mixed,
+        },
+        // A counter may hold a float or a string (`$a++` on `"az"`).
+        ExprKind::PreIncrement(_)
+        | ExprKind::PostIncrement(_)
+        | ExprKind::PreDecrement(_)
+        | ExprKind::PostDecrement(_) => PhpType::Mixed,
         _ => PhpType::Int,
     }
 }
@@ -726,8 +743,12 @@ fn int_pow_result_fits(base: i64, exponent: i64) -> bool {
     true
 }
 
-/// Returns `true` when an integer arithmetic expression cannot overflow.
+/// Returns `true` for an identity (`$x + 0`, `$x * 1`) over an integer literal, which cannot
+/// overflow. Any other operand keeps the number it holds, unknown here: `$price * 1` is a float.
 fn int_arithmetic_identity_is_always_int(op: &BinOp, left: &Expr, right: &Expr) -> bool {
+    if int_literal_value(left).is_none() || int_literal_value(right).is_none() {
+        return false;
+    }
     match op {
         BinOp::Add => is_zero_int_literal(left) || is_zero_int_literal(right),
         BinOp::Sub => is_zero_int_literal(right),

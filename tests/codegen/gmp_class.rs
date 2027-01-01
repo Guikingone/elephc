@@ -155,3 +155,33 @@ var_dump($g->num);
     );
     assert!(out.stdout.contains("NULL"), "{}", out.stdout);
 }
+
+/// Verifies an operator over untyped operands hands back the `GMP` object it computed from an
+/// arrow function, a closure, a function and a branch: the integer-only operators (`%`, `<<`,
+/// `>>`, `&`, `|`, `^`) were typed `int` and returned `0`, and `~` threw a TypeError.
+#[test]
+fn test_gmp_operators_over_untyped_operands_keep_the_object() {
+    if crate::support::skip_without_gmp_native("test_gmp_operators_over_untyped_operands_keep_the_object") {
+        return;
+    }
+    let out = compile_and_run_capture_merged_with_gmp(
+        r#"<?php
+$g = gmp_init(13);
+$fs = [
+    fn($a, $b) => $a % $b, fn($a, $b) => $a & $b, fn($a, $b) => $a | $b, fn($a, $b) => $a ^ $b,
+    fn($a, $b) => $a << $b, fn($a, $b) => $a >> $b, fn($a) => -$a, fn($a) => ~$a,
+    fn($a, $b) => $a ? $a % $b : 0, fn($a, $b) => $a ** $b,
+];
+foreach ($fs as $f) { foreach ([$g, 13] as $v) { $r = $f($v, 4); echo get_debug_type($r), $r, ' '; } }
+function shift($a, $b) { return $a << $b; }
+function mask($a, $b) { return $a & $b; }
+echo shift($g, 4), '|', shift(1, 3), '|', mask($g, 12), '|', mask(7, 5);
+"#,
+    );
+    assert!(out.success, "stderr: {}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "GMP1 int1 GMP4 int4 GMP13 int13 GMP9 int9 GMP208 int208 GMP0 int0 GMP-13 int-13 GMP-14 int-14 \
+         GMP1 int1 GMP28561 int28561 208|8|12|5"
+    );
+}

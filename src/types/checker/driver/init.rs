@@ -89,6 +89,7 @@ impl Checker {
             property_sharers_index: None,
             interface_method_boxed_params: HashSet::default(),
             requested_instantiations: Vec::new(),
+            refused_docblock_twins: HashSet::default(),
             generic_call_sites: HashMap::default(),
             doc_return_sites: HashMap::default(),
             doc_inline_sites: HashMap::default(),
