@@ -12,14 +12,17 @@
 //!   not leave the project directory. A directory or glob contributes its PHP files only.
 //! - Byte-identical files that do not read their own location share one unit function; any other
 //!   file has a unit of its own path, even when a relative path repeats across directories.
-//! - Two listed files with different contents may not declare the same class-like name: there are
-//!   no class variants, so that is a build error naming both files and the entry.
+//! - Two listed files with different contents may declare one class name: each class is compiled
+//!   under a name of its own (`crate::class_file_variants`). An interface, trait or enum shared
+//!   that way, and any shared name in a build with the interpreter, is a build error naming both
+//!   files and the entry.
 //! - A file that reads variables of its includer cannot run as a unit and is left out.
 
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use crate::class_file_variants::FileVariants;
 use crate::errors::CompileError;
 use crate::fast_hash::{FastMap, FastSet};
 use crate::ir::IncludeUnit;
@@ -176,52 +179,99 @@ pub(crate) struct ListedUnits {
     pub(crate) units: Vec<IncludeUnit>,
     /// Class-like key to declaring file, for reflection and deferral.
     pub(crate) class_files: FastMap<String, String>,
+    /// The classes several listed files declare, renamed in `functions` already.
+    pub(crate) variants: FileVariants,
 }
 
-/// Builds one include unit per listed file that `known` does not already cover.
+/// Builds one include unit per listed file that `known` does not already cover. `known_classes` maps
+/// the folded class-likes of the units in `known` to the file that declares each: a listed file
+/// with the same contents shares that file's unit, and a class both declare with different contents
+/// gets two names.
 pub(crate) fn units(
     files: &[ListedFile],
     defines: &FastSet<String>,
     known: &[IncludeUnit],
+    known_classes: &FastMap<String, String>,
 ) -> Result<ListedUnits, CompileError> {
     let mut listed = ListedUnits::default();
     let mut functions = Vec::new();
     let mut by_content: FastMap<[u8; 32], String> = FastMap::default();
-    let mut declared: FastMap<String, &ListedFile> = FastMap::default();
+    let mut declared: FastMap<String, (PathBuf, String, bool)> = FastMap::default();
+    let mut declared_by_file: Vec<(PathBuf, Vec<String>)> = Vec::new();
+    let known_functions: FastMap<&Path, &str> =
+        known.iter().map(|unit| (unit.canonical_path.as_path(), unit.function.as_str())).collect();
+    let mut compared: FastSet<PathBuf> = FastSet::default();
     for file in files {
         let path = &file.path;
-        if known.iter().any(|unit| unit.canonical_path == *path) {
+        if known.iter().chain(&listed.units).any(|unit| unit.canonical_path == *path) {
             continue;
         }
         let program = crate::opcache_preload_sources::parse_physical_file(path, defines);
         if program.as_deref().is_some_and(reads_includer_scope) {
             continue;
         }
-        let content = crate::source::read_physical_bytes(path)
-            .map_err(|error| CompileError::new(Span::dummy(), &format!("cannot read {}: {error}", path.display())))?;
-        let located = [&b"__DIR__"[..], b"__FILE__"]
-            .iter()
-            .any(|needle| content.windows(needle.len()).any(|window| window.eq_ignore_ascii_case(needle)));
-        let digest: [u8; 32] = Sha256::digest(&content).into();
+        let names = program.as_deref().map(declared_class_likes).unwrap_or_default();
+        // The units that declare one of these names already, compared once each.
+        for name in &names {
+            let Some(held) = known_classes.get(&crate::names::php_symbol_key(name)) else { continue };
+            let held = crate::source::canonical(Path::new(held)).unwrap_or_else(|_| PathBuf::from(held));
+            if held == *path || !compared.insert(held.clone()) {
+                continue;
+            }
+            // A preloaded class file is not always a unit: it becomes one here, for the files that
+            // share its bytes.
+            let function = match known_functions.get(held.as_path()) {
+                Some(function) => function.to_string(),
+                None => {
+                    let function = crate::opcache_preload_sources::unit_function_name(&held);
+                    functions.push(crate::opcache_preload_sources::unit_function_decl(&function, &held, Span::dummy()));
+                    listed.units.push(IncludeUnit { canonical_path: held.clone(), function: function.clone() });
+                    function
+                }
+            };
+            let (digest, located) = content_identity(&held)?;
+            if !located {
+                by_content.entry(digest).or_insert(function);
+            }
+            let program = crate::opcache_preload_sources::parse_physical_file(&held, defines).unwrap_or_default();
+            let classes = declared_classes(&program);
+            for name in declared_class_likes(&program) {
+                let is_class = classes.contains(&name) && crate::no_interpreter::is_enabled();
+                declared.insert(
+                    crate::names::php_symbol_key(&name),
+                    (held.clone(), "opcache.preload".to_string(), is_class),
+                );
+            }
+            declared_by_file.push((held, classes));
+        }
+        let (digest, located) = content_identity(path)?;
         if let Some(function) = (!located).then(|| by_content.get(&digest).cloned()).flatten() {
             listed.units.push(IncludeUnit { canonical_path: path.clone(), function });
             continue;
         }
-        for name in program.as_deref().map(declared_class_likes).unwrap_or_default() {
-            if let Some(first) = declared.insert(crate::names::php_symbol_key(&name), file) {
+        let classes = program.as_deref().map(declared_classes).unwrap_or_default();
+        for name in &names {
+            let is_class = classes.contains(name) && crate::no_interpreter::is_enabled();
+            let Some((first, first_entry, first_is_class)) = declared
+                .insert(crate::names::php_symbol_key(name), (path.clone(), file.entry.to_string(), is_class))
+            else {
+                continue;
+            };
+            if !(is_class && first_is_class) {
                 return Err(CompileError::new(
                     Span::dummy(),
                     &format!(
-                        "[build] include: class {name} is declared with different contents by {} (entry `{}`) and {} \
-                         (entry `{}`); one build holds one class of a name",
-                        first.path.display(),
-                        first.entry,
+                        "[build] include: {name} is declared with different contents by {} (entry `{}`) and {} \
+                         (entry `{}`); only classes may share a name, in a build without the interpreter",
+                        first.display(),
+                        first_entry,
                         path.display(),
                         file.entry,
                     ),
                 ));
             }
         }
+        declared_by_file.push((path.clone(), classes));
         let function = crate::opcache_preload_sources::unit_function_name(path);
         functions.push(crate::opcache_preload_sources::unit_function_decl(&function, path, Span::dummy()));
         if !located {
@@ -244,8 +294,23 @@ pub(crate) fn units(
             .entry(crate::names::php_symbol_key(name.trim_start_matches('\\')))
             .or_insert(path);
     }
-    listed.functions = crate::name_resolver::resolve(resolved)?;
+    listed.variants = FileVariants::new(&declared_by_file);
+    for (path, shared, compiled) in listed.variants.classes() {
+        listed.class_files.remove(shared);
+        listed.class_files.insert(crate::names::php_symbol_key(compiled), path.display().to_string());
+    }
+    listed.functions = listed.variants.rename(crate::name_resolver::resolve(resolved)?)?;
     Ok(listed)
+}
+
+/// The digest of a file's bytes, and whether the file reads its own location.
+fn content_identity(path: &Path) -> Result<([u8; 32], bool), CompileError> {
+    let content = crate::source::read_physical_bytes(path)
+        .map_err(|error| CompileError::new(Span::dummy(), &format!("cannot read {}: {error}", path.display())))?;
+    let located = [&b"__DIR__"[..], b"__FILE__"]
+        .iter()
+        .any(|needle| content.windows(needle.len()).any(|window| window.eq_ignore_ascii_case(needle)));
+    Ok((Sha256::digest(&content).into(), located))
 }
 
 /// The fully qualified names of the class-likes a file declares, each once.
@@ -255,6 +320,20 @@ pub(crate) fn declared_class_likes(program: &[Stmt]) -> Vec<String> {
     names.sort();
     names.dedup();
     names
+}
+
+/// The names of [`declared_class_likes`] that a `class` statement declares.
+fn declared_classes(program: &[Stmt]) -> Vec<String> {
+    let mut others = program.to_vec();
+    crate::parser::ast::visit::walk_nodes_mut(&mut others, &mut |node| {
+        if let crate::parser::ast::visit::NodeMut::Stmt(stmt) = node {
+            if matches!(stmt.kind, StmtKind::ClassDecl { .. }) {
+                stmt.kind = StmtKind::Synthetic(Vec::new());
+            }
+        }
+    });
+    let others = declared_class_likes(&others);
+    declared_class_likes(program).into_iter().filter(|name| !others.contains(name)).collect()
 }
 
 /// Appends the class-likes of `stmts` under `namespace`, following the file's namespace statements

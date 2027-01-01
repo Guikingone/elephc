@@ -154,6 +154,8 @@ fn emit_compact_relation(
             ctx.load_string_value_to_regs(value, ptr_reg, len_reg)?;
         }
     }
+    // A run-time class_alias() name is the class it aliases.
+    abi::emit_call_label(ctx.emitter, "__rt_class_alias_resolve");
     abi::emit_store_to_sp(ctx.emitter, ptr_reg, 16);
     abi::emit_store_to_sp(ctx.emitter, len_reg, 24);
     if literal_flag.is_none() {
@@ -224,6 +226,11 @@ fn emit_compact_relation(
     if literal_flag == Some(false) {
         abi::emit_jump(ctx.emitter, &false_result);
     } else {
+        abi::emit_load_temporary_stack_slot(ctx.emitter, ptr_reg, 0);
+        abi::emit_load_temporary_stack_slot(ctx.emitter, len_reg, 8);
+        abi::emit_call_label(ctx.emitter, "__rt_class_alias_resolve");
+        abi::emit_store_to_sp(ctx.emitter, ptr_reg, 0);
+        abi::emit_store_to_sp(ctx.emitter, len_reg, 8);
         emit_runtime_relation_call(ctx, exclude_self);
         if !exclude_self {
             let skip_closure = ctx.next_label("class_relation_skip_closure_name");

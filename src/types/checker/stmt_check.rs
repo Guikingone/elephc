@@ -107,7 +107,11 @@ impl Checker {
                     return Ok(());
                 }
                 for stmt in stmts {
-                    self.check_stmt(stmt, env)?;
+                    if let Err(error) = self.check_stmt(stmt, env) {
+                        if !self.check_nested_append_read(stmt, env)? {
+                            return Err(error);
+                        }
+                    }
                 }
                 Ok(())
             }

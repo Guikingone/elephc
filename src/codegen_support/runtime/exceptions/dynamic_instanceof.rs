@@ -55,7 +55,8 @@ fn emit_dynamic_instanceof_aarch64(emitter: &mut Emitter) {
     emitter.label_global("__rt_instanceof_lookup");
 
     // -- hash the requested name exactly as the compiler hashed the table's names --
-    emitter.instruction("cbz x1, __rt_instanceof_lookup_no");                   // null string pointers cannot name a class or interface
+    emitter.label("__rt_instanceof_lookup_name");
+    emitter.instruction("cbz x1, __rt_instanceof_lookup_unknown");              // null string pointers cannot name a class or interface
     abi::emit_load_int_immediate(emitter, "x9", INSTANCEOF_HASH_BASIS as i64);  // x9 = FNV-1a offset basis
     abi::emit_load_int_immediate(emitter, "x10", INSTANCEOF_HASH_PRIME as i64); // x10 = FNV-1a prime
     emitter.instruction("mov x11, #0");                                         // x11 = byte index within the requested name
@@ -125,7 +126,16 @@ fn emit_dynamic_instanceof_aarch64(emitter: &mut Emitter) {
     emitter.instruction("and x9, x9, x13");                                     // wrap around the end of the index
     emitter.instruction("b __rt_instanceof_lookup_probe");                      // probe the next slot
 
+    // -- a name no class carries may be a run-time class_alias() of one --
     emitter.label("__rt_instanceof_lookup_no");
+    emitter.instruction("stp x29, x30, [sp, #-32]!");                           // keep the return address across the alias lookup
+    emitter.instruction("str x1, [sp, #16]");                                   // keep the requested name
+    emitter.instruction("bl __rt_class_alias_resolve");                         // x1/x2 = the class an alias names, else the name itself
+    emitter.instruction("ldr x9, [sp, #16]");                                   // reload the requested name
+    emitter.instruction("ldp x29, x30, [sp], #32");                             // restore the return address
+    emitter.instruction("cmp x1, x9");                                          // did an alias answer?
+    emitter.instruction("b.ne __rt_instanceof_lookup_name");                    // yes — look its class up
+    emitter.label("__rt_instanceof_lookup_unknown");
     emitter.instruction("mov x0, #0");                                          // signal that no class/interface target matched the string
     emitter.instruction("mov x1, #0");                                          // clear the target id result on failed lookup
     emitter.instruction("mov x2, #0");                                          // clear the target kind result on failed lookup
@@ -147,8 +157,9 @@ fn emit_dynamic_instanceof_linux_x86_64(emitter: &mut Emitter) {
     emitter.label_global("__rt_instanceof_lookup");
 
     // -- hash the requested name exactly as the compiler hashed the table's names --
+    emitter.label("__rt_instanceof_lookup_name");
     emitter.instruction("test rax, rax");                                       // null string pointers cannot name a class or interface
-    emitter.instruction("je __rt_instanceof_lookup_no");                        // report lookup failure for null dynamic target strings
+    emitter.instruction("je __rt_instanceof_lookup_unknown");                   // report lookup failure for null dynamic target strings
     emitter.instruction("mov r8, rax");                                         // preserve the dynamic target string pointer
     emitter.instruction("mov r9, rdx");                                         // preserve the dynamic target string length
     emitter.instruction(&format!("mov r10, {:#x}", INSTANCEOF_HASH_BASIS));     // r10 = FNV-1a offset basis
@@ -219,7 +230,16 @@ fn emit_dynamic_instanceof_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("and r10, r11");                                        // wrap around the end of the index
     emitter.instruction("jmp __rt_instanceof_lookup_probe");                    // probe the next slot
 
+    // -- a name no class carries may be a run-time class_alias() of one --
     emitter.label("__rt_instanceof_lookup_no");
+    emitter.instruction("push r8");                                             // keep the requested name, aligning the stack for the call
+    emitter.instruction("mov rax, r8");                                         // alias lookup input: the name pointer
+    emitter.instruction("mov rdx, r9");                                         // and its length
+    emitter.instruction("call __rt_class_alias_resolve");                       // rax/rdx = the class an alias names, else the name itself
+    emitter.instruction("pop r8");                                              // reload the requested name
+    emitter.instruction("cmp rax, r8");                                         // did an alias answer?
+    emitter.instruction("jne __rt_instanceof_lookup_name");                     // yes — look its class up
+    emitter.label("__rt_instanceof_lookup_unknown");
     emitter.instruction("xor eax, eax");                                        // signal that no class/interface target matched the string
     emitter.instruction("xor edi, edi");                                        // clear the target id result on failed lookup
     emitter.instruction("xor edx, edx");                                        // clear the target kind result on failed lookup
@@ -250,6 +270,21 @@ mod tests {
             assert!(body.contains("_instanceof_target_type_msg"), "{name}");
             assert!(body.contains("_spl_error_class_id"), "{name}");
             assert!(body.contains("__rt_throw_current"), "{name}");
+        }
+    }
+
+    /// A missed name is looked up once more as the class a run-time alias names, on every target.
+    #[test]
+    fn a_missed_name_is_resolved_through_the_alias_table() {
+        for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
+            let mut emitter = Emitter::new(Target::parse(name).unwrap());
+            emit_dynamic_instanceof(&mut emitter);
+            let assembly = emitter.output();
+            let miss = &assembly[assembly.find("__rt_instanceof_lookup_no:").unwrap()..];
+            let resolve = miss.find("__rt_class_alias_resolve").unwrap();
+            let again = miss.find("__rt_instanceof_lookup_name").unwrap();
+            let unknown = miss.find("__rt_instanceof_lookup_unknown:").unwrap();
+            assert!(resolve < again && again < unknown, "{name}");
         }
     }
 }

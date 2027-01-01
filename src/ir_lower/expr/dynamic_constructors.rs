@@ -397,10 +397,12 @@ fn dynamic_new_args_lower_to_exact_arity(
         return single_trailing_indexed_spread_arg(ctx, args)
             .is_some_and(|spread_idx| spread_idx <= regular_param_count);
     }
-    if args.len() > sig.params.len() {
+    // Surplus arguments are evaluated and dropped by the generic opcode; the hidden argc is no
+    // slot one of them may fill.
+    if args.len() > regular_param_count {
         return false;
     }
-    (args.len()..sig.params.len()).all(|index| {
+    (args.len()..regular_param_count).all(|index| {
         sig.defaults
             .get(index)
             .is_some_and(|default| default.is_some())
@@ -955,8 +957,12 @@ fn static_new_param_storage_conflicts(param: &PhpType, arg: &PhpType) -> bool {
 /// once it stops passing them — so only side-effect-free surplus is droppable. Anything else keeps
 /// the old behavior rather than silently skipping an evaluation PHP performs.
 fn static_new_droppable_surplus_args(sig: &FunctionSig, args: &[Expr]) -> Option<usize> {
-    let keep = sig.params.len();
-    if crate::func_args::sig_collects_surplus_args(sig) || args.len() <= keep {
+    // The count-only argc is filled by the call lowering, never by a surplus argument.
+    let keep = crate::types::call_args::regular_param_count(sig);
+    if sig.variadic.is_some()
+        || crate::func_args::sig_collects_surplus_args(sig)
+        || args.len() <= keep
+    {
         return None;
     }
     if args.iter().any(|arg| {

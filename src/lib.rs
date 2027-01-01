@@ -14,6 +14,7 @@ mod include_relocation;
 mod include_templates;
 pub mod include_twins;
 mod build_include;
+mod class_file_variants;
 mod unit_declarations;
 pub mod no_interpreter;
 mod reflection_table;

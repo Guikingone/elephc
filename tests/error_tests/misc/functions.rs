@@ -80,7 +80,7 @@ fn test_error_closure_ref_param_requires_variable() {
 /// Verifies that a typed parameter rejects a mismatched argument type at the call site.
 #[test]
 fn test_error_function_typed_param_rejects_wrong_argument() {
-    expect_error_strict(
+    expect_php_accepts(
         "<?php function foo(int $x) { echo $x; } foo(\"hello\");",
         "Function 'foo' parameter $x expects int, got string — PHP throws `TypeError` for the non-numeric string \"hello\" at an `int` parameter",
     );
@@ -89,7 +89,7 @@ fn test_error_function_typed_param_rejects_wrong_argument() {
 /// Verifies the generic `object` parameter type rejects integer arguments.
 #[test]
 fn test_error_generic_object_parameter_rejects_int() {
-    expect_error(
+    expect_php_accepts(
         "<?php function require_object(object $value): void {} require_object(1);",
         "Function 'require_object' parameter $value expects object, got int",
     );
@@ -98,7 +98,7 @@ fn test_error_generic_object_parameter_rejects_int() {
 /// Verifies the generic `object` parameter type rejects string arguments.
 #[test]
 fn test_error_generic_object_parameter_rejects_string() {
-    expect_error(
+    expect_php_accepts(
         "<?php function require_object(object $value): void {} require_object(\"no\");",
         "Function 'require_object' parameter $value expects object, got string",
     );
@@ -107,7 +107,7 @@ fn test_error_generic_object_parameter_rejects_string() {
 /// Verifies the generic `object` parameter type rejects array arguments.
 #[test]
 fn test_error_generic_object_parameter_rejects_array() {
-    expect_error(
+    expect_php_accepts(
         "<?php function require_object(object $value): void {} require_object([]);",
         "Function 'require_object' parameter $value expects object, got array<never>",
     );
@@ -401,7 +401,7 @@ fn test_error_function_declared_return_type_rejects_bare_return() {
 /// at the call site.
 #[test]
 fn test_error_typed_closure_param_rejects_wrong_argument() {
-    expect_error(
+    expect_php_accepts(
         "<?php $f = function (int $x) { echo $x; }; $f(\"hello\");",
         "callable $f parameter $x expects int, got string",
     );
@@ -411,7 +411,7 @@ fn test_error_typed_closure_param_rejects_wrong_argument() {
 /// mismatched argument type at the call site.
 #[test]
 fn test_error_typed_first_class_callable_rejects_wrong_argument() {
-    expect_error(
+    expect_php_accepts(
         "<?php function foo(int $x) { echo $x; } $f = foo(...); $f(\"hello\");",
         "callable $f parameter $x expects int, got string",
     );

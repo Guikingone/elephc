@@ -1061,14 +1061,16 @@ include = ["var/cache/dev", "var/cache/test"]
 A listed file is compiled, not run: nothing of it happens at startup, and its classes and
 functions do not exist until a run-time `include` or `require` of its path, which runs that
 file's code. Each path has its own code, so two directories may hold different files under
-one relative name, or declare the same function with different bodies. A directory or glob
+one relative name, or declare the same function or class with different bodies: the Twig
+templates of a `prod` and a `dev` cache have the same class names. The path the program
+includes decides which one the name means for the rest of the run. A directory or glob
 contributes its PHP files (by `.php` name or a leading `<?php`); other files are skipped.
 The list only reads what is on disk when the program is built.
 
 The build fails when an entry is absolute, does not exist, matches no PHP file, is a file
 that is not PHP, or leaves the project directory. It also fails when two listed files with
-different contents declare the same class, interface, trait or enum name, naming both
-files and their entries: one binary holds one class of a name. A file that reads variables
+different contents declare the same interface, trait or enum name, or the same class name in
+a build with the interpreter, naming both files and their entries. A file that reads variables
 of its includer cannot be compiled this way and is left out. Without a list, or with an
 empty one, the build is unchanged.
 

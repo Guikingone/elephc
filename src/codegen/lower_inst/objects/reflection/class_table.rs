@@ -29,7 +29,7 @@ use crate::codegen::emit::Emitter;
 use crate::codegen::shared_state::SharedCodegenState;
 use crate::ir::{Function, Module};
 use crate::reflection_table::{flag, value, word, CLASS_ROW_WORDS, LOOKUP_SYMBOL, ROWS_LABEL, ROW_WORDS};
-use super::member_table::{collect_constant_members, collect_function_members, php_class_name, MemberTables};
+use super::member_table::{collect_constant_members, collect_function_members, php_class_name, row_class_key, MemberTables};
 
 /// The class-like reflectors whose constructors read the table.
 pub(super) fn is_table_reflector(class_name: &str) -> bool {
@@ -675,7 +675,7 @@ fn build_row(
             referenced.push(declaring.clone());
         }
     }
-    Ok(Some(TableRow { key: php_symbol_key(&visible).into_bytes(), words, referenced }))
+    Ok(Some(TableRow { key: row_class_key(ctx, &reflected).into_bytes(), words, referenced }))
 }
 
 /// Emits the reflection table, its name index and its lookup routine.

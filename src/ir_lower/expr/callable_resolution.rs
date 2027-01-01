@@ -1517,7 +1517,11 @@ pub(in crate::ir_lower) fn call_signature(
         return builtin_call_signature(name);
     }
     if let Some(sig) = ctx.functions.get(name) {
-        return Some(sig.clone());
+        let mut sig = sig.clone();
+        if !ctx.forwarded_arg_spans.is_empty() {
+            crate::ir_lower::function::box_untyped_params(name, &mut sig, &ctx.callable_param_sigs);
+        }
+        return Some(sig);
     }
     if let Some(sig) = ctx.extern_functions.get(name) {
         return Some(function_sig_from_extern_for_descriptor(sig));

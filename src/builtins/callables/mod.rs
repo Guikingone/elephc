@@ -62,6 +62,8 @@ pub mod property_exists;
 // applicator body. `clone()`'s own by-reference refusal has no PHP-visible spelling
 // to alias either.
 #[allow(non_snake_case)]
+pub mod __elephc_class_alias_target;
+#[allow(non_snake_case)]
 pub mod __elephc_clone_apply_one;
 #[allow(non_snake_case)]
 pub mod __elephc_clone_override_reference_guard;

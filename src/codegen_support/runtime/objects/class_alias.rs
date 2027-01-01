@@ -29,11 +29,13 @@ pub(crate) fn emit_class_alias(emitter: &mut Emitter) {
     match emitter.target.arch {
         Arch::AArch64 => {
             emit_resolve_aarch64(emitter);
+            emit_resolve_callable_aarch64(emitter);
             emit_register_aarch64(emitter);
             emit_release_aarch64(emitter);
         }
         Arch::X86_64 => {
             emit_resolve_x86_64(emitter);
+            emit_resolve_callable_x86_64(emitter);
             emit_register_x86_64(emitter);
             emit_release_x86_64(emitter);
         }
@@ -102,6 +104,50 @@ fn emit_resolve_aarch64(emitter: &mut Emitter) {
     emitter.instruction("add sp, sp, #80");                                     // release the frame
     emitter.label("__rt_car_ret");
     emitter.instruction("ret");                                                 // resolved name in x1/x2
+}
+
+/// `__rt_class_alias_resolve_callable`: x1/x2 = callable name in, x1/x2 out. `Alias::method` answers
+/// `Class::method`, built in concat scratch; any other name answers itself. Clobbers caller-saved
+/// registers.
+fn emit_resolve_callable_aarch64(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: class_alias resolve callable ---");
+    emitter.label_global("__rt_class_alias_resolve_callable");
+    emitter.instruction("mov x9, #0");                                          // offset of the separator being looked for
+    emitter.label("__rt_carc_scan");
+    emitter.instruction("add x10, x9, #2");                                     // a separator takes two bytes
+    emitter.instruction("cmp x10, x2");                                         // does one still fit in the name?
+    emitter.instruction("b.hi __rt_carc_ret");                                  // a plain function name has no class part
+    emitter.instruction("ldrb w11, [x1, x9]");                                  // byte at the offset
+    emitter.instruction("add x9, x9, #1");                                      // the next offset
+    emitter.instruction("cmp w11, #58");                                        // ASCII ':'
+    emitter.instruction("b.ne __rt_carc_scan");                                 // keep looking
+    emitter.instruction("ldrb w11, [x1, x9]");                                  // the byte after the colon
+    emitter.instruction("cmp w11, #58");                                        // ASCII ':'
+    emitter.instruction("b.ne __rt_carc_scan");                                 // a single colon separates nothing
+    emitter.instruction("sub x9, x9, #1");                                      // length of the class part
+    emitter.instruction("sub sp, sp, #48");                                     // frame: name, class length
+    emitter.instruction("stp x29, x30, [sp, #32]");                             // save frame pointer and return address
+    emitter.instruction("add x29, sp, #32");                                    // establish the helper frame
+    emitter.instruction("stp x1, x2, [sp]");                                    // keep the whole name
+    emitter.instruction("str x9, [sp, #16]");                                   // and the length of its class part
+    emitter.instruction("mov x2, x9");                                          // look the class part up alone
+    abi::emit_call_label(emitter, "__rt_class_alias_resolve");
+    emitter.instruction("ldp x3, x4, [sp]");                                    // the whole name again
+    emitter.instruction("cmp x1, x3");                                          // a name that is no alias answers its own pointer
+    emitter.instruction("b.eq __rt_carc_same");                                 // nothing to rewrite
+    emitter.instruction("ldr x9, [sp, #16]");                                   // length of the class part
+    emitter.instruction("add x3, x3, x9");                                      // `::method`, the rest of the name
+    emitter.instruction("sub x4, x4, x9");                                      // its length
+    abi::emit_call_label(emitter, "__rt_concat");
+    emitter.instruction("b __rt_carc_done");                                    // x1/x2 = the rewritten name
+    emitter.label("__rt_carc_same");
+    emitter.instruction("mov x2, x4");                                          // the whole length, over the class part's
+    emitter.label("__rt_carc_done");
+    emitter.instruction("ldp x29, x30, [sp, #32]");                             // restore frame pointer and return address
+    emitter.instruction("add sp, sp, #48");                                     // release the frame
+    emitter.label("__rt_carc_ret");
+    emitter.instruction("ret");                                                 // callable name in x1/x2
 }
 
 /// `__rt_class_alias_register`: x1/x2 = original, x3/x4 = alias; x0 = PHP bool.
@@ -225,6 +271,47 @@ fn emit_resolve_x86_64(emitter: &mut Emitter) {
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer
     emitter.label("__rt_car_ret_x86");
     emitter.instruction("ret");                                                 // resolved name in rax/rdx
+}
+
+/// `__rt_class_alias_resolve_callable`: rax/rdx = callable name in, rax/rdx out; see the ARM64 twin.
+fn emit_resolve_callable_x86_64(emitter: &mut Emitter) {
+    emitter.blank();
+    emitter.comment("--- runtime: class_alias resolve callable ---");
+    emitter.label_global("__rt_class_alias_resolve_callable");
+    emitter.instruction("xor r9d, r9d");                                        // offset of the separator being looked for
+    emitter.label("__rt_carc_scan_x86");
+    emitter.instruction("lea r10, [r9 + 2]");                                   // a separator takes two bytes
+    emitter.instruction("cmp r10, rdx");                                        // does one still fit in the name?
+    emitter.instruction("ja __rt_carc_ret_x86");                                // a plain function name has no class part
+    emitter.instruction("add r9, 1");                                           // the next offset
+    emitter.instruction("cmp BYTE PTR [rax + r9 - 1], 58");                     // ASCII ':' at the offset
+    emitter.instruction("jne __rt_carc_scan_x86");                              // keep looking
+    emitter.instruction("cmp BYTE PTR [rax + r9], 58");                         // ASCII ':' after it
+    emitter.instruction("jne __rt_carc_scan_x86");                              // a single colon separates nothing
+    emitter.instruction("sub r9, 1");                                           // length of the class part
+    emitter.instruction("push rbp");                                            // save the caller frame pointer
+    emitter.instruction("mov rbp, rsp");                                        // establish the helper frame
+    emitter.instruction("sub rsp, 32");                                         // name, class length
+    emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // keep the whole name
+    emitter.instruction("mov QWORD PTR [rbp - 16], rdx");                       // and its length
+    emitter.instruction("mov QWORD PTR [rbp - 24], r9");                        // and the length of its class part
+    emitter.instruction("mov rdx, r9");                                         // look the class part up alone
+    abi::emit_call_label(emitter, "__rt_class_alias_resolve");
+    emitter.instruction("cmp rax, QWORD PTR [rbp - 8]");                        // a name that is no alias answers its own pointer
+    emitter.instruction("je __rt_carc_same_x86");                               // nothing to rewrite
+    emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // the whole name
+    emitter.instruction("mov rsi, QWORD PTR [rbp - 16]");                       // its length
+    emitter.instruction("add rdi, QWORD PTR [rbp - 24]");                       // `::method`, the rest of the name
+    emitter.instruction("sub rsi, QWORD PTR [rbp - 24]");                       // its length
+    abi::emit_call_label(emitter, "__rt_concat");
+    emitter.instruction("jmp __rt_carc_done_x86");                              // rax/rdx = the rewritten name
+    emitter.label("__rt_carc_same_x86");
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                       // the whole length, over the class part's
+    emitter.label("__rt_carc_done_x86");
+    emitter.instruction("add rsp, 32");                                         // release the frame
+    emitter.instruction("pop rbp");                                             // restore the caller frame pointer
+    emitter.label("__rt_carc_ret_x86");
+    emitter.instruction("ret");                                                 // callable name in rax/rdx
 }
 
 /// `__rt_class_alias_register`: rdi/rsi = original, rdx/rcx = alias; rax = PHP bool.
@@ -358,4 +445,29 @@ fn emit_release_x86_64(emitter: &mut Emitter) {
     emitter.instruction("add rsp, 16");                                         // release the frame
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer
     emitter.instruction("ret");                                                 // done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codegen_support::platform::Target;
+
+    /// `Alias::method` has its class part resolved, then the rest of the name put back behind it, on
+    /// every target.
+    #[test]
+    fn a_callable_name_resolves_its_class_part() {
+        for name in ["macos-aarch64", "ios-arm64", "ios-sim-arm64", "linux-aarch64", "linux-x86_64"] {
+            let target = Target::parse(name).unwrap();
+            let mut emitter = Emitter::new(target);
+            match target.arch {
+                Arch::AArch64 => emit_resolve_callable_aarch64(&mut emitter),
+                Arch::X86_64 => emit_resolve_callable_x86_64(&mut emitter),
+            }
+            let assembly = emitter.output();
+            let separator = assembly.find("58").unwrap();
+            let resolve = assembly.find("__rt_class_alias_resolve\n").or_else(|| assembly.rfind("__rt_class_alias_resolve ")).unwrap();
+            let concat = assembly.find("__rt_concat").unwrap();
+            assert!(separator < resolve && resolve < concat, "{name}:\n{assembly}");
+        }
+    }
 }

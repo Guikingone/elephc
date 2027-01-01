@@ -114,6 +114,24 @@ impl Checker {
         Ok(true)
     }
 
+    /// Checks the hidden read of a nested append (`$u[2][3][] = $value`) whose parents do not exist
+    /// yet, which an ordinary read refuses: php creates them. Returns `false` for any other statement.
+    pub(crate) fn check_nested_append_read(
+        &mut self,
+        stmt: &Stmt,
+        env: &mut TypeEnv,
+    ) -> Result<bool, CompileError> {
+        let StmtKind::Assign { name, value } = &stmt.kind else { return Ok(false) };
+        if !name.starts_with(NESTED_APPEND_TEMP_PREFIX)
+            || !matches!(value.kind, ExprKind::ArrayAccess { .. })
+        {
+            return Ok(false);
+        }
+        self.infer_nested_write_parent_with_effects(value, env)?;
+        env.insert(name.clone(), PhpType::Mixed);
+        Ok(true)
+    }
+
     /// Binds every local this scope CREATES with an array element write to the empty indexed
     /// shape, before the body is checked.
     ///

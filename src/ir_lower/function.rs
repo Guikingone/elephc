@@ -1148,6 +1148,7 @@ pub(crate) fn lower_dynamic_constructor_thunk(
     fiber_return_sigs: &crate::fast_hash::FastMap<String, FunctionSig>,
     existing_thunks: &mut crate::fast_hash::FastSet<String>,
 ) {
+    let provided_args = dynamic_constructor_thunk_arity(constructor, provided_args);
     let function_name = dynamic_constructor_thunk_name(class_id, provided_args);
     // `existing_thunks` holds every thunk name the module already defines. Searching the
     // module's functions instead compared each name against every body of the program, for every
@@ -1184,10 +1185,6 @@ pub(crate) fn lower_dynamic_constructor_thunk(
         // than a non-collecting constructor declares calls it directly with the declared prefix
         // (`ConstructorCallTarget::declared_args` in codegen) while the IR releases the surplus.
         if provided_args >= constructor.params.len() {
-            return;
-        }
-        // The count-only argc is no argument a site can pass.
-        if crate::func_args::sig_carries_count_only_argc(constructor) && provided_args > regular {
             return;
         }
         // Every omitted parameter must have a default to splice. One without is a call PHP would
@@ -1603,6 +1600,17 @@ pub(crate) fn dynamic_constructor_thunk_owner<'a>(
         }
     }
     Some((owner_name, owner))
+}
+
+/// How many of `provided` site arguments the thunk of `constructor` takes: a constructor carrying
+/// only the count-only argc ignores surplus arguments, and the argc itself is no argument a site
+/// can fill, so its thunk never takes more than the declared parameters.
+pub(crate) fn dynamic_constructor_thunk_arity(constructor: &FunctionSig, provided: usize) -> usize {
+    if crate::func_args::sig_carries_count_only_argc(constructor) {
+        provided.min(crate::types::call_args::regular_param_count(constructor))
+    } else {
+        provided
+    }
 }
 
 /// The symbol a dynamic-new candidate calls when it has to pad the constructor with defaults.
@@ -3298,6 +3306,27 @@ fn body_can_rebind(body: &[Stmt], name: &str) -> bool {
         }
     });
     rebinds
+}
+
+/// Types every undeclared by-value parameter of `signature` as the boxed cell its body receives.
+///
+/// The checker records what the direct calls passed, or a guess when there is none. A call it never
+/// compared with the callee (a reflected one) would convert its argument to that type.
+pub(crate) fn box_untyped_params(
+    owner_name: &str,
+    signature: &mut FunctionSig,
+    callable_param_sigs: &crate::fast_hash::FastMap<(String, String), FunctionSig>,
+) {
+    for (index, (name, php_type)) in signature.params.iter_mut().enumerate() {
+        let untyped = !signature.declared_params.get(index).copied().unwrap_or(false)
+            && !signature.ref_params.get(index).copied().unwrap_or(false)
+            && signature.variadic.as_deref() != Some(name.as_str());
+        if untyped
+            && !preserve_untyped_eir_param_contract(owner_name, index, name, php_type, callable_param_sigs)
+        {
+            *php_type = PhpType::Mixed;
+        }
+    }
 }
 
 /// Returns an EIR ABI signature with boxed dynamic and object-reference parameters.

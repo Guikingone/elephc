@@ -201,6 +201,7 @@ fn emit_push_string_handler_triple(
 ) -> Result<()> {
     let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
     let (ptr_reg, len_reg) = (ptr_reg.to_string(), len_reg.to_string());
+    crate::codegen::lower_inst::callables::emit_strip_callable_name_separator(ctx, &ptr_reg, &len_reg);
     abi::emit_push_reg_pair(ctx.emitter, &ptr_reg, &len_reg);
     let call_reg = abi::nested_call_reg(ctx.emitter);
     let candidate_names = ctx.runtime_callable_candidates(callback);

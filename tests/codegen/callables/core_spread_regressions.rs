@@ -223,3 +223,22 @@ echo ':', userExtra(...$names);
 "#);
     assert_eq!(out, "DCAFS:SpreadArity");
 }
+
+/// A class name read from an array element stays owned by the array: the alias lookup of the
+/// run-time name must not release it.
+#[test]
+fn test_core_introspection_keeps_names_borrowed_from_arrays() {
+    let out = compile_and_run_with_heap_debug(r#"<?php
+class SpreadKept { public int $x = 4; public function m(): void {} }
+function nm(int $i): string { return 'Spread' . ($i ? 'Kept' : 'x'); }
+$names = [nm($argc)];
+$h = ['k' => nm($argc)];
+for ($i = 0; $i < 3; $i++) {
+    echo get_class_vars($names[0])['x'], get_class_vars($h['k'])['x'], get_class_vars(nm($argc))['x'];
+    echo implode(get_class_methods($names[0])), implode(get_class_methods($h['k'])), ':';
+    echo call_user_func_array('get_class_vars', $names)['x'], "\n";
+}
+"#);
+    assert_eq!(out.stdout, "444mm:4\n444mm:4\n444mm:4\n", "{}", out.stderr);
+    assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+}

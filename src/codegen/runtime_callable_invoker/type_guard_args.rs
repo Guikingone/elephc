@@ -29,6 +29,8 @@ pub(in crate::codegen) struct ParameterTypeGuard {
     verdict_record: String,
     /// Whether any php callable binds.
     callable: bool,
+    /// Whether the program links the interpreter, whose objects are callable only to it.
+    eval_bridge: bool,
     /// Whether an accepted value can be replaced by a converted one.
     converts: bool,
     /// The declared type.
@@ -120,11 +122,13 @@ fn declaration_converts(declared: &PhpType) -> bool {
 }
 
 /// Builds the guard of one declared parameter type, asking `helpers` for the pair of verdict
-/// helpers of the part they judge. `collector` marks the element type of a variadic parameter.
+/// helpers of the part they judge. `collector` marks the element type of a variadic parameter;
+/// `eval_bridge` tells that the program links the interpreter.
 pub(in crate::codegen) fn parameter_type_guard(
     data: &mut DataSection,
     declared: &PhpType,
     collector: bool,
+    eval_bridge: bool,
     helpers: impl FnOnce(&PhpType) -> (String, String),
 ) -> Option<ParameterTypeGuard> {
     // The scalar guard binds a plain scalar parameter; a collector has no guard of its own.
@@ -140,10 +144,31 @@ pub(in crate::codegen) fn parameter_type_guard(
         helpers: judged.as_ref().map(helpers),
         verdict_record: data.add_words(crate::codegen::lower_inst::verdict_only_refusal_record()),
         callable,
+        eval_bridge,
         converts,
         declared: declared.clone(),
         type_name: crate::types::diagnostic_names::php_property_type_name(declared),
     })
+}
+
+/// Branches to `accept` when the interpreter says the box on top of the stack is callable.
+///
+/// An object of a class `eval()` declared, and a closure it created, have no native callable
+/// shape: only the eval context that owns the object knows. The stack is balanced either way.
+fn emit_accept_eval_callable(emitter: &mut Emitter, accept: &str, other: &str) {
+    let result = abi::int_result_reg(emitter);
+    let first = abi::int_arg_reg_name(emitter.target, 0);
+    let second = abi::int_arg_reg_name(emitter.target, 1);
+    abi::emit_load_temporary_stack_slot(emitter, first, 0);
+    let owner = emitter.target.extern_symbol("__elephc_eval_callable_owner_context");
+    abi::emit_call_label(emitter, &owner);
+    abi::emit_branch_if_int_result_zero(emitter, other);
+    abi::emit_reg_move(emitter, first, result);
+    abi::emit_load_temporary_stack_slot(emitter, second, 0);
+    let judge = emitter.target.extern_symbol("__elephc_eval_is_callable");
+    abi::emit_call_label(emitter, &judge);
+    abi::emit_branch_if_int_result_nonzero(emitter, accept);
+    emitter.label(other);
 }
 
 /// Judges the borrowed box in the integer result register.
@@ -173,6 +198,9 @@ pub(super) fn emit_guard(
         abi::emit_load_temporary_stack_slot(emitter, result, 0);
         abi::emit_call_label(emitter, "__rt_is_callable_mixed");
         abi::emit_branch_if_int_result_nonzero(emitter, &accept);
+        if guard.eval_bridge {
+            emit_accept_eval_callable(emitter, &accept, &ctx.next_label("type_guard_not_eval"));
+        }
     }
     let names_declaration = ctx.decl_line != 0;
     if let Some((weak, strict)) = &guard.helpers {
@@ -233,4 +261,30 @@ pub(super) fn emit_guard(
     emitter.label(&done);
     abi::emit_release_temporary_stack(emitter, 16);
     guard.converts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codegen_support::platform::{Platform, Target};
+
+    /// The interpreter is asked about a value only once it owns it, and both answers leave the
+    /// box where the guard keeps it, on every architecture.
+    #[test]
+    fn eval_callables_are_judged_by_their_owner_context() {
+        for target in [
+            Target::new(Platform::MacOS, Arch::AArch64),
+            Target::new(Platform::Linux, Arch::AArch64),
+            Target::new(Platform::Linux, Arch::X86_64),
+        ] {
+            let mut emitter = Emitter::new(target);
+            emit_accept_eval_callable(&mut emitter, "accept", "other");
+            let asm = emitter.output();
+            let owner = asm.find(&target.extern_symbol("__elephc_eval_callable_owner_context")).unwrap();
+            let judge = asm.find(&target.extern_symbol("__elephc_eval_is_callable")).unwrap();
+            assert!(owner < asm.find("other").unwrap() && asm.find("other").unwrap() < judge, "{asm}");
+            assert!(judge < asm.find("accept").unwrap(), "{asm}");
+            assert!(!asm.contains("push") && !asm.contains("]!"), "{asm}");
+        }
+    }
 }

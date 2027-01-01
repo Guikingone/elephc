@@ -1946,6 +1946,7 @@ fn lower_runtime_string_descriptor_invoke(
     }
     let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
     ctx.load_string_value_to_regs(callable, ptr_reg, len_reg)?;
+    emit_resolve_callable_name_alias(ctx);
     abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
     emit_string_name_descriptor_cases_loop(ctx, inst, callable, arg_mixed, &cases, op_name)
 }
@@ -2912,13 +2913,31 @@ fn emit_runtime_static_lookup_table(
     let method_arg = abi::int_arg_reg_name(ctx.emitter.target, 3);
     let method_len_arg = abi::int_arg_reg_name(ctx.emitter.target, 4);
     let table_arg = abi::int_arg_reg_name(ctx.emitter.target, 5);
+    emit_load_resolved_class_string(ctx, class_arg, class_len_arg, class_ptr_offset, class_len_offset);
     abi::emit_load_int_immediate(ctx.emitter, kind_arg, 2);
-    abi::emit_load_temporary_stack_slot(ctx.emitter, class_arg, class_ptr_offset);
-    abi::emit_load_temporary_stack_slot(ctx.emitter, class_len_arg, class_len_offset);
     abi::emit_load_temporary_stack_slot(ctx.emitter, method_arg, method_ptr_offset);
     abi::emit_load_temporary_stack_slot(ctx.emitter, method_len_arg, method_len_offset);
     emit_composite_lookup_call(ctx, table_arg, table);
     Ok(())
+}
+
+/// Loads a saved class string into `ptr_arg`/`len_arg` as the class it names: a run-time
+/// `class_alias()` name selects the methods of the class it aliases. The saved slots keep the
+/// string as given. Every caller-saved register is clobbered.
+fn emit_load_resolved_class_string(
+    ctx: &mut FunctionContext<'_>,
+    ptr_arg: &str,
+    len_arg: &str,
+    ptr_offset: usize,
+    len_offset: usize,
+) {
+    let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, ptr_reg, ptr_offset);
+    abi::emit_load_temporary_stack_slot(ctx.emitter, len_reg, len_offset);
+    abi::emit_call_label(ctx.emitter, "__rt_class_alias_resolve");
+    // The argument pair never overlaps the result pair crosswise, so pointer first is safe.
+    abi::emit_reg_move(ctx.emitter, ptr_arg, ptr_reg);
+    abi::emit_reg_move(ctx.emitter, len_arg, len_reg);
 }
 
 /// Resolves an invokable receiver class through a compact composite table.
@@ -3235,6 +3254,23 @@ impl<'a> RuntimeCallableNameIndex<'a> {
         }
         let key = php_symbol_key(trimmed);
         names.contains(key.as_str())
+    }
+
+    /// The methods the set names on a class the module compiles under no such name. In a program
+    /// that registers `class_alias()` names while it runs, any class may answer to that name.
+    fn methods_of_aliased_names(&self, ctx: &FunctionContext<'_>) -> crate::fast_hash::FastSet<&'a str> {
+        let pairs = self.names.iter().flatten().filter_map(|name| name.split_once("::"));
+        let mut pairs = pairs.peekable();
+        if pairs.peek().is_none()
+            || !crate::codegen::frame::module_calls_runtime_fn(ctx.module, |id| {
+                *id == crate::ir::RuntimeFnId::ClassAlias
+            })
+        {
+            return Default::default();
+        }
+        let compiled: crate::fast_hash::FastSet<String> =
+            ctx.module.class_infos.keys().map(|class| php_symbol_key(class.trim_start_matches('\\'))).collect();
+        pairs.filter(|(class, _)| !compiled.contains(*class)).map(|(_, method)| method).collect()
     }
 }
 
@@ -3890,8 +3926,9 @@ fn emit_unlinked_declared_callable_builtin_error_from_mixed(
 }
 
 /// Drops one leading `\` from the callable name in `ptr_reg`/`len_reg`: a callable string is
-/// always fully qualified, so PHP resolves `"\\strtolower"` exactly like `"strtolower"`.
-fn emit_strip_callable_name_separator(ctx: &mut FunctionContext<'_>, ptr_reg: &str, len_reg: &str) {
+/// always fully qualified, so PHP resolves `"\\strtolower"` exactly like `"strtolower"`. The class of
+/// a `Class::method` string is resolved through the run-time aliases.
+pub(super) fn emit_strip_callable_name_separator(ctx: &mut FunctionContext<'_>, ptr_reg: &str, len_reg: &str) {
     let done = ctx.next_label("callable_name_unqualified");
     // -- skip the global namespace separator of a fully qualified callable name --
     match ctx.emitter.target.arch {
@@ -3913,6 +3950,17 @@ fn emit_strip_callable_name_separator(ctx: &mut FunctionContext<'_>, ptr_reg: &s
         }
     }
     ctx.emitter.label(&done);
+    emit_resolve_callable_name_alias(ctx);
+}
+
+/// Resolves the class of an `Alias::method` callable name in the string result registers, in a
+/// program that registers `class_alias()` names while it runs.
+fn emit_resolve_callable_name_alias(ctx: &mut FunctionContext<'_>) {
+    if crate::codegen::frame::module_calls_runtime_fn(ctx.module, |id| {
+        *id == crate::ir::RuntimeFnId::ClassAlias
+    }) {
+        abi::emit_call_label(ctx.emitter, "__rt_class_alias_resolve_callable");
+    }
 }
 
 /// Loads the static descriptor at `label` into the result register, or with an `origin`
@@ -5251,6 +5299,7 @@ fn build_runtime_static_method_descriptor_cases(
     STATIC_CASE_WALKS.with(|count| count.set(count.get() + 1));
     let mut methods = Vec::new();
     let reachable = RuntimeCallableNameIndex::new(candidate_names);
+    let aliased_methods = reachable.methods_of_aliased_names(ctx);
     let mut classes = ctx.module.class_infos.iter().collect::<Vec<_>>();
     classes.sort_by(|left, right| left.0.cmp(right.0));
     for (class_name, class_info) in classes {
@@ -5278,7 +5327,10 @@ fn build_runtime_static_method_descriptor_cases(
             let alias_reachable = owned_php_class_name(ctx, class_name).is_some_and(|visible| {
                 reachable.contains(&format!("{}::{}", visible, method_name))
             });
-            if !reachable.contains(&php_name) && !alias_reachable {
+            if !reachable.contains(&php_name)
+                && !alias_reachable
+                && !aliased_methods.contains(method_key.as_str())
+            {
                 continue;
             }
             let impl_class = method_info
@@ -7034,7 +7086,7 @@ fn emit_branch_if_static_class_string_mismatch(
     next_label: &str,
 ) {
     let matched_label = ctx.next_label("callable_array_class_match");
-    emit_stack_string_compare_branch(
+    emit_class_string_compare_branch(
         ctx,
         ptr_offset,
         len_offset,
@@ -7042,7 +7094,7 @@ fn emit_branch_if_static_class_string_mismatch(
         &matched_label,
     );
     let leading_slash = format!("\\{}", class_name);
-    emit_stack_string_compare_branch(
+    emit_class_string_compare_branch(
         ctx,
         ptr_offset,
         len_offset,
@@ -7051,6 +7103,26 @@ fn emit_branch_if_static_class_string_mismatch(
     );
     abi::emit_jump(ctx.emitter, next_label);
     ctx.emitter.label(&matched_label);
+}
+
+/// Compares the class a saved stack string names with `expected` and branches on equality.
+fn emit_class_string_compare_branch(
+    ctx: &mut FunctionContext<'_>,
+    ptr_offset: usize,
+    len_offset: usize,
+    expected: &[u8],
+    matched_label: &str,
+) {
+    let (expected_label, expected_len) = ctx.data.add_string(expected);
+    let regs = match ctx.emitter.target.arch {
+        Arch::AArch64 => ["x1", "x2", "x3", "x4"],
+        Arch::X86_64 => ["rdi", "rsi", "rdx", "rcx"],
+    };
+    emit_load_resolved_class_string(ctx, regs[0], regs[1], ptr_offset, len_offset);
+    abi::emit_symbol_address(ctx.emitter, regs[2], &expected_label);
+    abi::emit_load_int_immediate(ctx.emitter, regs[3], expected_len as i64);
+    abi::emit_call_label(ctx.emitter, "__rt_strcasecmp");
+    abi::emit_branch_if_int_result_zero(ctx.emitter, matched_label);
 }
 
 /// Compares a saved stack string with `expected` and branches on equality.

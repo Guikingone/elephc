@@ -644,6 +644,9 @@ pub enum RuntimeFnId {
     ElephcInternalWarning,
     /// Internal: displays one uncatchable fatal diagnostic and exits with status 255.
     ElephcCompileFatal,
+    /// Internal: the compiled class a class-name string names, through the run-time
+    /// `class_alias()` table. A name that is no alias answers itself.
+    ElephcClassAliasTarget,
     /// Reads a `long`-typed `CURLINFO_*` field from an easy handle's most recent transfer
     /// (`CURLINFO_HTTP_CODE` only, for `curl_getinfo()`).
     CurlEasyGetinfoLong,
@@ -2296,6 +2299,10 @@ impl RuntimeFnId {
             // Releasing a slot can run any destructor.
             RuntimeFnId::ElephcLazyOp => crate::ir::Effects::all()
                 .difference(crate::ir::Effects::BLOCKING_IO.union(crate::ir::Effects::NETWORK_IO)),
+            // The alias table is process state a `class_alias()` call or an include fills.
+            RuntimeFnId::ElephcClassAliasTarget => {
+                crate::ir::Effects::READS_GLOBAL.union(crate::ir::Effects::ALLOC_HEAP)
+            }
             RuntimeFnId::ElephcObjectIsEnum
             | RuntimeFnId::ElephcLazyKey
             | RuntimeFnId::ElephcObjectPropCount
@@ -3732,6 +3739,7 @@ impl RuntimeFnId {
             self,
             RuntimeFnId::JsonDecode
                 | RuntimeFnId::JsonEncodeStr
+                | RuntimeFnId::ElephcClassAliasTarget
                 | RuntimeFnId::ElephcNlLanginfo
                 | RuntimeFnId::ElephcSetlocaleQuery
                 | RuntimeFnId::ElephcSetlocaleSet
@@ -4978,6 +4986,7 @@ impl RuntimeFnId {
                 "__elephc_curl_multi_setopt_unsupported_warning"
             }
             RuntimeFnId::ElephcInternalWarning => "__elephc_internal_warning",
+            RuntimeFnId::ElephcClassAliasTarget => "__elephc_class_alias_target",
             RuntimeFnId::ElephcCompileFatal => "__elephc_compile_fatal",
             RuntimeFnId::CurlSetoptUnsupportedWarning => {
                 "__elephc_curl_setopt_unsupported_warning"

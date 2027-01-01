@@ -263,8 +263,8 @@ fn emit_dynamic_class_name_lookup(
     }
 
     let list = packed_name_list(&candidates);
-    if name == "class_exists" {
-        // A run-time class_alias() name exists as the class it aliases.
+    if !matches!(name, "interface_exists" | "trait_exists" | "enum_exists") {
+        // A run-time class_alias() name answers as the class it aliases.
         let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
         ctx.load_string_value_to_regs(value, ptr_reg, len_reg)?;
         abi::emit_call_label(ctx.emitter, "__rt_class_alias_resolve");

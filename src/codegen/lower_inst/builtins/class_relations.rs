@@ -84,6 +84,8 @@ fn lower_runtime_class_relation(
         }
     };
     materialize_runtime_relation_target_name(ctx, target, name)?;
+    // A run-time class_alias() name is related as the class it aliases.
+    abi::emit_call_label(ctx.emitter, "__rt_class_alias_resolve");
     match ctx.emitter.target.arch {
         Arch::AArch64 => {
             ctx.emitter.instruction("mov x0, x1");                              // class-like name pointer becomes lookup argument zero

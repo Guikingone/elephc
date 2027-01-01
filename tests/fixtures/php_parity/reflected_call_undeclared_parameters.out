@@ -1,0 +1,39 @@
+AB
+A2.5
+A/5
+2.5/x
+array(1) {
+  [0]=>
+  int(1)
+}
+array(2) {
+  [0]=>
+  int(1)
+  [1]=>
+  string(1) "a"
+}
+NULL
+float(1.5)
+A-B
+A-1
+string(1) "q"
+string(2) "zz"
+float(2.5)
+string(6) "direct"
+int(3)
+array(1) {
+  [0]=>
+  int(1)
+}
+array(2) {
+  [0]=>
+  int(1)
+  [1]=>
+  string(1) "a"
+}
+string(4) "text"
+string(1) "A"
+float(2.5)
+string(3) "cuf"
+string(3) "dyn"
+string(1) "A"

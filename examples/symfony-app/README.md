@@ -167,20 +167,21 @@ file-backed cache pools take that as a miss: a value holding objects and written
 a miss, also right after `save()`. It is computed again: correct, but slower, unless the pools
 already exist at build time under `[build] include`.
 
-For a console that answers both `dev` and `prod`, give the build both preloads on the command
-line, the `dev` one first and the `prod` one last. They replace the `opcache.preload` of
-`elephc.toml`, which holds a single one. Keep `var/cache/dev` out of `[build] include`: the two
-environments compile the same Twig templates to classes of the same name. Clear both caches
-before every build, because a stale container dump from another debug mode is compiled too.
+For a console that answers `dev` as well as `prod`, list both caches in `elephc.toml` and keep the
+`prod` preload. Each `--env` then runs the code of its own cache directory. Clear both caches before
+every build, because a stale container dump from another debug mode is compiled too, and warm up
+both debug modes of an environment you want to run with and without `--no-debug`.
+
+```toml
+[build]
+include = ["var/cache/prod", "var/cache/dev"]
+```
 
 ```sh
-APP_ENV=dev APP_DEBUG=0 php bin/console cache:clear
+APP_ENV=dev APP_DEBUG=1 php bin/console cache:clear
 APP_ENV=dev APP_DEBUG=0 php bin/console cache:warmup
 APP_ENV=prod APP_DEBUG=0 php bin/console cache:clear
-APP_ENV=prod APP_DEBUG=0 php bin/console cache:warmup
 APP_ENV=prod APP_DEBUG=0 elephc build --timings --php-version "$(php -r 'echo PHP_VERSION;')" \
-  --ini opcache.preload="$PWD/var/cache/dev/App_KernelDevContainer.preload.php" \
-  --ini opcache.preload="$PWD/var/cache/prod/App_KernelProdContainer.preload.php" \
   --output-dir build bin/console
 ```
 

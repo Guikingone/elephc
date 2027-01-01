@@ -383,7 +383,10 @@ pub(super) fn table_constructor(kind: TableConstructor) -> ClassMethod {
             "__elephc_refl_row",
             vec![e_call(
                 "strtolower",
-                vec![e_call("ltrim", vec![e_var("name"), e_str("\\")])],
+                vec![e_call(
+                    "__elephc_class_alias_target",
+                    vec![e_call("ltrim", vec![e_var("name"), e_str("\\")])],
+                )],
             )],
         ),
     ));

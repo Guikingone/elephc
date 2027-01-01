@@ -285,9 +285,18 @@ fn emit_static_method_name_or_magic_aarch64(emitter: &mut Emitter) {
     emitter.comment("--- runtime: is_callable_static_method_name ---");
     emitter.label_global("__rt_is_callable_static_method_name");
 
-    emitter.instruction("sub sp, sp, #48");                                     // reserve frame for the class string across the first lookup
+    emitter.instruction("sub sp, sp, #48");                                     // reserve frame for the class and method strings
     emitter.instruction("stp x29, x30, [sp, #32]");                             // save caller frame pointer and return address
     emitter.instruction("add x29, sp, #32");                                    // establish this helper's frame pointer
+    emitter.instruction("cbz x0, __rt_is_callable_static_method_name_resolved");// a null class string names no alias
+    emitter.instruction("stp x2, x3, [sp, #16]");                               // keep the method string across the alias lookup
+    emitter.instruction("mov x2, x1");                                          // class string length
+    emitter.instruction("mov x1, x0");                                          // class string pointer
+    abi::emit_call_label(emitter, "__rt_class_alias_resolve");
+    emitter.instruction("mov x0, x1");                                          // the class a class_alias() name stands for
+    emitter.instruction("mov x1, x2");                                          // its length
+    emitter.instruction("ldp x2, x3, [sp, #16]");                               // the method string again
+    emitter.label("__rt_is_callable_static_method_name_resolved");
     emitter.instruction("stp x0, x1, [sp, #0]");                                // keep the class string for the __callStatic() retry
     abi::emit_call_label(emitter, "__rt_is_callable_static_method_exact");      // does the class expose the named public static method?
     emitter.instruction("cbnz x0, __rt_is_callable_static_method_name_done");   // a real public static method is callable
@@ -970,7 +979,19 @@ fn emit_static_method_name_or_magic_x86_64(emitter: &mut Emitter) {
 
     emitter.instruction("push rbp");                                            // preserve caller frame pointer around the two lookups
     emitter.instruction("mov rbp, rsp");                                        // establish a stable frame base for the saved class string
-    emitter.instruction("sub rsp, 16");                                         // reserve an aligned pair of slots for the class string
+    emitter.instruction("sub rsp, 32");                                         // reserve slots for the class and method strings
+    emitter.instruction("test rdi, rdi");                                       // a null class string names no alias
+    emitter.instruction("je __rt_is_callable_static_method_name_resolved_x86_64");// look it up as it is
+    emitter.instruction("mov QWORD PTR [rbp - 24], rdx");                       // keep the method pointer across the alias lookup
+    emitter.instruction("mov QWORD PTR [rbp - 32], rcx");                       // and its length
+    emitter.instruction("mov rax, rdi");                                        // class string pointer
+    emitter.instruction("mov rdx, rsi");                                        // class string length
+    abi::emit_call_label(emitter, "__rt_class_alias_resolve");
+    emitter.instruction("mov rdi, rax");                                        // the class a class_alias() name stands for
+    emitter.instruction("mov rsi, rdx");                                        // its length
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 24]");                       // the method pointer again
+    emitter.instruction("mov rcx, QWORD PTR [rbp - 32]");                       // and its length
+    emitter.label("__rt_is_callable_static_method_name_resolved_x86_64");
     emitter.instruction("mov QWORD PTR [rbp - 8], rdi");                        // keep the class string pointer for the __callStatic() retry
     emitter.instruction("mov QWORD PTR [rbp - 16], rsi");                       // keep the class string length for the __callStatic() retry
     abi::emit_call_label(emitter, "__rt_is_callable_static_method_exact");      // does the class expose the named public static method?
@@ -982,7 +1003,7 @@ fn emit_static_method_name_or_magic_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov ecx, 12");                                         // method string length for "__callStatic"
     abi::emit_call_label(emitter, "__rt_is_callable_static_method_exact");      // a public __callStatic() makes every name callable
     emitter.label("__rt_is_callable_static_method_name_done_x86_64");
-    emitter.instruction("add rsp, 16");                                         // release the class string slots
+    emitter.instruction("add rsp, 32");                                         // release the string slots
     emitter.instruction("pop rbp");                                             // restore caller frame pointer
     emitter.instruction("ret");                                                 // return the boolean result in rax
 }

@@ -696,6 +696,21 @@ fn class_parent_rows(ctx: &FunctionContext<'_>) -> Vec<(String, String)> {
     rows
 }
 
+/// Lowers `ElephcClassAliasTarget`: the compiled class the string operand names, as a string of
+/// the caller's own. The alias table and the operand keep theirs.
+pub(crate) fn lower_class_alias_target(
+    ctx: &mut FunctionContext<'_>,
+    inst: &Instruction,
+) -> Result<()> {
+    super::ensure_arg_count(inst, "__elephc_class_alias_target", 1)?;
+    let name = expect_operand(inst, 0)?;
+    let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    ctx.load_string_value_to_regs(name, ptr_reg, len_reg)?;
+    abi::emit_call_label(ctx.emitter, "__rt_class_alias_resolve");
+    abi::emit_call_label(ctx.emitter, "__rt_str_persist");
+    store_if_result(ctx, inst)
+}
+
 /// Resolves a runtime class-name string against the no-interpreter AOT class metadata.
 fn emit_runtime_parent_class_name(
     ctx: &mut FunctionContext<'_>,
@@ -709,11 +724,16 @@ fn emit_runtime_parent_class_name(
     }
 
     let (names, parents): (Vec<_>, Vec<_>) = candidates.into_iter().unzip();
-    super::member_queries::emit_find_in_packed_name_list(
+    let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    ctx.load_string_value_to_regs(value, ptr_reg, len_reg)?;
+    // A run-time class_alias() name has the parent of the class it aliases.
+    abi::emit_call_label(ctx.emitter, "__rt_class_alias_resolve");
+    super::member_queries::emit_find_regs_in_packed_name_list(
         ctx,
-        value,
+        ptr_reg,
+        len_reg,
         &super::member_queries::packed_name_list(&names),
-    )?;
+    );
     let found_label = ctx.next_label("get_parent_class_dynamic_found");
     let done_label = ctx.next_label("get_parent_class_dynamic_done");
     emit_branch_if_name_list_index_found(ctx, &found_label);
@@ -1175,6 +1195,7 @@ fn emit_declared_names(ctx: &mut FunctionContext<'_>, builtin: &str, names: &[St
             .get(name.as_str())
             .filter(|info| info.owns_php_name && crate::parser::is_anonymous_class_name(name))
             .and_then(|info| info.php_name.clone())
+            .or_else(|| crate::class_file_variants::php_name(name).map(str::to_string))
             .unwrap_or_else(|| name.clone());
         let (label, length) = ctx.data.add_string(shown.as_bytes());
         words.extend([

@@ -123,6 +123,16 @@ pub(super) fn php_class_name(ctx: &FunctionContext<'_>, compiled: &str) -> Strin
     crate::types::visible_class_name(&ctx.module.class_infos, compiled).to_string()
 }
 
+/// The lowercase class name the rows of a compiled class and of its members are found by: the name
+/// its reflector carries, or the compiled name of a class that shares its PHP name with another
+/// file's, which the run-time alias table answers for that PHP name.
+pub(super) fn row_class_key(ctx: &FunctionContext<'_>, compiled: &str) -> String {
+    if crate::class_file_variants::php_name(compiled).is_some() {
+        return php_symbol_key(compiled.trim_start_matches('\\'));
+    }
+    php_symbol_key(&php_class_name(ctx, compiled))
+}
+
 /// Registers the constant and enum-case rows of one reflected class-like.
 pub(super) fn collect_constant_members(
     ctx: &mut FunctionContext<'_>,
@@ -130,8 +140,7 @@ pub(super) fn collect_constant_members(
     reflected: &str,
     metadata: &ReflectionOwnerMetadata,
 ) -> Result<()> {
-    // A member is found by the name its reflector carries.
-    let reflected_lowercase = php_symbol_key(&php_class_name(ctx, reflected));
+    let reflected_lowercase = row_class_key(ctx, reflected);
     for listed in &metadata.constant_reflection_members {
         let declaring = listed.declaring_class_name.clone().unwrap_or_else(|| reflected.to_string());
         let name = listed.name.clone();

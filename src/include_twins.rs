@@ -76,10 +76,21 @@ pub(crate) fn declarations(
     // A file that reads its location, or differs from the compiled one in its values, is answered
     // by the variant of its unit (`crate::include_templates`). Only files the application writes
     // again at run time get one: those a `[build] include` entry names.
+    // Files of the same bytes share one unit: its variant is built from the file the unit's own
+    // declarations come from, so a class it declares is the one the program holds.
+    let mut shared = crate::fast_hash::FastSet::default();
     let rewritten: Vec<crate::ir::IncludeUnit> = units
         .iter()
         .filter(|unit| listed.iter().any(|file| file.path == unit.canonical_path))
-        .cloned()
+        .filter(|unit| shared.insert(unit.function.as_str()))
+        .map(|unit| {
+            let owner = |candidate: &&crate::ir::IncludeUnit| {
+                candidate.function == unit.function
+                    && crate::opcache_preload_sources::unit_function_name(&candidate.canonical_path)
+                        == unit.function
+            };
+            units.iter().find(owner).unwrap_or(unit).clone()
+        })
         .collect();
     let written = crate::include_data_rules::written(program);
     let variants = crate::include_templates::variants(&rewritten, defines, &written);

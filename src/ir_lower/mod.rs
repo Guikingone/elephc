@@ -40,7 +40,9 @@ mod numeric_storage;
 pub(crate) mod gradual_coercions;
 /// The padding-thunk symbol codegen calls for a dynamic `new` that omits defaulted arguments.
 pub(crate) use clone_overrides::driver_function_name as clone_override_driver_function_name;
-pub(crate) use function::{dynamic_constructor_thunk_name, dynamic_constructor_thunk_owner};
+pub(crate) use function::{
+    dynamic_constructor_thunk_arity, dynamic_constructor_thunk_name, dynamic_constructor_thunk_owner,
+};
 pub(crate) use function::eval_native_default_helper_name;
 pub(crate) use function::is_reflection_default_helper;
 pub(crate) use function::{lower_array_merge_callable, lower_boxed_usort_callable, lower_direct_call_callable, lower_prepared_builtin_callable, lower_checked_builtin_callable};

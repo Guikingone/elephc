@@ -4978,18 +4978,245 @@ fn no_interpreter_include_list_compiles_two_cache_directories_as_php_runs_them()
     }
 }
 
-/// Two listed files declaring one class name with different contents stop the build, naming the
-/// class, both files and the entry that brought the second.
+/// Two listed files that share an interface name with different contents stop the build, naming the
+/// interface, both files and their entries: only classes get a compiled name per file.
 #[test]
-fn no_interpreter_include_list_reports_a_class_declared_with_two_contents() {
+fn no_interpreter_include_list_reports_an_interface_declared_with_two_contents() {
     let dir = listed_cache_fixture("list_clash", r#"["var/dev", "var/test/Template.php"]"#);
-    fs::write(dir.join("var/test/Template.php"), "<?php\nclass Template { public function render(): string { return 'other'; } }\n").unwrap();
+    for (env, constant) in [("dev", 1), ("test", 2)] {
+        fs::write(
+            dir.join("var").join(env).join("Template.php"),
+            format!("<?php\ninterface Shape {{ const N = {constant}; }}\nclass Template implements Shape {{ public function render(): string {{ return 'x'; }} }}\n"),
+        )
+        .unwrap();
+    }
     let refused = compile(&dir, &[]);
     assert!(!refused.status.success());
     let output = format!("{}{}", text(&refused.stdout), text(&refused.stderr));
-    for needle in ["class Template ", "var/dev/Template.php", "var/test/Template.php", "entry `var/test/Template.php`", "entry `var/dev`"] {
+    for needle in ["Shape is declared", "var/dev/Template.php", "var/test/Template.php", "entry `var/test/Template.php`", "entry `var/dev`", "only classes may share a name"] {
         assert!(output.contains(needle), "missing {needle:?} in:\n{output}");
     }
+}
+
+/// One cache directory's `Page` class: the same PHP names as its sibling, other contents. `test`
+/// differs from `dev` in an expression too, so the two files have no common shape.
+fn shared_class_file(env: &str) -> String {
+    let test = if env == "dev" { "$this instanceof Page" } else { "true" };
+    format!(
+        r#"<?php
+namespace N;
+abstract class Base{env} {{
+    public function __construct(protected string $env) {{}}
+    public function who(): string {{ return static::class . '|' . $this::class . '|' . get_class($this) . '|' . self::class; }}
+}}
+class Page extends Base{env} {{
+    const ENV = '{env}';
+    private static int $n = 0;
+    public $p{env} = 1;
+    public static function make(string $e): self {{ self::$n++; return new self($e); }}
+    public function render(): string {{ return __METHOD__ . ' ' . self::ENV . ' ' . Page::ENV . ' ' . Page::class . ' ' . $this->env . ' ' . self::$n . ({test} ? ' yes' : ' no'); }}
+    public function fail(int $a): void {{ throw new \LogicException('{env} ' . $a); }}
+}}
+class Page___1 extends Page {{ public function name(): string {{ return '{env}' . parent::ENV; }} }}
+"#
+    )
+}
+
+/// What a program sees of the shared class through every kind of run-time name.
+const SHARED_CLASS_PROBE: &str = r#"<?php
+$env = $argv[1];
+$c = 'N\Page';
+var_dump(class_exists($c, false), class_exists('N\Page', false));
+require_once __DIR__ . '/vendor/load.php';
+load(__DIR__ . '/var/' . $env . '/T.php');
+load(__DIR__ . '/var/' . $env . '/T.php');
+var_dump(class_exists($c, false), class_exists('N\Page', false), class_exists('\n\PAGE'), class_exists($c . '___1', false));
+var_dump(interface_exists($c), trait_exists($c), enum_exists($c));
+$o = new $c('E1');
+echo $o->render(), "\n", $o->who(), "\n", $c::make('E2')->render(), "\n";
+$k = $c . '___1';
+$q = new $k('E3');
+echo $q->name(), ' ', $q->who(), ' ', get_parent_class($q), "\n";
+var_dump($o instanceof $c, $q instanceof $c, is_a($q, $c), is_a($k, $c, true), is_subclass_of($q, 'N\Page'), $o);
+echo $c::ENV, ' ', constant($c . '::ENV'), ' ', defined($c . '::ENV') ? 'defined' : 'undefined', "\n";
+echo call_user_func([$c, 'make'], 'a')->render(), ($c . '::make')('b')->render(), call_user_func($c . '::make', 'c')->render(), "\n";
+var_dump(is_callable([$c, 'make']), is_callable($c . '::make'), is_callable($c . '::nope'));
+foreach (array_map($c . '::make', ['x', 'y']) as $made) { echo $made->render(), "\n"; }
+try { call_user_func($c . '::nope'); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+print_r(array_values(array_filter(get_declared_classes(), fn($n) => str_starts_with($n, 'N\\'))));
+$r = new ReflectionClass($c);
+echo $r->getName(), ' ', $r->getShortName(), ' ', basename(dirname($r->getFileName())), ' ', $r->newInstance('R')->render(), "\n";
+echo (new ReflectionMethod($c, 'render'))->invoke($o), ' ', (new ReflectionProperty($c, 'p' . $env))->getName(), "\n";
+var_dump(method_exists($c, 'render'), property_exists($c, 'pdev'), class_parents($q), get_class_methods($c), get_class_vars($c));
+echo serialize($o), "\n", unserialize(serialize($o))->render(), "\n";
+var_export($o);
+try { $o->fail(3); } catch (Exception $e) { echo str_replace(__DIR__, '', $e->getTraceAsString()), "\n"; }
+try { $o->nope(); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+"#;
+
+/// A project listing `var/dev` and `var/test`, whose `T.php` files declare the same classes.
+fn shared_class_fixture(prefix: &str, main: &str) -> PathBuf {
+    let dir = make_test_dir(prefix);
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"var/dev\", \"var/test\"]\n").unwrap();
+    for env in ["dev", "test"] {
+        fs::create_dir_all(dir.join("var").join(env)).unwrap();
+        fs::write(dir.join("var").join(env).join("T.php"), shared_class_file(env)).unwrap();
+    }
+    fs::create_dir_all(dir.join("vendor")).unwrap();
+    fs::write(dir.join("vendor/load.php"), "<?php\nfunction load(string $file): void { require_once $file; }\n").unwrap();
+    fs::write(dir.join("main.php"), main).unwrap();
+    dir
+}
+
+/// Asserts that `main` prints what php prints for each environment argument.
+fn assert_each_environment_matches_php(dir: &Path) {
+    for env in ["dev", "test"] {
+        let run = |program: &mut Command| {
+            let output = program.arg(env).current_dir(dir).output().expect("program must start");
+            text(&output.stdout)
+        };
+        let expected = run(Command::new("php")
+            .args(["-d", "display_errors=stderr", "-d", "log_errors=0"])
+            .arg(dir.join("main.php")));
+        assert!(expected.contains(&format!("{env}{env}")), "{expected}");
+        assert_eq!(run(&mut Command::new(dir.join("main"))), expected, "{env}");
+    }
+}
+
+/// Two listed files may declare one class name with different contents, as the Twig templates of a
+/// prod and a dev cache do: each run includes one of them and gets that file's class through every
+/// run-time name (`new`, `::`, `instanceof`, callables, Reflection, the introspection functions).
+#[test]
+fn no_interpreter_include_list_compiles_a_class_declared_with_two_contents() {
+    let dir = shared_class_fixture("list_shared_class", SHARED_CLASS_PROBE);
+    compile_ok(&dir, &["@never-link-interpreter"]);
+    assert_each_environment_matches_php(&dir);
+}
+
+/// The same when `opcache.preload` has already compiled one of the two files, and when a third
+/// listed file repeats the preloaded file's bytes.
+#[test]
+fn no_interpreter_include_list_shares_a_class_with_a_preloaded_file() {
+    for same in [false, true] {
+        let dir = shared_class_fixture("list_preloaded_class", SHARED_CLASS_PROBE);
+        if same {
+            // `test` runs dev's bytes: what it prints is dev's environment.
+            fs::copy(dir.join("var/dev/T.php"), dir.join("var/test/T.php")).unwrap();
+            fs::write(dir.join("main.php"), SHARED_CLASS_PROBE.replace("'p' . $env", "'pdev'")).unwrap();
+        }
+        fs::write(
+            dir.join("preload.php"),
+            "<?php\nif (in_array(PHP_SAPI, ['cli'], true)) { return; }\nrequire __DIR__ . '/var/test/T.php';\n",
+        )
+        .unwrap();
+        let toml = fs::read_to_string(dir.join("elephc.toml")).unwrap();
+        fs::write(
+            dir.join("elephc.toml"),
+            format!("{toml}[ini]\n\"opcache.enable_cli\" = true\n\"opcache.preload\" = \"preload.php\"\n"),
+        )
+        .unwrap();
+        compile_ok(&dir, &["@never-link-interpreter"]);
+        if same {
+            for env in ["dev", "test"] {
+                let run = |mut program: Command| text(&program.current_dir(&dir).output().unwrap().stdout);
+                let mut php = Command::new("php");
+                php.args(["-d", "display_errors=stderr", "-d", "log_errors=0"]).arg(dir.join("main.php")).arg(env);
+                let mut binary = Command::new(dir.join("main"));
+                binary.arg(env);
+                // Reflection names the file whose unit both share; php names the included one.
+                let neutral = |out: String| out.replace("N\\Page Page test ", "N\\Page Page dev ");
+                let expected = neutral(run(php));
+                assert!(expected.contains("devdev"), "{expected}");
+                assert_eq!(neutral(run(binary)), expected, "{env}");
+            }
+        } else {
+            assert_each_environment_matches_php(&dir);
+        }
+    }
+}
+
+/// The run-time names of a shared class release what they allocate.
+#[test]
+fn no_interpreter_include_list_shared_class_lookups_do_not_leak() {
+    let dir = shared_class_fixture(
+        "list_shared_class_leak",
+        r#"<?php
+require __DIR__ . '/vendor/load.php';
+load(__DIR__ . '/var/' . ($argc > 1 ? 'dev' : 'test') . '/T.php');
+$c = 'N\Page' . ($argc > 5 ? 'x' : '');
+for ($i = 0; $i < 3; $i++) {
+    $d = $c . ($i % 2 ? '' : '___1');
+    $o = new $d('e');
+    $n = count(get_class_methods($d)) + count(class_parents($d)) + count(get_class_vars($d));
+    echo $n, $o instanceof $c ? 'i' : '-', is_a($o, $d) ? 'a' : '-', $d::make('m')->render(), constant($d . '::ENV');
+    echo (new ReflectionClass($d))->getName(), (new ReflectionMethod($d, 'render'))->name, ($d . '::make')('s')->render();
+    echo implode(',', array_map(fn($p) => $p->render(), array_map($d . '::make', ['x']))), unserialize(serialize($o))->render(), "\n";
+}
+"#,
+    );
+    compile_ok(&dir, &["@never-link-interpreter", "--heap-debug"]);
+    let output = run(&dir);
+    assert_eq!(text(&output.stdout), php_stdout(&dir));
+    assert!(text(&output.stderr).contains("HEAP DEBUG: leak summary: clean"), "{}", text(&output.stderr));
+}
+
+/// A name `class_alias()` registers at run time answers in the same lookups: the class relations,
+/// the introspection functions, constants, callables of every spelling, and Reflection.
+#[test]
+fn no_interpreter_runtime_class_alias_answers_every_by_name_lookup() {
+    let source = r#"<?php
+class Ancestor { public $base = 1; }
+class Aa extends Ancestor {
+    const K = 'k';
+    public $own = 2;
+    public static function mk($x) { return static::class . $x; }
+    public static function desc($a, $b) { return $b <=> $a; }
+    public static function odd($x) { return $x % 2 == 1; }
+    public static function add($c, $x) { return $c + $x; }
+    public static function up($s, $p = 0) { return strtoupper($s); }
+    public function in() {}
+}
+$n = ($argc > 5 ? 'B' : 'A') . 'l';
+class_alias('Aa', $n);
+$o = new Aa;
+var_dump($o instanceof $n, is_a($o, $n), is_a($n, 'Ancestor', true), is_subclass_of($n, 'Ancestor'), get_parent_class($n));
+var_dump(method_exists($n, 'mk'), property_exists($n, 'own'), constant($n . '::K'), defined($n . '::K'), defined($n . '::Z'));
+echo implode(',', class_parents($n)), ' ', implode(',', get_class_methods($n)), ' ', implode(',', array_keys(get_class_vars($n))), "\n";
+echo ($n . '::mk')('1'), call_user_func($n . '::mk', 2), call_user_func([$n, 'mk'], 3), implode(',', array_map('\\' . $n . '::mk', [4, 5])), "\n";
+var_dump(is_callable($n . '::mk'), is_callable([$n, 'mk']), is_callable($n . '::no'), is_callable('Zz::mk'));
+$a = [3, 1, 2];
+usort($a, $n . '::desc');
+echo implode(',', $a), implode(',', array_filter($a, $n . '::odd')), array_reduce($a, $n . '::add', 0), "\n";
+ob_start($n . '::up');
+echo 'abc';
+ob_end_flush();
+foreach (['::no', '::in'] as $m) {
+    try { ($n . $m)(); } catch (Error $e) { echo "\n", $e->getMessage(); }
+    try { call_user_func($n . $m); } catch (Error $e) { echo "\n", $e->getMessage(); }
+}
+echo "\n", Closure::fromCallable($n . '::mk')('k'), (new ReflectionClass($n))->getName(), (new ReflectionMethod($n, 'mk'))->class;
+echo (new ReflectionProperty($n, 'own'))->class, (new ReflectionClassConstant($n, 'K'))->getValue(), "\n";
+"#;
+    let (stdout, heap, dir) = closed_run("cw_runtime_alias_lookups", source);
+    assert_eq!(stdout, php_stdout(&dir));
+    assert!(stdout.contains("Aa1Aa2Aa3Aa4,Aa5"), "{stdout}");
+    assert!(heap.contains("leak summary: clean"), "{heap}");
+}
+
+/// A closure mapped over a list the call first copies to a hash (objects, floats) releases that copy
+/// and its stack slot on every call, also when the closure is called without a descriptor.
+#[test]
+fn no_interpreter_array_map_closure_releases_its_normalized_source() {
+    let source = r#"<?php
+class P { public function __construct(protected string $e) {} public function r(): string { return $this->e; } }
+function total(array $list): int { $n = 0; for ($i = 0; $i < 200; $i++) { $n += count(array_map(fn($p) => $p->r(), $list)); } return $n; }
+$made = array_map(fn($x) => new P($x), ['a', 'b']);
+echo implode(',', array_map(fn($p) => $p->r(), $made)), count(array_map(fn($f) => $f * 2, [1.5, 2.5])), total($made), "\n";
+"#;
+    let (stdout, heap, dir) = closed_run("cw_array_map_normalized", source);
+    assert_eq!(stdout, php_stdout(&dir));
+    assert_eq!(stdout, "a,b2400\n");
+    assert!(heap.contains("leak summary: clean"), "{heap}");
 }
 
 /// An entry that names nothing usable, or a misspelled key, stops the build naming it.

@@ -1403,6 +1403,16 @@ fn test_php_parity_reflected_call_strict_types() {
     );
 }
 
+/// A reflected argument reaches an undeclared parameter unchanged, whatever type the direct calls
+/// gave it, or the checker guessed when there is no direct call.
+#[test]
+fn test_php_parity_reflected_call_undeclared_parameters() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/reflected_call_undeclared_parameters.php"),
+        include_str!("../../fixtures/php_parity/reflected_call_undeclared_parameters.out"),
+    );
+}
+
 /// `file_put_contents()` with a value only the run decides joins an array, copies a stream and
 /// refuses an object that has no string form.
 #[test]

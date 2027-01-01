@@ -212,6 +212,8 @@ fn declared_class_names(program: &Program) -> Vec<String> {
     let mut names = Vec::new();
     crate::parser::ast::visit::walk_stmts(program, &mut |stmt| {
         if let StmtKind::ClassDecl { name, .. } | StmtKind::InterfaceDecl { name, .. } = &stmt.kind {
+            // A class sharing its name with another file's is known under the PHP name.
+            let name = crate::class_file_variants::php_name(name).unwrap_or(name);
             names.push(name.trim_start_matches('\\').to_ascii_lowercase());
         }
     });
@@ -368,7 +370,8 @@ fn helper(abstract_methods: &[String], classes: &[String], tables: &MethodTables
             e_ternary(
                 e_call("is_object", vec![e_var("first")]),
                 e_call("get_class", vec![e_var("first")]),
-                e_var("first"),
+                // php names the class a `class_alias()` name stands for.
+                e_call("__elephc_class_alias_target", vec![e_var("first")]),
             ),
         ),
         // Messages print an anonymous class's name up to its NUL; lookups need it whole.
@@ -379,6 +382,13 @@ fn helper(abstract_methods: &[String], classes: &[String], tables: &MethodTables
                 e_int(0),
                 e_call("strcspn", vec![e_var("class"), e_str("\0")]),
             ]),
+        ),
+        s_assign(
+            "shown",
+            e_index(
+                e_call("explode", vec![e_str(crate::class_file_variants::MARK), e_var("shown"), e_int(2)]),
+                e_int(0),
+            ),
         ),
     ];
     if !abstract_methods.is_empty() {

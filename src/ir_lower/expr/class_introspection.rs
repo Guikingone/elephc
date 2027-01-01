@@ -167,6 +167,7 @@ fn lower_class_methods_by_name(
     // One published owner for the name across the whole comparison chain (see
     // `lower_dynamic_class_introspection`).
     let name_temp = ctx.declare_hidden_temp(PhpType::Str);
+    let name = resolve_class_alias(ctx, name, expr.span);
     store_value_into_temp(ctx, &name_temp, PhpType::Str, name, expr.span);
     let name_slot = ctx.local_slots[&name_temp];
     register_owned_call_operand(ctx, name_slot, expr.span);
@@ -202,6 +203,25 @@ fn lower_class_methods_by_name(
     ctx.builder.position_at_end(merge);
     retire_owned_call_operand(ctx, name_slot, expr.span);
     take_owned_temp(ctx, &result_temp, expr.span)
+}
+
+/// Exchanges a class name for the class it aliases, so a run-time `class_alias()` name takes the
+/// arm of its class. The answer is a string of its own; a `name` this expression owns is released.
+fn resolve_class_alias(ctx: &mut LoweringContext<'_, '_>, name: LoweredValue, span: crate::span::Span) -> LoweredValue {
+    let target = crate::ir::RuntimeFnId::ElephcClassAliasTarget;
+    let resolved = ctx.emit_value(
+        Op::RuntimeCall,
+        vec![name.value],
+        Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::Function(target))),
+        PhpType::Str,
+        target.effects(),
+        Some(span),
+    );
+    // A name read from an array element only borrows the element's string.
+    if ctx.value_needs_release_after_retaining_store(name) {
+        crate::ir_lower::ownership::release_if_owned(ctx, name, Some(span));
+    }
+    resolved
 }
 
 /// Resolves an already lowered class name or object and dispatches its AOT metadata projection.
@@ -333,6 +353,7 @@ fn lower_dynamic_class_introspection(
     // by frame cleanup, which a same-frame catch never runs, so the record plus the explicit
     // retirement on each exit is what bounds the name's lifetime to this expression.
     let name_temp = ctx.declare_hidden_temp(PhpType::Str);
+    let name = resolve_class_alias(ctx, name, expr.span);
     store_value_into_temp(ctx, &name_temp, PhpType::Str, name, expr.span);
     let name_slot = ctx.local_slots[&name_temp];
     register_owned_call_operand(ctx, name_slot, expr.span);

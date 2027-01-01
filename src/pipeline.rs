@@ -1246,7 +1246,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     let ast = ahead.ahead_of(ast);
     let mut preload_compiled_whole = std::mem::take(&mut ahead.compiled_whole);
     let mut preload_include_units = std::mem::take(&mut ahead.include_units);
-    let preload_class_files = std::mem::take(&mut ahead.class_files);
+    let mut preload_class_files = std::mem::take(&mut ahead.class_files);
     timings.record_since("opcache-preload", phase_started);
     decl_trace("after opcache-preload", &ast);
 
@@ -1757,15 +1757,30 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             process::exit(1);
         }
     }
+    decl_trace("after literal-includes", &ast);
     // `[build] include`: the files the project lists are units, activated by the include that
     // names their path. Before the computed includes, so a site reaching them is answered.
-    let listed_class_files = match crate::build_include::units(&build_include, &defines, &preload_include_units) {
+    let (listed_class_files, file_variants) = match crate::build_include::units(&build_include, &defines, &preload_include_units, &preload_class_files) {
         Ok(listed) => {
+            // A preloaded class that shares its name with a listed file's follows the rename too.
+            if listed.variants.classes().any(|(_, name, _)| preload_class_files.contains_key(name)) {
+                ast = match listed.variants.rename(ast) {
+                    Ok(ast) => ast,
+                    Err(e) => {
+                        crate::progress::clear();
+                        errors::report(&e);
+                        process::exit(1);
+                    }
+                };
+                for (_, name, _) in listed.variants.classes() {
+                    preload_class_files.remove(name);
+                }
+            }
             let mut functions = listed.functions;
             crate::unit_declarations::drop_held_declarations(&ast, &mut functions);
             ast.splice(0..0, functions);
             preload_include_units.extend(listed.units);
-            listed.class_files
+            (listed.class_files, listed.variants)
         }
         Err(e) => {
             crate::progress::clear();
@@ -1773,6 +1788,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             process::exit(1);
         }
     };
+    decl_trace("after listed-includes", &ast);
     // An include of a computed path in the project's own code reaches a finite set of files, or
     // the build fails: every file the path can name is compiled as an include unit, so the include
     // resolves natively at run time. `--with-eval` runs any include in the interpreter instead.
@@ -1829,6 +1845,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
             }
         }
     }
+    decl_trace("after computed-includes", &ast);
     // A computed-path include of a template directory, which a unit cannot answer because the
     // template reads its caller's scope, runs the template as a closure bound to that scope
     // instead (`scoped_include_units`). Only a build without the interpreter needs it: elsewhere the interpreter
@@ -1851,8 +1868,16 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     }
     // A computed include can name a file written again elsewhere with the bytes of a compiled
     // unit: one function answers those by content (`include_twins`).
-    let (mut twins, include_templates) =
+    let (twins, include_templates) =
         crate::include_twins::declarations(&ast, &preload_include_units, &build_include, &defines);
+    let mut twins = match file_variants.rename(twins) {
+        Ok(twins) => twins,
+        Err(e) => {
+            crate::progress::clear();
+            errors::report(&e);
+            process::exit(1);
+        }
+    };
     // A variant is its unit's file parsed again, so the alias a `class_alias()` in it declares is
     // one the unit already brought.
     crate::unit_declarations::drop_held_declarations(&ast, &mut twins);
@@ -3449,13 +3474,18 @@ fn preloaded_declarations(
 // day on the wrong hypothesis. Every line is behind the env lookup, so an unset variable costs one
 // `std::env::var` per phase.
 
-/// Counts the `FunctionDecl`s for one normalized name anywhere in a program.
+/// Counts the function and class declarations of one normalized name anywhere in a program.
 fn decl_trace_count(body: &[crate::parser::ast::Stmt], key: &str) -> usize {
     use crate::parser::ast::StmtKind;
     let mut total = 0;
     for stmt in body {
         match &stmt.kind {
             StmtKind::FunctionDecl { name, .. } => {
+                if crate::names::php_symbol_key(name.trim_start_matches('\\')) == key {
+                    total += 1;
+                }
+            }
+            StmtKind::ClassDecl { name, .. } => {
                 if crate::names::php_symbol_key(name.trim_start_matches('\\')) == key {
                     total += 1;
                 }

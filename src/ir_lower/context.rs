@@ -3810,6 +3810,7 @@ impl<'m, 'f> LoweringContext<'m, 'f> {
     /// than its generated `class@anonymous#N` symbol; any other class keeps its name.
     pub(crate) fn php_class_label(&self, class: &str) -> String {
         let class = class.trim_start_matches('\\');
+        let class = crate::class_file_variants::php_name(class).unwrap_or(class);
         if !crate::parser::is_anonymous_class_name(class) {
             return class.to_string();
         }

@@ -240,6 +240,9 @@ impl Checker {
             // answer `false` / the default; only a probe context may do so.
             PhpType::Void | PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::False | PhpType::Resource(_)
                 if self.null_probe_depth > 0 => Ok(PhpType::Void),
+            // A nested write creates the containers it misses (`$a['x'][1]['y'][] = 5` over a list
+            // of integers), and php refuses a scalar parent when the write runs.
+            _ if for_write => Ok(PhpType::Mixed),
             // Code over a dependency that is not installed: its types are guesses (flex's
             // `Downloader` over Composer), and php decides when the read runs.
             _ if crate::no_interpreter::is_enabled() => Ok(PhpType::Mixed),

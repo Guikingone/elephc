@@ -41,10 +41,27 @@ pub(super) fn lower_class_like_activation(
     if !starts_inactive && kind == crate::parser::ast::ClassLikeKind::Class {
         crate::ir_lower::property_default_errors::emit_class_activation_deprecations(ctx, name, span);
     }
+    if let Some(php_name) = crate::class_file_variants::php_name(name).filter(|_| !starts_inactive) {
+        name_file_variant(ctx, name, php_name, span);
+    }
     if let Some(after) = early_skip {
         ctx.builder.terminate(Terminator::Br { target: after, args: Vec::new() });
         ctx.builder.position_at_end(after);
     }
+}
+
+/// Gives the class compiled as `compiled` its PHP name for the rest of the run: the by-name lookups
+/// resolve `php_name` through the run-time alias table from here on.
+fn name_file_variant(ctx: &mut LoweringContext<'_, '_>, compiled: &str, php_name: &str, span: Span) {
+    let names = [compiled, php_name].map(|name| {
+        let data = ctx.intern_string(name);
+        ctx.emit_value(Op::ConstStr, Vec::new(), Some(Immediate::Data(data)), PhpType::Str,
+            Op::ConstStr.default_effects(), Some(span)).value
+    });
+    let target = crate::ir::RuntimeFnId::ClassAlias;
+    ctx.emit_value(Op::RuntimeCall, names.to_vec(),
+        Some(Immediate::RuntimeCall(crate::ir::RuntimeCallTarget::Function(target))), PhpType::Bool,
+        target.effects(), Some(span));
 }
 
 /// Emits a no-op marker for declaration-only or frontend-only statements.

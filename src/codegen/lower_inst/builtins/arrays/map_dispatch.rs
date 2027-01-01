@@ -290,6 +290,7 @@ pub(super) fn lower_array_map_descriptor_callback(
         abi::emit_load_int_immediate(ctx.emitter, env_arg_reg, 0);
         emit_array_map_runtime_call(ctx, elem_ty, callback_elem_ty, 0, target)?;
         finish_array_map_result(ctx, inst, target, callback_elem_ty, result_elem_ty)?;
+        release_array_map_source_preserving_result(ctx, source);
         return store_if_result(ctx, inst);
     }
     if let Some(wrapper_label) =
@@ -303,6 +304,7 @@ pub(super) fn lower_array_map_descriptor_callback(
         abi::emit_load_int_immediate(ctx.emitter, env_arg_reg, 0);
         emit_array_map_runtime_call(ctx, elem_ty, callback_elem_ty, 0, target)?;
         finish_array_map_result(ctx, inst, target, callback_elem_ty, result_elem_ty)?;
+        release_array_map_source_preserving_result(ctx, source);
         return store_if_result(ctx, inst);
     }
     let wrapper_label =
@@ -673,6 +675,7 @@ where
     }
 
     let (ptr_reg, len_reg) = abi::string_result_regs(ctx.emitter);
+    crate::codegen::lower_inst::callables::emit_strip_callable_name_separator(ctx, ptr_reg, len_reg);
     abi::emit_push_reg_pair(ctx.emitter, ptr_reg, len_reg);
 
     let call_reg = abi::nested_call_reg(ctx.emitter);

@@ -30,10 +30,11 @@ mod targets;
 /// Numbers the temporaries the hoisting introduces.
 static HOIST_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// A fresh compiler-owned temporary name.
+/// A fresh compiler-owned temporary name. It may be read several times, so it must not carry the
+/// prefix of an eval's own one-read value (`ir_lower::scoped_writes::take_include_value`).
 fn next_temporary() -> String {
     crate::names::generated_local_name(&format!(
-        "__elephc_eval_hoist_{}",
+        "__elephc_hoist_{}",
         HOIST_COUNTER.fetch_add(1, Ordering::Relaxed)
     ))
 }

@@ -62,7 +62,13 @@ fn class_key_statements() -> Vec<Stmt> {
         ),
         s_assign(
             "lower",
-            e_call("strtolower", vec![e_call("ltrim", vec![e_var("shown"), e_str("\\")])]),
+            e_call(
+                "strtolower",
+                vec![e_call(
+                    "__elephc_class_alias_target",
+                    vec![e_call("ltrim", vec![e_var("shown"), e_str("\\")])],
+                )],
+            ),
         ),
     ]
 }

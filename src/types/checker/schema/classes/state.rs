@@ -211,7 +211,8 @@ impl ClassBuildState {
             written_name: None,
             is_internal,
             owns_php_name: anonymous_php_name.is_some(),
-            php_name: anonymous_php_name,
+            php_name: anonymous_php_name
+                .or_else(|| crate::class_file_variants::php_name(&class.name).map(str::to_string)),
             parent: class.extends.clone(),
             is_abstract: class.is_abstract,
             is_final: class.is_final,

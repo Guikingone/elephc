@@ -29,6 +29,8 @@ pub(super) fn lower_dynamic_member_exists(
 ) -> Result<()> {
     save_dynamic_member_name(ctx, member)?;
     materialize_dynamic_target_class_name(ctx, target, name)?;
+    // A run-time class_alias() name has the members of the class it aliases.
+    abi::emit_call_label(ctx.emitter, "__rt_class_alias_resolve");
     call_member_exists_registry(ctx, name);
     store_if_result(ctx, inst)
 }

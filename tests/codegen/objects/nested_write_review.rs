@@ -434,3 +434,27 @@ fclose($resource);
     ));
     assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
 }
+
+/// A nested append creates every container it misses, whatever the array already held, in a build
+/// with the interpreter too (its checker keeps the strict reads).
+#[test]
+fn test_nested_append_creates_missing_containers() {
+    let source = r#"<?php
+class O { public $n = []; public array $t = []; public static array $s = []; }
+function f() {
+    $a = []; $a[0][0][] = 3; $a[0][0][] = 4; $a['x'][1]['y'][] = 5;
+    $u[2][3][] = 1;
+    echo json_encode([$a, $u]), "\n";
+}
+f();
+$o = new O; $o->n[0][0][] = 3; $o->t[0][0][] = 3; $o->t['k'][0][] = 4;
+O::$s[0][0][] = 7;
+$b = [[1]]; $b[0][1][] = 2;
+echo json_encode([$o->n, $o->t, O::$s, $b]), "\n";
+"#;
+    let expected = "[{\"0\":[[3,4]],\"x\":{\"1\":{\"y\":[5]}}},{\"2\":{\"3\":[1]}}]\n\
+        [[[[3]]],{\"0\":[[3]],\"k\":[[4]]},[[[7]]],[[1,[2]]]]\n";
+    assert_eq!(compile_and_run(source), expected);
+    let _eval = with_eval();
+    assert_eq!(compile_and_run(source), expected);
+}

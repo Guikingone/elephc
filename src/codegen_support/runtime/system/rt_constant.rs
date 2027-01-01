@@ -122,6 +122,14 @@ fn emit_aarch64(emitter: &mut Emitter) {
     emitter.instruction("add x0, x0, #1");                                      // skip it: class names carry none
     emitter.instruction("sub x1, x1, #1");                                      // and shorten the class name
     emitter.label("__rt_constant_class_named");
+    // -- a run-time class_alias() name reads the constants of the class it aliases --
+    emitter.instruction("stp x2, x3, [sp, #24]");                               // keep the constant name; these slots are free until a miss
+    emitter.instruction("mov x2, x1");                                          // resolve takes the class-name length in x2
+    emitter.instruction("mov x1, x0");                                          // and its pointer in x1
+    emitter.instruction("bl __rt_class_alias_resolve");                         // x1/x2 = the compiled class name
+    emitter.instruction("mov x0, x1");                                          // getter argument zero: class-name pointer
+    emitter.instruction("mov x1, x2");                                          // getter argument one: class-name length
+    emitter.instruction("ldp x2, x3, [sp, #24]");                               // reload the constant name
     emitter.instruction("mov x4, xzr");                                         // no class scope: public constants only
     emitter.instruction("mov x5, xzr");                                         // empty scope name length
     let getter = emitter.target.extern_symbol(CLASS_CONSTANT_GETTER);
@@ -281,6 +289,16 @@ fn emit_x86_64(emitter: &mut Emitter) {
     emitter.instruction("add rdi, 1");                                          // skip it: class names carry none
     emitter.instruction("sub rsi, 1");                                          // and shorten the class name
     emitter.label("__rt_constant_class_named_x86");
+    // -- a run-time class_alias() name reads the constants of the class it aliases --
+    emitter.instruction("mov QWORD PTR [rbp - 32], rdx");                       // keep the constant name; these slots are free until a miss
+    emitter.instruction("mov QWORD PTR [rbp - 40], rcx");                       // keep the constant-name length
+    emitter.instruction("mov rax, rdi");                                        // resolve takes the class-name pointer in rax
+    emitter.instruction("mov rdx, rsi");                                        // and its length in rdx
+    emitter.instruction("call __rt_class_alias_resolve");                       // rax/rdx = the compiled class name
+    emitter.instruction("mov rdi, rax");                                        // getter argument zero: class-name pointer
+    emitter.instruction("mov rsi, rdx");                                        // getter argument one: class-name length
+    emitter.instruction("mov rdx, QWORD PTR [rbp - 32]");                       // reload the constant name
+    emitter.instruction("mov rcx, QWORD PTR [rbp - 40]");                       // reload the constant-name length
     emitter.instruction("xor r8, r8");                                          // no class scope: public constants only
     emitter.instruction("xor r9, r9");                                          // empty scope name length
     let getter = emitter.target.extern_symbol(CLASS_CONSTANT_GETTER);

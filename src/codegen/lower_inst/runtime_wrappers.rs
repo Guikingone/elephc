@@ -446,6 +446,8 @@ fn invoker_type_guards(
         return Vec::new();
     }
     let variadic = crate::types::signatures::variadic_param_index(sig);
+    let eval_bridge =
+        ctx.module.required_runtime_features.eval_bridge && !ctx.module.no_interpreter;
     let mut guards = Vec::with_capacity(sig.params.len());
     for (index, (_, declared)) in sig.params.iter().enumerate() {
         let judged = sig.declared_params.get(index).copied().unwrap_or(false)
@@ -463,7 +465,7 @@ fn invoker_type_guards(
         };
         let shared = &mut *ctx.shared;
         guards.push(if judged {
-            crate::codegen::runtime_callable_invoker::parameter_type_guard(ctx.data, declared, variadic == Some(index), |part| {
+            crate::codegen::runtime_callable_invoker::parameter_type_guard(ctx.data, declared, variadic == Some(index), eval_bridge, |part| {
                 super::declaration_verdict_helpers(shared, part)
             })
         } else {

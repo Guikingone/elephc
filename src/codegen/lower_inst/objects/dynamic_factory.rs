@@ -163,6 +163,8 @@ pub(super) fn dynamic_new_class_candidate(
         // this (class, argc) pair. `new $c(…)` cannot be padded by the checker — it does not know
         // which constructor it is — so without this every builtin with an optional parameter fell
         // to the generic allocation path and came back with no constructor run at all.
+        let arg_count = arg_count
+            .map(|arg_count| crate::ir_lower::dynamic_constructor_thunk_arity(constructor, arg_count));
         if let Some(arg_count) = arg_count {
             // A VARIADIC constructor needs the thunk at EVERY arity, its declared one included:
             // the site passes N separate arguments and the lowered callee takes the collector as

@@ -122,6 +122,9 @@ pub(super) fn lower(
         RuntimeFnId::ElephcCompileFatal => Some({
             crate::codegen::lower_inst::builtins::internal_warning::lower_elephc_compile_fatal(ctx, inst)
         }),
+        RuntimeFnId::ElephcClassAliasTarget => Some({
+            crate::codegen::lower_inst::builtins::types::lower_class_alias_target(ctx, inst)
+        }),
         RuntimeFnId::ElephcInternalWarning => Some({
             crate::codegen::lower_inst::builtins::internal_warning::lower_elephc_internal_warning(ctx, inst)
         }),
