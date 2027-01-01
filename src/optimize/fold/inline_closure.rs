@@ -14,11 +14,13 @@
 //! - When the parameter appears more than once in the body and the value is not a
 //!   trivial literal, the substitution is skipped to avoid duplicating side effects
 //!   or evaluating a non-trivial expression more than once.
+//! - A declared parameter or return type is a check and a conversion php performs when the call
+//!   runs, so only a literal already of the declared type is substituted.
 //! - The substitution walk is restricted to a safe subset of `ExprKind`s. Anything
 //!   we cannot reason about (calls, accesses, ternaries with closures, etc.) makes
 //!   the helper bail and falls back to the regular pipe lowering.
 
-use crate::parser::ast::{Expr, ExprKind, Stmt, StmtKind};
+use crate::parser::ast::{Expr, ExprKind, Stmt, StmtKind, TypeExpr};
 
 /// Attempts to inline a `value |> (fn($v) => body)` pipe into a direct expression.
 ///
@@ -29,23 +31,24 @@ use crate::parser::ast::{Expr, ExprKind, Stmt, StmtKind};
 /// non-static closure. Also skips inlining when the parameter is used multiple times
 /// and the value is non-trivial (avoids duplicating side effects or re-evaluating).
 pub(super) fn try_inline_closure_pipe(value: &Expr, callable: &Expr) -> Option<ExprKind> {
-    let (params, body, captures, variadic, is_static) = match &callable.kind {
+    let (params, body, captures, variadic, is_static, return_type) = match &callable.kind {
         ExprKind::Closure {
             params,
             body,
             captures,
             variadic,
             is_static,
+            return_type,
             ..
-        } => (params, body, captures, variadic, is_static),
+        } => (params, body, captures, variadic, is_static, return_type),
         _ => return None,
     };
 
     if !captures.is_empty() || variadic.is_some() || params.len() != 1 || *is_static {
         return None;
     }
-    let (param_name, _type, _default, by_ref) = &params[0];
-    if *by_ref {
+    let (param_name, param_type, _default, by_ref) = &params[0];
+    if *by_ref || !literal_has_type(value, param_type.as_ref()) {
         return None;
     }
 
@@ -69,14 +72,38 @@ pub(super) fn try_inline_closure_pipe(value: &Expr, callable: &Expr) -> Option<E
         if !value_is_pure(value) {
             return None;
         }
-        return Some(body_expr.kind.clone());
+        return returned_inline(body_expr.clone(), return_type.as_ref());
     }
     if uses > 1 && !value_is_trivial(value) {
         return None;
     }
 
     let substituted = substitute(body_expr, param_name, value)?;
-    Some(substituted.kind)
+    returned_inline(substituted, return_type.as_ref())
+}
+
+/// The inlined body of a closure, or `None` when its declared return type still has to check or
+/// convert the value: the folded body must be a literal of that type.
+fn returned_inline(body: Expr, return_type: Option<&TypeExpr>) -> Option<ExprKind> {
+    if return_type.is_none() {
+        return Some(body.kind);
+    }
+    let folded = super::expr::fold_expr(body);
+    literal_has_type(&folded, return_type).then_some(folded.kind)
+}
+
+/// Whether `value` binds to the declared type `declared` unchanged: no declaration at all,
+/// `mixed`, or a literal of exactly that scalar type.
+fn literal_has_type(value: &Expr, declared: Option<&TypeExpr>) -> bool {
+    match (declared, &value.kind) {
+        (None, _) => true,
+        (Some(TypeExpr::Named(name)), _) => name.as_str().eq_ignore_ascii_case("mixed"),
+        (Some(TypeExpr::Int), ExprKind::IntLiteral(_))
+        | (Some(TypeExpr::Float), ExprKind::FloatLiteral(_))
+        | (Some(TypeExpr::Str), ExprKind::StringLiteral(_))
+        | (Some(TypeExpr::Bool), ExprKind::BoolLiteral(_)) => true,
+        _ => false,
+    }
 }
 
 /// Returns true if the expression is a trivial literal or variable (no observable

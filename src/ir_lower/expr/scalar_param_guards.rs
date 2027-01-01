@@ -484,6 +484,29 @@ fn overrides_keep_scalar_param(
     })
 }
 
+/// Returns whether every implementation the method `description` names can select declares
+/// parameter `index` exactly as `sig` does, so a check against `sig` is exact for all of them.
+pub(super) fn overrides_keep_param_type(
+    ctx: &LoweringContext<'_, '_>,
+    description: &str,
+    sig: &FunctionSig,
+    index: usize,
+) -> bool {
+    let Some((declaring, method)) = description.rsplit_once("::") else {
+        return true;
+    };
+    let method_key = crate::names::php_symbol_key(method);
+    let same = |other: &FunctionSig| {
+        other.params.get(index).map(|(_, ty)| ty) == sig.params.get(index).map(|(_, ty)| ty)
+    };
+    crate::ir_lower::module_index::related_classes(ctx, declaring).iter().all(|class_name| {
+        ctx.classes.get(class_name.as_str()).is_none_or(|info| {
+            info.methods.get(&method_key).is_none_or(|other| same(other))
+                && info.static_methods.get(&method_key).is_none_or(|other| same(other))
+        })
+    })
+}
+
 /// Returns whether no class the call can see overrides the method `description` names
 /// (`Declaring::method`): every receiver binds its arguments through this very signature.
 pub(super) fn method_binds_exactly(ctx: &LoweringContext<'_, '_>, description: &str) -> bool {

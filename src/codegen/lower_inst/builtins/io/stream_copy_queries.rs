@@ -19,7 +19,7 @@ pub(crate) fn lower_stream_copy_to_stream(
     let dest = expect_operand(inst, 1)?;
     load_stream_fd_to_result(ctx, source, "stream_copy_to_stream")?;
     abi::emit_push_reg(ctx.emitter, abi::int_result_reg(ctx.emitter));
-    load_stream_fd_to_result(ctx, dest, "stream_copy_to_stream")?;
+    load_stream_fd_to_result(ctx, dest, super::resource_handles::STREAM_COPY_DESTINATION)?;
     emit_stream_copy_frame_enter(ctx);
     materialize_stream_copy_length(ctx, inst)?;
     if inst.operands.len() >= 4 {

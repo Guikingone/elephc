@@ -44,6 +44,7 @@ mod codegen {
     mod perf_regressions;
     mod review_lowering_m191;
     mod runtime_checked_refusals;
+    mod declared_parameter_refusals;
     mod inline_html;
     mod process_control;
     mod build_teardown;

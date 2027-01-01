@@ -37,6 +37,20 @@ use crate::types::{FunctionSig, PhpType, TypeEnv};
 use super::super::Checker;
 use super::super::inference::php_declared_type_spelling;
 
+/// Whether a declared parameter type is `Closure` or `?Closure`. A written `callable` is
+/// `DeclaredCallable`, so a declared `Callable` always stands for the class.
+fn declares_closure_type(declared: &PhpType) -> bool {
+    match declared {
+        PhpType::Callable => true,
+        PhpType::Union(members) => {
+            members.len() == 2
+                && members.contains(&PhpType::Callable)
+                && members.contains(&PhpType::Void)
+        }
+        _ => false,
+    }
+}
+
 impl Checker {
     /// Validates one declared parameter against an argument, allowing PHP's coercive
     /// parameter binding and callable-name strings before reporting a type mismatch.
@@ -566,9 +580,18 @@ impl Checker {
         if !by_ref && self.internal_callee_coerces_null(expected, actual, context) {
             return Ok(());
         }
+        // A parameter written `Closure` takes a Closure object only: any other value a program
+        // passes meets the run-time check, whose `TypeError` a `try` around the call may catch.
+        let closure_param = declares_closure_type(expected);
+        if !by_ref && closure_param && !actual.is_closure_object() && *actual != PhpType::Callable {
+            self.binding_type_error_sites.insert(arg.span);
+            self.record_binding_callee_declaration(context, arg);
+        }
         // Two classes with no subtype relation never bind, yet the checker would accept the pair
-        // and leave a run-time nominal guard whose message is not php's.
-        if matches!((expected, actual), (PhpType::Object(_), PhpType::Object(_)))
+        // and leave a run-time nominal guard whose message is not php's. Nor does a string, an
+        // array or an object that is no Closure, which the checker would turn into a descriptor.
+        if (closure_param
+            || matches!((expected, actual), (PhpType::Object(_), PhpType::Object(_))))
             && self.defer_definite_param_mismatch(expected, actual, arg, context, by_ref)
         {
             return Ok(());
@@ -614,6 +637,7 @@ impl Checker {
             other => Some(other),
         };
         !self.strict_types
+            && !self.strict_locals
             && !by_ref
             && !matches!(arg.kind, ExprKind::Spread(_))
             && context.contains(" variadic parameter $")
@@ -640,6 +664,7 @@ impl Checker {
         by_ref: bool,
     ) -> bool {
         if self.strict_types
+            || self.strict_locals
             || by_ref
             || self.binding_position == 0
             || self.internal_callback_binding
@@ -744,6 +769,46 @@ impl Checker {
         );
     }
 
+    /// Leaves a stream argument whose static type is no resource to the check the builtin makes
+    /// when it runs, which throws php's `TypeError`. Returns `false` when the refusal stays at
+    /// compile time: a value written in the call itself, which no run can change, a type without
+    /// a boxed form, and `--strict-locals`.
+    pub(crate) fn defer_stream_argument(&mut self, arg: &Expr, actual: &PhpType) -> bool {
+        let value = match &arg.kind {
+            ExprKind::NamedArg { value, .. } => value.as_ref(),
+            _ => arg,
+        };
+        let written = match &value.kind {
+            ExprKind::Negate(inner) => inner.as_ref(),
+            _ => value,
+        };
+        let literal = matches!(
+            written.kind,
+            ExprKind::IntLiteral(_) | ExprKind::FloatLiteral(_) | ExprKind::StringLiteral(_)
+                | ExprKind::BoolLiteral(_) | ExprKind::Null | ExprKind::ArrayLiteral(_)
+                | ExprKind::ArrayLiteralAssoc(_)
+        );
+        let boxable = matches!(
+            actual,
+            PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::False | PhpType::Str
+                | PhpType::Void | PhpType::Object(_) | PhpType::Array(_)
+                | PhpType::AssocArray { .. }
+        );
+        if self.strict_locals || literal || !boxable || !arg.span.identifies_a_node() {
+            return false;
+        }
+        crate::types::checker::record_throw_access_site(
+            &mut self.throw_access_sites,
+            self.current_loop_storage_scope.clone(),
+            arg.span,
+            crate::types::ThrowAccessInfo {
+                span: arg.span,
+                kind: crate::types::ThrowAccessKind::BoundAtRunTime,
+            },
+        );
+        true
+    }
+
     /// Drops a deferred mismatch recorded for `arg` by an earlier visit of the same call: the
     /// checker re-checks bodies as types settle, and only the last visit's verdict is true.
     pub(crate) fn forget_definite_param_mismatch(&mut self, arg: &Expr) {
@@ -789,6 +854,13 @@ impl Checker {
                 _ => false,
             }
         }
+        fn names_instantiation(ty: &PhpType) -> bool {
+            match ty {
+                PhpType::Object(name) => name.contains('<'),
+                PhpType::Union(members) => members.iter().any(names_instantiation),
+                _ => false,
+            }
+        }
         fn boxable(ty: &PhpType) -> bool {
             match ty {
                 PhpType::Union(members) => members.iter().all(boxable),
@@ -799,6 +871,15 @@ impl Checker {
             }
         }
         if by_ref || !checked(expected) || !boxable(actual) {
+            return false;
+        }
+        // `--strict-locals` keeps every statically provable refusal at compile time. Generic
+        // instantiations are refused there in every mode: their variance is the checker's rule,
+        // and no run-time class test knows it.
+        if self.strict_locals
+            || names_instantiation(expected)
+            || (names_instantiation(actual) && matches!(expected, PhpType::Object(_)))
+        {
             return false;
         }
         // The engine hands its callback an element, not an argument the source wrote: the
@@ -856,7 +937,8 @@ impl Checker {
         // parameter (`f(int $a)` in an interface, `f(mixed $a)` in an implementer): a mismatch
         // against the declared signature is only definite when nothing can override it.
         let mut implementations = Vec::new();
-        if self.method_parameter_may_be_widened(&callee) {
+        let exact_constructor = self.exact_constructor && context.contains("Constructor '");
+        if !exact_constructor && self.method_parameter_may_be_widened(&callee) {
             match self.implementation_argument_errors(&callee, actual, arg) {
                 Some(found) if found.iter().any(|(_, message)| message.is_none()) => {
                     implementations = found;
@@ -868,6 +950,11 @@ impl Checker {
         }
         let callee = self.declaring_callee_label(callee);
         let internal_callee = self.callee_is_php_internal(&callee);
+        // The compiler's own declarations write `Closure` where php's internal function takes any
+        // `callable`, and convert the value themselves.
+        if internal_callee && declares_closure_type(expected) {
+            return false;
+        }
         let param_label = if param.is_empty() { String::new() } else { format!(" (${})", param) };
         let message = format!(
             "{}(): Argument #{}{} must be of type {}, {} given",
@@ -914,6 +1001,12 @@ impl Checker {
         let callee = callee.trim_start_matches('\\');
         if let Some((class_name, _)) = callee.split_once("::") {
             return self.classes.get(class_name).is_some_and(|info| info.is_internal);
+        }
+        // A builtin elephc lowers itself has no declaration at all.
+        if elephc_builtin_contract::lookup(callee).is_some_and(|contract| {
+            !contract.internal && contract.kind == elephc_builtin_contract::BuiltinKind::Function
+        }) {
+            return true;
         }
         self.internal_function_decls.contains(&crate::names::php_symbol_key(callee))
             // A surface the contract crate publishes only under a cargo feature (`curl_*`) has no
@@ -1317,6 +1410,50 @@ impl Checker {
                     }) =>
             {
                 Some(given)
+            }
+            // A class type, nullable or not, takes no scalar and no array.
+            PhpType::Union(members)
+                if !actual_is_object
+                    && !literal_null
+                    && members.iter().any(|member| *member == PhpType::Void)
+                    && members.iter().all(|member| match member {
+                        PhpType::Object(name) => !name.is_empty() && !name.contains('<'),
+                        member => *member == PhpType::Void,
+                    }) =>
+            {
+                Some(given)
+            }
+            // A union without an array-like, `callable` or `mixed` member never takes an array.
+            PhpType::Union(members)
+                if actual_is_array
+                    && !literal_null
+                    && members.iter().all(|member| {
+                        matches!(
+                            member,
+                            PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool
+                                | PhpType::False | PhpType::Void | PhpType::Callable
+                                | PhpType::Object(_)
+                        )
+                    }) =>
+            {
+                Some(given)
+            }
+            // `callable` takes a string, an array or an object; a number, a boolean or null is
+            // none of them. The literal `false` type takes no other value, whatever the mode.
+            PhpType::DeclaredCallable
+                if literal_null
+                    || matches!(
+                        actual,
+                        PhpType::Int | PhpType::Float | PhpType::Bool | PhpType::False
+                    ) =>
+            {
+                Some(given)
+            }
+            PhpType::False if given != "false" && !actual_is_object => Some(given),
+            declared if declares_closure_type(declared) => {
+                (!actual.is_closure_object()
+                    && !(literal_null && matches!(declared, PhpType::Union(_))))
+                    .then_some(given)
             }
             _ => None,
         }

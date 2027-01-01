@@ -19,7 +19,8 @@ use super::super::super::Checker;
 
 /// Validates that `arg` is a stream resource (or a type that accepts a stream resource).
 ///
-/// Emits a type error if the argument is not a compatible stream type. Widened to
+/// A value of another static type is left to the builtin's own run-time check unless the call
+/// writes it literally (`Checker::defer_stream_argument`). Widened to
 /// `pub(crate)` so `fstat`'s check hook in `src/builtins/io/fstat.rs` can call it;
 /// `streams.rs` continues to use it via `super::common::ensure_stream_resource`.
 pub(crate) fn ensure_stream_resource(
@@ -30,7 +31,9 @@ pub(crate) fn ensure_stream_resource(
 ) -> Result<(), CompileError> {
     let actual = checker.infer_type(arg, env)?;
     let expected = PhpType::stream_resource();
-    if stream_arg_accepts(checker, &expected, &actual) {
+    if stream_arg_accepts(checker, &expected, &actual)
+        || checker.defer_stream_argument(arg, &actual)
+    {
         Ok(())
     } else {
         Err(CompileError::new(

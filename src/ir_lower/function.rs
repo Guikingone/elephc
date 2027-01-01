@@ -2976,6 +2976,12 @@ fn add_closures(module: &mut Module, closures: Vec<Function>) {
         // A binding-error thunk is an ordinary named function called by name, labelled like the
         // callee it stands in for.
         if closure.name.starts_with(super::expr::BIND_ERROR_THUNK_PREFIX) {
+            // Every body that needs a shared check lowers its own copy; the module keeps one.
+            if closure.name.starts_with(super::expr::SHARED_THUNK_PREFIX)
+                && module.functions.iter().any(|function| function.name == closure.name)
+            {
+                continue;
+            }
             closure.flags.is_closure = false;
             closure.flags.is_synthetic = true;
             closure.lexical_class = None;

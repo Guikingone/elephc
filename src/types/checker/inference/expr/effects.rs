@@ -1128,6 +1128,7 @@ impl Checker {
                 }
             }
             self.apply_boxed_reference_outputs(expr.span, env);
+            self.apply_nullable_pair_outputs(expr.span, env);
             self.record_operation_exception_flow(expr, env);
         }
         result
@@ -1869,6 +1870,20 @@ impl Checker {
                             .unwrap_or(""),
                         declared_expected,
                     );
+                    if self.strict_locals
+                        && declared
+                        && !self.active_ref_params.contains(name)
+                        && callee_scope.is_some_and(|scope| {
+                            self.ref_param_is_declared_nullable_pair(
+                                scope, &signature.params[binding_index].0,
+                            )
+                        })
+                    {
+                        self.nullable_pair_outputs
+                            .entry((self.current_loop_storage_scope.clone(), span))
+                            .or_default()
+                            .insert(name.to_string(), declared_expected.clone());
+                    }
                     // …but ONLY for an argument the declaration would accept. Binding a rejected
                     // one to the widened `mixed` here hands `require_bound_param_arg_type` a
                     // gradual `actual` a moment later, and `mixed` satisfies every scalar — so

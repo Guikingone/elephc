@@ -90,8 +90,20 @@ pub(super) fn lower_closure_call(ctx: &mut LoweringContext<'_, '_>, var: &str, a
             }
         }
     }
-    let callable = ctx.load_local(var, Some(expr.span));
     let has_static_target = result_type.is_some();
+    // The callee is read like any variable: an undefined one warns and is null.
+    let callable = if has_static_target {
+        ctx.load_local(var, Some(expr.span))
+    } else {
+        crate::ir_lower::local_definedness::lower_variable_read(ctx, var, expr.span)
+    };
+    // A local every path unset (or set to null) holds null: php refuses the call before it
+    // evaluates an argument.
+    if ctx.builder.value_php_type(callable.value).codegen_repr() == PhpType::Void {
+        return crate::ir_lower::stmt::lower_throw_access_error_expr_as(
+            ctx, "Value of type null is not callable", expr.span, PhpType::Mixed,
+        );
+    }
     let callable = super::declared_callables::normalize_declared_callable(ctx, callable, expr.span);
     let result_type = result_type
         .or_else(|| {

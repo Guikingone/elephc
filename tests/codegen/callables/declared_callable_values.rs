@@ -6,12 +6,13 @@
 //! - `cargo test` through Rust's test harness.
 //!
 //! Key details:
-//! - Every expectation is the PHP 8.5 output of the same fixture. PHP appends
-//!   `, called in FILE on line N` to a userland binding `TypeError`; elephc's entry guards stop
-//!   at `given`, like its other parameter guards, so the fixtures print the message up to there.
+//! - Every expectation is the PHP 8.5 output of the same fixture. The
+//!   script path of `, called in FILE on line N` is replaced by `F`; by-reference and variadic
+//!   `callable` parameters are checked on entry to the callee, which does not name the call.
 //! - A declared `callable` is stored as a boxed value (`PhpType::DeclaredCallable`); only the
 //!   sites that invoke it (or hand it to a descriptor-typed slot) build a callable descriptor.
 
+use crate::codegen::declared_parameter_refusals::strip_script_paths;
 use crate::support::*;
 
 /// Verifies strings, arrays, invokable objects and closures keep their PHP type and value
@@ -516,12 +517,12 @@ echo maybe(null), " ", maybe("strlen"), "\n";
 "#,
     );
     assert_eq!(
-        out,
-        "apply(): Argument #1 ($f) must be of type callable, array given\n\
-         apply(): Argument #1 ($f) must be of type callable, array given\n\
-         apply(): Argument #1 ($f) must be of type callable, string given\n\
-         apply(): Argument #1 ($f) must be of type callable, int given\n\
-         apply(): Argument #1 ($f) must be of type callable, null given\n\
+        strip_script_paths(&out),
+        "apply(): Argument #1 ($f) must be of type callable, array given, called in F on line 6\n\
+         apply(): Argument #1 ($f) must be of type callable, array given, called in F on line 6\n\
+         apply(): Argument #1 ($f) must be of type callable, string given, called in F on line 6\n\
+         apply(): Argument #1 ($f) must be of type callable, int given, called in F on line 6\n\
+         apply(): Argument #1 ($f) must be of type callable, null given, called in F on line 4\n\
          null set\n"
     );
 }
@@ -663,9 +664,9 @@ echo "done\n";
 "#,
     );
     assert_eq!(
-        out,
+        strip_script_paths(&out),
         "A bad(): Return value must be of type callable, string returned\nB caught\nB2 caught\n\
-         C take(): Argument #1 ($c) must be of type callable, Box given\n\
+         C take(): Argument #1 ($c) must be of type callable, Box given, called in F on line 10\n\
          D Holder::take(): Argument #1 must be of type callable, Box given\ndone\n"
     );
 }
@@ -733,9 +734,9 @@ try { v("strlen", "strrev", z: $nope); } catch (TypeError $e) { echo $e->getMess
 "#,
     );
     assert_eq!(
-        out,
+        strip_script_paths(&out),
         "g(): Argument #1 must be of type callable, string given\n\
-         g3(): Argument #1 ($c) must be of type callable, string given\n\
+         g3(): Argument #1 ($c) must be of type callable, string given, called in F on line 7\n\
          body2\n\
          done\n\
          v(): Argument #1 must be of type callable, string given\n\

@@ -77,7 +77,10 @@ impl Checker {
                     }
                 }
             }
-            self.infer_new_object_type(&class_name, args, expr, env)?;
+            let outer_exact = std::mem::replace(&mut self.exact_constructor, false);
+            let constructed = self.infer_new_object_type(&class_name, args, expr, env);
+            self.exact_constructor = outer_exact;
+            constructed?;
         }
 
         Ok(())

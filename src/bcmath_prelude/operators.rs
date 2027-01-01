@@ -89,19 +89,42 @@ pub(super) fn add_adapters(mut number: ClassBuilder) -> ClassBuilder {
 /// Declares scalar coercion through an ordinary coercive int parameter, including PHP diagnostics.
 pub(super) fn declarations() -> Program {
     vec![
-        function("__elephc_bcnumber_float_fits").param("_bcfloat", TypeExpr::Float)
+        // Takes `mixed`, so a caller that asked `is_float()` first keeps a boxed operand.
+        function("__elephc_bcnumber_float_fits").param("_bcfloat", t_mixed())
             .returns(TypeExpr::Bool).returning(e_binop(
-                e_binop(e_var("_bcfloat"), BinOp::GtEq, e_neg(e_float(9223372036854775808.0))), BinOp::And,
-                e_binop(e_var("_bcfloat"), BinOp::Lt, e_float(9223372036854775808.0)),
+                global_call("is_float", vec![e_var("_bcfloat")]), BinOp::And,
+                e_binop(
+                    e_binop(e_var("_bcfloat"), BinOp::GtEq, e_neg(e_float(9223372036854775808.0))), BinOp::And,
+                    e_binop(e_var("_bcfloat"), BinOp::Lt, e_float(9223372036854775808.0)),
+                ),
             )).build(),
-        function("__elephc_bcnumber_parameter").param("_bcparameter", t_mixed()).returns(TypeExpr::Str)
+        // php refuses an array, a resource and an object that is neither a Number nor Stringable,
+        // deprecates null, and converts a float to int (deprecated when it loses precision).
+        function("__elephc_bcnumber_parameter").param("_bcparameter", t_mixed())
+            .param("_bcmethod", TypeExpr::Str).param("_bcposition", TypeExpr::Str)
+            .param("_bcexpected", TypeExpr::Str).returns(TypeExpr::Str)
             .body(vec![
+                s_if(e_binop(
+                    e_binop(global_call("is_array", vec![e_var("_bcparameter")]), BinOp::Or,
+                        global_call("is_resource", vec![e_var("_bcparameter")])), BinOp::Or,
+                    e_binop(global_call("is_object", vec![e_var("_bcparameter")]), BinOp::And,
+                        e_not(e_instance_of(e_var("_bcparameter"), "\\Stringable")))),
+                    vec![s_throw(e_new_fq("TypeError", vec![e_concat_all(vec![
+                        e_var("_bcmethod"), e_str(": Argument "), e_var("_bcposition"),
+                        e_str(" must be of type int, string, or BcMath\\Number, "),
+                        global_call("__elephc_bcnumber_type", vec![e_var("_bcparameter")]),
+                        e_str(" given"),
+                    ])]))], vec![], None),
+                s_if(global_call("is_null", vec![e_var("_bcparameter")]),
+                    vec![s_expr(global_call("__elephc_builtin_deprecated", vec![e_concat_all(vec![
+                        e_var("_bcmethod"), e_str(": Passing null to parameter "), e_var("_bcposition"),
+                        e_str(" of type "), e_var("_bcexpected"), e_str(" is deprecated"),
+                    ])]))], vec![], None),
                 s_if(e_binop(global_call("is_bool", vec![e_var("_bcparameter")]), BinOp::Or,
                     global_call("is_null", vec![e_var("_bcparameter")])),
                     vec![s_return(decimal(e_cast(CastType::Int, e_var("_bcparameter"))))], vec![], None),
-                s_if(e_binop(global_call("is_float", vec![e_var("_bcparameter")]), BinOp::And,
-                    global_call("__elephc_bcnumber_float_fits", vec![e_var("_bcparameter")])),
-                    vec![s_return(global_call("__elephc_bcnumber_operand", vec![e_var("_bcparameter")]))], vec![], None),
+                s_if(global_call("__elephc_bcnumber_float_fits", vec![e_var("_bcparameter")]),
+                    vec![s_return(global_call("__elephc_bcnumber_integer", vec![e_var("_bcparameter")]))], vec![], None),
                 s_return(decimal(e_var("_bcparameter"))),
             ]).build(),
         function("__elephc_bcnumber_type").param("_bctype", t_mixed()).returns(TypeExpr::Str)

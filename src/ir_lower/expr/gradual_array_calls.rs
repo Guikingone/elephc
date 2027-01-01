@@ -150,6 +150,35 @@ fn synthetic_call(name: &str, args: Vec<Expr>, expr: &Expr) -> Expr {
     call
 }
 
+/// Whether a `$flags` argument is not statically an integer, so php's `int` parameter converts or
+/// refuses it when the call runs.
+fn flags_need_binding(ctx: &LoweringContext<'_, '_>, flags: &Expr) -> bool {
+    merge_temps::materialized_expr_type_for_merge(ctx, flags).codegen_repr() != PhpType::Int
+}
+
+/// Evaluates `value` into a hidden local and returns the read of it.
+fn hold_in_temp(ctx: &mut LoweringContext<'_, '_>, value: &Expr) -> Expr {
+    let lowered = lower_expr(ctx, value);
+    let php_type = ctx.builder.value_php_type(lowered.value);
+    let temp = ctx.declare_synthetic_php_local(php_type.clone());
+    ctx.store_local(&temp, lowered, php_type, Some(value.span));
+    Expr::new(ExprKind::Variable(temp), value.span)
+}
+
+/// Binds the `$flags` argument of `function` to php's `int` parameter: a numeric string converts,
+/// anything else throws `function(): Argument #2 ($flags) must be of type int, ... given`.
+fn bound_flags(ctx: &mut LoweringContext<'_, '_>, function: &str, flags: &Expr) -> Expr {
+    if !flags_need_binding(ctx, flags) {
+        return flags.clone();
+    }
+    let lowered = lower_expr(ctx, flags);
+    let bound = array_builtin_args::coerce_unpacked_sort_flag(ctx, function, lowered.value, flags.span);
+    let temp = ctx.declare_hidden_temp(PhpType::Int);
+    let bound = lowered_value_from_id(ctx, bound);
+    store_value_into_temp(ctx, &temp, PhpType::Int, bound, flags.span);
+    Expr::new(ExprKind::Variable(temp), flags.span)
+}
+
 /// `sort($a, $flags)` and its three siblings.
 fn lower_flagged_sort(
     ctx: &mut LoweringContext<'_, '_>,
@@ -168,10 +197,11 @@ fn lower_flagged_sort(
     }
     let reverse = matches!(builtin, "rsort" | "arsort");
     let keeps_keys = matches!(builtin, "asort" | "arsort");
+    let flags = bound_flags(ctx, builtin, flags);
     require_helper(ctx, prelude::SORT_COMPARATOR_NAME, expr);
     let comparator = synthetic_call(
         prelude::SORT_COMPARATOR_NAME,
-        vec![(*flags).clone(), e_bool(reverse)],
+        vec![flags, e_bool(reverse)],
         expr,
     );
     let sort = synthetic_call(
@@ -206,7 +236,13 @@ fn lower_array_unique(
         let plain = [(*array).clone()];
         return Some(lower_function_call(ctx, &crate::names::Name::unqualified(name), &plain, expr));
     }
-    let helper_args = [(*array).clone(), (*flags).clone()];
+    // php evaluates the array before the flags, so it is held while they are bound.
+    let array = if flags_need_binding(ctx, flags) && !matches!(array.kind, ExprKind::Variable(_)) {
+        hold_in_temp(ctx, array)
+    } else {
+        (*array).clone()
+    };
+    let helper_args = [array, bound_flags(ctx, "array_unique", flags)];
     Some(call_helper(ctx, prelude::ARRAY_UNIQUE_NAME, &helper_args, expr))
 }
 

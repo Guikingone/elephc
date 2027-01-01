@@ -492,6 +492,18 @@ impl Checker {
             .insert(name.clone(), expected.clone());
     }
 
+    /// Types each local the call at `span` bound to a `?int &$x`-like parameter as declared: its
+    /// cell is boxed, but it holds nothing the declaration does not name, `null` included.
+    pub(crate) fn apply_nullable_pair_outputs(&mut self, span: Span, env: &mut TypeEnv) {
+        if self.nullable_pair_outputs.is_empty() {
+            return;
+        }
+        let key = (self.current_loop_storage_scope.clone(), span);
+        for (name, declared) in self.nullable_pair_outputs.remove(&key).into_iter().flatten() {
+            env.insert(name, declared);
+        }
+    }
+
     /// Applies one successful call's storage changes before checking subsequent expressions.
     pub(crate) fn apply_boxed_reference_outputs(&mut self, span: Span, env: &mut TypeEnv) {
         let key = (self.current_loop_storage_scope.clone(), span);

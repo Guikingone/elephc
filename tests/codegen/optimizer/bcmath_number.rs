@@ -106,5 +106,19 @@ try { $n + INF; } catch (\TypeError $e) { echo 'operator|'; }
 try { $n->add(INF); } catch (\ValueError $e) { echo 'method'; }"#)
         .output().expect("run opaque eval Number fixture");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "3|1|3.50|1|0|0|bool(true)\nswitch|operator|method");
+    // `php -n` output: a float operand of a `string|int` parameter converts with its deprecation.
+    let code = format!("{}(1) : eval()'d code", php.canonicalize().expect("fixture path").display());
+    let float = |value: &str| format!(
+        "\nDeprecated: Implicit conversion from float {value} to int loses precision in {code} on line 3\n"
+    );
+    let null = format!(
+        "\nDeprecated: BcMath\\Number::__construct(): Passing null to parameter #1 ($num) of type string|int is deprecated in {code} on line 4\n"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!(
+            "3|{}1|{}3.50|{}1|0|{null}0|bool(true)\nswitch|operator|method",
+            float("1.5"), float("1.5"), float("2.9"),
+        ),
+    );
 }

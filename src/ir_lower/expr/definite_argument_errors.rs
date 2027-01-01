@@ -309,22 +309,7 @@ pub(super) fn call_registered_binding_error_thunk(
     operands: &[crate::ir::ValueId],
 ) -> LoweredValue {
     let data = ctx.intern_function_name(name);
-    let operands = match ctx.binding_trace.clone() {
-        Some((all, failing)) if operands.len() == 1 => {
-            // Every other argument, boxed on this failure path only, in parameter order.
-            (0..all.len())
-                .map(|index| {
-                    if index == failing {
-                        return operands[0];
-                    }
-                    let lowered = lowered_value_from_id(ctx, all[index]);
-                    let boxed = ctx.box_value_as_mixed(lowered, PhpType::Mixed, Some(call_span));
-                    root_thunk_operand(ctx, boxed, call_span)
-                })
-                .collect::<Vec<_>>()
-        }
-        _ => operands.to_vec(),
-    };
+    let operands = binding_trace_operands(ctx, call_span, operands);
     ctx.emit_void(
         Op::Call,
         operands,
@@ -347,6 +332,31 @@ pub(super) fn call_registered_binding_error_thunk(
         )
         .expect("const_null produces a value");
     LoweredValue { value: placeholder, ir_type: void_type }
+}
+
+/// The operands a binding-error thunk is called with: the refused one alone, or every argument of
+/// the call in parameter order when the call published them for the trace.
+pub(super) fn binding_trace_operands(
+    ctx: &mut LoweringContext<'_, '_>,
+    call_span: Span,
+    operands: &[crate::ir::ValueId],
+) -> Vec<crate::ir::ValueId> {
+    match ctx.binding_trace.clone() {
+        Some((all, failing)) if operands.len() == 1 => {
+            // Every other argument, boxed on this failure path only, in parameter order.
+            (0..all.len())
+                .map(|index| {
+                    if index == failing {
+                        return operands[0];
+                    }
+                    let lowered = lowered_value_from_id(ctx, all[index]);
+                    let boxed = ctx.box_value_as_mixed(lowered, PhpType::Mixed, Some(call_span));
+                    root_thunk_operand(ctx, boxed, call_span)
+                })
+                .collect::<Vec<_>>()
+        }
+        _ => operands.to_vec(),
+    }
 }
 
 /// The per-implementation verdicts of a call whose argument only SOME implementations of the
@@ -417,21 +427,26 @@ pub(super) fn register_runtime_type_binding_thunk(
     tail: &str,
     decl: Span,
 ) -> String {
-    use crate::synthetic_class::{e_bool, e_call, e_concat_all, e_index, e_int, e_match, e_str, e_var};
+    use crate::synthetic_class::{e_concat_all, e_str};
     let failing = ctx.binding_trace.as_ref().map_or(0, |(_, failing)| *failing);
-    let argument = format!("arg{failing}");
-    // php names a refused boolean by its value (`true given`), every other type by its debug name.
-    let given = e_match(
-        e_var(&argument),
+    let given = refused_type_name(&format!("arg{failing}"));
+    let message = e_concat_all(vec![e_str(prefix), given, e_str(&format!(" given{tail}"))]);
+    register_binding_error_thunk(ctx, callee_label, message, decl, 1)
+}
+
+/// The type php names for the refused value held in the variable `argument`: a boolean by its
+/// value (`true given`), every other type by its debug name.
+pub(super) fn refused_type_name(argument: &str) -> Expr {
+    use crate::synthetic_class::{e_bool, e_call, e_index, e_int, e_match, e_str, e_var};
+    e_match(
+        e_var(argument),
         vec![
             (vec![e_bool(true)], e_str("true")),
             (vec![e_bool(false)], e_str("false")),
         ],
         Some(e_index(
-            e_call("explode", vec![e_str(" "), e_call("get_debug_type", vec![e_var(&argument)])]),
+            e_call("explode", vec![e_str(" "), e_call("get_debug_type", vec![e_var(argument)])]),
             e_int(0),
         )),
-    );
-    let message = e_concat_all(vec![e_str(prefix), given, e_str(&format!(" given{tail}"))]);
-    register_binding_error_thunk(ctx, callee_label, message, decl, 1)
+    )
 }

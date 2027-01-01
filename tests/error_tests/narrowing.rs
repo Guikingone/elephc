@@ -596,25 +596,16 @@ fn test_compound_guard_is_dropped_when_the_operand_can_write_the_place() {
     }
 }
 
-/// `unset` is a language construct whose signature has no by-reference parameter, yet it ends
-/// the binding of every place it names. elephc accepts it in expression position, so a later
-/// `||` operand can unset the guarded local: the guard is dropped for that local, including an
-/// element unset and a differently cased or qualified name, and kept for the other locals.
+/// `unset` is a statement in php's grammar, so a guard's later operand cannot unset the guarded
+/// local: every spelling of it is a parse error there.
 #[test]
-fn test_compound_guard_is_dropped_when_the_operand_unsets_the_local() {
-    for source in [
-        "<?php declare(strict_types=1); function g(?string $x): string { if ($x === null || unset($x)) { return ''; } return $x; }",
-        "<?php declare(strict_types=1); function g(?string $x): string { if ($x === null || \\UNSET($x)) { return ''; } return $x; }",
-        "<?php declare(strict_types=1); function g(?string $x, ?string $y): string { if ($x === null || $y === null || unset($y)) { return ''; } return $y; }",
-    ] {
-        expect_no_error(source);
+fn test_compound_guard_operand_cannot_unset_the_local() {
+    for operand in ["unset($x)", "UNSET($x)", "unset($x['k'])"] {
+        expect_error(
+            &format!("<?php function g(?string $x): string {{ if ($x === null || {operand}) {{ return ''; }} return $x; }}"),
+            "syntax error, unexpected token \"unset\"",
+        );
     }
-    expect_no_error(
-        "<?php declare(strict_types=1); function g(?array $x): array { if ($x === null || unset($x['k'])) { return []; } return $x; }",
-    );
-    expect_no_error(
-        "<?php declare(strict_types=1); function g(?string $x, ?string $y): string { if ($x === null || $y === null || unset($y)) { return ''; } return $x; }",
-    );
 }
 
 /// A callee named by a value can be `eval`: the compiler resolves a callable string, and `eval`

@@ -8,6 +8,33 @@
 //! - Preserves target-aware ABI handling, runtime calls, and result ownership.
 
 use super::*;
+use crate::codegen::lower_inst::{exceptions, runtime_class_messages};
+
+/// The function name `stream_copy_to_stream()` loads its destination under: its refusal names the
+/// second argument.
+pub(super) const STREAM_COPY_DESTINATION: &str = "stream_copy_to_stream:to";
+
+/// How php introduces the refusal of `function_name`'s resource argument, up to the type.
+fn refused_argument(function_name: &str) -> String {
+    let (function, position, parameter) = match function_name {
+        STREAM_COPY_DESTINATION => ("stream_copy_to_stream", 2, "to"),
+        "stream_copy_to_stream" => (function_name, 1, "from"),
+        "readdir" | "rewinddir" | "closedir" => (function_name, 1, "dir_handle"),
+        "pclose" => (function_name, 1, "handle"),
+        "get_resource_id" | "get_resource_type" => (function_name, 1, "resource"),
+        _ => (function_name, 1, "stream"),
+    };
+    format!("{function}(): Argument #{position} (${parameter}) must be ")
+}
+
+/// The resource type php names for `function_name`: the directory functions also take null, which
+/// means the last opened directory.
+fn expected_resource(function_name: &str) -> &'static str {
+    match function_name {
+        "readdir" | "rewinddir" | "closedir" => "of type resource or null",
+        _ => "of type resource",
+    }
+}
 
 /// Loads a resource or boxed resource handle into the target integer result register.
 ///
@@ -148,7 +175,7 @@ pub(super) fn emit_resource_release_sentinel(emitter: &mut crate::codegen::emit:
     }
 }
 
-/// Unboxes a Mixed stream resource or emits a fatal TypeError for non-resource values.
+/// Unboxes a Mixed stream resource or throws php's TypeError for non-resource values.
 ///
 /// A `proc_open()` process resource also carries the resource tag, with its high payload
 /// word set to [`PROCESS_RESOURCE_KIND`]; its payload is a bridge process id, never a
@@ -207,13 +234,9 @@ pub(super) fn emit_unbox_stream_or_type_error(
             ctx.emitter.instruction(&format!("jne {}", ok_label));              // any other resource kind is a stream
         }
     }
-    // -- report php-src's "must be an open stream resource" TypeError and exit --
-    let parameter = if function_name == "pclose" { "handle" } else { "stream" };
-    let message = format!(
-        "Fatal error: Uncaught TypeError: {function_name}(): Argument #1 (${parameter}) must be an open stream resource\n"
-    );
-    let (label, len) = ctx.data.add_string(message.as_bytes());
-    emit_stream_type_error_and_exit(ctx, &label, len);
+    // -- throw php-src's "must be an open stream resource" TypeError --
+    let message = format!("{}an open stream resource", refused_argument(function_name));
+    exceptions::emit_type_error(ctx, &message);
     ctx.emitter.label(&ok_label);
     emit_unboxed_payload_to_result(ctx);
 }
@@ -298,12 +321,13 @@ pub(super) fn emit_stream_type_error(ctx: &mut FunctionContext<'_>, function_nam
     emit_stream_type_error_case(ctx, function_name, "false", &false_label);
     emit_stream_type_error_case(ctx, function_name, "true", &true_label);
     emit_stream_type_error_case(ctx, function_name, "array", &array_label);
-    emit_stream_type_error_case(ctx, function_name, "object", &object_label);
+    ctx.emitter.label(&object_label);
+    emit_stream_object_type_error(ctx, function_name);
     emit_stream_type_error_case(ctx, function_name, "null", &null_label);
     emit_stream_type_error_case(ctx, function_name, "unknown", &unknown_label);
 }
 
-/// Emits one concrete stream TypeError branch and terminates the process.
+/// Emits one concrete stream TypeError branch, which throws.
 pub(super) fn emit_stream_type_error_case(
     ctx: &mut FunctionContext<'_>,
     function_name: &str,
@@ -312,14 +336,27 @@ pub(super) fn emit_stream_type_error_case(
 ) {
     ctx.emitter.label(case_label);
     let message = format!(
-        "Fatal error: Uncaught TypeError: {}(): Argument #1 ($stream) must be of type resource, {} given\n",
-        function_name, given_type
+        "{}{}, {} given",
+        refused_argument(function_name), expected_resource(function_name), given_type
     );
-    let (label, len) = ctx.data.add_string(message.as_bytes());
-    emit_stream_type_error_and_exit(ctx, &label, len);
+    exceptions::emit_type_error(ctx, &message);
 }
 
-/// Emits a fatal stream TypeError diagnostic and terminates with exit status 1.
-pub(super) fn emit_stream_type_error_and_exit(ctx: &mut FunctionContext<'_>, label: &str, len: usize) {
-    abi::emit_fatal_write_and_exit(ctx.emitter, label, len, 1);
+/// Throws the stream TypeError of an object argument, which php names by its class. The unboxed
+/// object pointer is in the payload register `__rt_mixed_unbox` leaves it in.
+fn emit_stream_object_type_error(ctx: &mut FunctionContext<'_>, function_name: &str) {
+    let payload = match ctx.emitter.target.arch {
+        Arch::AArch64 => "x1",
+        Arch::X86_64 => "rdi",
+    };
+    let receiver = abi::int_result_reg(ctx.emitter);
+    abi::emit_reg_move(ctx.emitter, receiver, payload);
+    runtime_class_messages::emit_runtime_class_name_to_string_result(ctx, receiver, "object");
+    runtime_class_messages::emit_concat_static_prefix(
+        ctx,
+        &format!("{}{}, ", refused_argument(function_name), expected_resource(function_name)),
+    );
+    runtime_class_messages::emit_concat_static_suffix(ctx, " given");
+    abi::emit_call_label(ctx.emitter, "__rt_str_persist");
+    exceptions::emit_type_error_from_string_result(ctx);
 }

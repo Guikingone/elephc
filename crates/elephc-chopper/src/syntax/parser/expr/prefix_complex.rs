@@ -913,11 +913,11 @@ pub(super) fn parse_function_call_or_callable(
             span,
         ))
     } else {
-        let construct = if validation_only() { language_construct(&name) } else { None };
-        if construct == Some("unset") {
-            // The statement dispatcher handles the standalone unset construct.
+        // The statement dispatcher handles the standalone unset construct, the only one php has.
+        if language_construct(&name) == Some("unset") {
             return Err(CompileError::new(span, "syntax error, unexpected token \"unset\""));
         }
+        let construct = if validation_only() { language_construct(&name) } else { None };
         let syntax = if construct.is_some() { ArgumentSyntax::Expression } else { ArgumentSyntax::Call };
         let args_start = *pos;
         let mut args = parse_args_in(tokens, pos, span, syntax)?;
@@ -1064,7 +1064,11 @@ fn validate_language_construct(
             .map_or(span, |(_, metadata)| metadata.span);
         return Err(CompileError::new(
             close,
-            "Language constructs require at least one argument",
+            if construct == "unset" && !validation_only() {
+                "unset() takes at least 1 argument"
+            } else {
+                "Language constructs require at least one argument"
+            },
         ));
     }
     let named_or_spread = args.iter().any(|arg| {

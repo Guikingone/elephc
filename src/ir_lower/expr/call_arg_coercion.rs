@@ -8,7 +8,7 @@
 //! - Preserves source-order evaluation, EIR typing, effects, and ownership contracts.
 
 use super::*;
-use crate::ir_lower::context::{DeferredObjectParamCheck, ReferencePropertyGuard};
+use crate::ir_lower::context::{DeferredObjectParamCheck, ParamCheckKind, ReferencePropertyGuard};
 
 /// Lowers positional/named/spread call arguments in source order.
 pub(super) fn lower_args(ctx: &mut LoweringContext<'_, '_>, args: &[Expr]) -> Vec<crate::ir::ValueId> {
@@ -1054,6 +1054,7 @@ pub(super) fn lower_tracked_callable_array_param(
 ) -> Option<LoweredValue> {
     if sig.ref_params.get(index).copied().unwrap_or(false)
         || sig.params.get(index)?.1.codegen_repr() != PhpType::Callable
+        || super::declared_param_guards::closure_param_is_exact(ctx, sig, index)
     {
         return None;
     }
@@ -1410,6 +1411,14 @@ fn coerce_scalar_arg_to_param_storage_at_call(
     } else {
         value
     };
+    if !by_reference {
+        let unproven = bound_at_run_time(ctx, arg);
+        if let Some(bound) = super::declared_param_guards::guard_declared_param(
+            ctx, sig, index, value, unproven, arg.span,
+        ) {
+            return bound;
+        }
+    }
     // A literal null at an internal method's non-nullable scalar parameter binds as the type's
     // zero after php's 8.1 deprecation, whatever the method (`new Exception(null)`).
     if !by_reference
@@ -2107,7 +2116,7 @@ fn guard_object_class_union_param(
 
 /// Whether the call being lowered is a method of a class php implements internally, whose
 /// argument errors carry no `, called in FILE on line N` clause.
-fn call_description_is_internal_method(ctx: &LoweringContext<'_, '_>) -> bool {
+pub(super) fn call_description_is_internal_method(ctx: &LoweringContext<'_, '_>) -> bool {
     let Some(callable) = ctx.call_description.as_deref() else {
         return false;
     };
@@ -3124,7 +3133,7 @@ fn precheck_nominal_object_param(
 /// Raises, from the callee's frame, php's binding `TypeError` for a class-typed parameter whose
 /// argument failed its run-time class probe (`f(): Argument #1 ($x) must be of type B, C given,
 /// called in F on line L`); the runtime type word names the value that was refused.
-fn throw_runtime_class_binding_error(
+pub(super) fn throw_runtime_class_binding_error(
     ctx: &mut LoweringContext<'_, '_>,
     value: LoweredValue,
     expected: &PhpType,
@@ -3141,7 +3150,7 @@ fn throw_runtime_class_binding_error(
         callable,
         index + 1,
         param_name,
-        crate::types::diagnostic_names::php_type_name(expected)
+        crate::types::diagnostic_names::php_property_type_name(expected)
     );
     let tail = ctx.called_in(arg.span, arg.span.line);
     // Boxing consumes the refused argument when the expression owned it.
@@ -3404,7 +3413,7 @@ fn object_param_error_parts(
 }
 
 /// The text of `object_param_error_parts`.
-fn param_error_text(
+pub(super) fn param_error_text(
     ctx: &LoweringContext<'_, '_>, sig: &FunctionSig, index: usize, declared: &PhpType, span: Span,
 ) -> (String, String) {
     let param_name = &sig.params[index].0;
@@ -3426,7 +3435,7 @@ fn param_error_text(
     let prefix = format!(
         "{callable}(): Argument #{} (${param_name}) must be of type {}, ",
         index + 1,
-        crate::types::diagnostic_names::php_type_name(declared),
+        crate::types::diagnostic_names::php_property_type_name(declared),
     );
     // PHP names the calling file and line only for a callee declared in PHP source; the
     // TypeError of an internal method (`Exception::__construct()`) ends at "given".
@@ -3512,7 +3521,7 @@ fn defer_reference_object_param_check(
         index,
         span: arg.span,
         reference_local: Some(name.clone()),
-        callable: false,
+        kind: ParamCheckKind::ClassLike,
     })
 }
 
@@ -3613,7 +3622,7 @@ pub(super) fn finish_deferred_object_param_checks(
 fn defer_object_param_check(
     ctx: &mut LoweringContext<'_, '_>, sig: &FunctionSig, index: usize, span: Span,
 ) -> bool {
-    let check = DeferredObjectParamCheck { index, span, reference_local: None, callable: false };
+    let check = DeferredObjectParamCheck { index, span, reference_local: None, kind: ParamCheckKind::ClassLike };
     defer_param_check(ctx, sig, check)
 }
 
@@ -3648,7 +3657,13 @@ pub(super) fn run_deferred_param_check(
     }
     let param_ty = sig.params[index].1.clone();
     let lowered = lowered_value_from_id(ctx, value);
-    if check.callable {
+    if check.kind == ParamCheckKind::Declared {
+        let bound = super::declared_param_guards::run_declared_param_check(
+            ctx, sig, index, lowered, check.span,
+        );
+        return root_evaluated_call_argument(ctx, bound, Span::dummy()).value;
+    }
+    if check.kind == ParamCheckKind::Callable {
         let (prefix, suffix) = param_error_text(ctx, sig, index, &param_ty, check.span);
         let first = ctx.builder.instruction_count();
         super::guard_declared_callable_value(ctx, lowered, &param_ty, prefix, &suffix, check.span);
@@ -3698,7 +3713,7 @@ pub(super) fn mark_scalar_param_check_deferred(ctx: &mut LoweringContext<'_, '_>
 
 /// Records `check` in the current call's frame. Returns false when no frame of the current
 /// call is open.
-fn defer_param_check(
+pub(super) fn defer_param_check(
     ctx: &mut LoweringContext<'_, '_>, sig: &FunctionSig, check: DeferredObjectParamCheck,
 ) -> bool {
     let index = check.index;
@@ -3736,7 +3751,7 @@ fn defer_callable_param_check(
     {
         return None;
     }
-    let check = DeferredObjectParamCheck { index, span, reference_local: None, callable: true };
+    let check = DeferredObjectParamCheck { index, span, reference_local: None, kind: ParamCheckKind::Callable };
     defer_param_check(ctx, sig, check).then(|| pin_evaluated_call_argument(ctx, value, span))
 }
 
@@ -3765,8 +3780,16 @@ pub(super) fn record_object_param_source(
         return pin_evaluated_call_argument(ctx, lowered, source.span).value;
     }
     let lowered = lowered_value_from_id(ctx, value);
-    defer_callable_param_check(ctx, sig, index, lowered, source.span)
-        .map_or(value, |deferred| deferred.value)
+    if let Some(deferred) = defer_callable_param_check(ctx, sig, index, lowered, source.span) {
+        return deferred.value;
+    }
+    // A positional argument meets this guard when it is coerced; a named one only reaches the
+    // reordered pass, which no longer knows the source and skips a parameter stored boxed.
+    let unproven = bound_at_run_time(ctx, source);
+    super::declared_param_guards::guard_declared_param(
+        ctx, sig, index, lowered, unproven, source.span,
+    )
+    .map_or(value, |bound| bound.value)
 }
 
 /// Returns the runtime class or array check a `mixed` or `object|null` argument needs at
@@ -4832,7 +4855,7 @@ pub(super) fn coerce_boxed_operands_to_params(
     let checked = |index: usize| prechecked.get(index).copied().unwrap_or(false);
     let object_checks = (0..limit)
         .filter(|index| boxed_slot_object_param(sig, *index) && !checked(*index))
-        .map(|index| DeferredObjectParamCheck { index, span, reference_local: None, callable: false })
+        .map(|index| DeferredObjectParamCheck { index, span, reference_local: None, kind: ParamCheckKind::ClassLike })
         .collect::<Vec<_>>();
     let mut operands =
         coerce_operands_to_params_with_checks(ctx, sig, operands, Some(sources), false, &object_checks);
@@ -4868,7 +4891,27 @@ pub(super) fn boxed_slot_object_param(sig: &FunctionSig, index: usize) -> bool {
 /// and `callable`) parameter checks its argument evaluation deferred
 /// (`DeferredObjectParamChecks`): the first invalid parameter in declaration order throws, as
 /// in PHP.
+///
+/// As in `coerce_scalar_arg_to_param_storage`, a warning a string conversion raises names the
+/// declaration of a user function.
 pub(super) fn coerce_operands_to_params_with_checks(
+    ctx: &mut LoweringContext<'_, '_>,
+    sig: &FunctionSig,
+    operands: Vec<crate::ir::ValueId>,
+    sources: Option<&[super::scalar_param_guards::GuardSource]>,
+    positional: bool,
+    object_checks: &[DeferredObjectParamCheck],
+) -> Vec<crate::ir::ValueId> {
+    let start = ctx.builder.instruction_count();
+    let operands = check_and_coerce_operands(ctx, sig, operands, sources, positional, object_checks);
+    if sig.decl_site.line != 0 {
+        ctx.builder.attribute_string_conversions_to_line(start, sig.decl_site.line);
+    }
+    operands
+}
+
+/// The checks and conversions behind [`coerce_operands_to_params_with_checks`].
+fn check_and_coerce_operands(
     ctx: &mut LoweringContext<'_, '_>,
     sig: &FunctionSig,
     mut operands: Vec<crate::ir::ValueId>,
@@ -4878,9 +4921,9 @@ pub(super) fn coerce_operands_to_params_with_checks(
 ) -> Vec<crate::ir::ValueId> {
     use super::scalar_param_guards::GuardSource;
     let object_check = |index: usize| object_checks.iter()
-        .find(|check| check.index == index && !check.callable).map(|check| check.span);
+        .find(|check| check.index == index && check.kind != ParamCheckKind::Callable).map(|check| check.span);
     let callable_check = |index: usize| object_checks.iter()
-        .find(|check| check.index == index && check.callable).map(|check| check.span);
+        .find(|check| check.index == index && check.kind == ParamCheckKind::Callable).map(|check| check.span);
     // A declared `callable` is checked on callee entry; the caller checks it here only to keep
     // parameter order with another parameter it checks itself.
     let regular_param_count = crate::types::call_args::regular_param_count(sig);
@@ -4895,7 +4938,7 @@ pub(super) fn coerce_operands_to_params_with_checks(
                 .map(|_| source)
         })
         .collect::<Vec<_>>();
-    let check_callables = object_checks.iter().any(|check| !check.callable)
+    let check_callables = object_checks.iter().any(|check| check.kind != ParamCheckKind::Callable)
         || needs_guard.iter().any(Option::is_some);
     let reference_check = |index: usize| object_checks.iter()
         .find(|check| check.index == index)
@@ -5045,16 +5088,16 @@ pub(super) fn coerce_operands_to_params_with_checks(
         operands[index] = guarded.value;
         let value = guarded.value;
         if let Some(check) = object_checks.iter().find(|check| check.index == index
-            && (!check.callable || check_callables))
+            && (check.kind != ParamCheckKind::Callable || check_callables))
         {
             // A refusal raised from the callee's frame lists every argument the call passed.
             let outer_trace = ctx.binding_trace.take();
-            if limit > 1 && !check.callable {
+            if limit > 1 && check.kind != ParamCheckKind::Callable {
                 ctx.binding_trace = Some((operands[..limit].to_vec(), index));
             }
             operands[index] = run_deferred_param_check(ctx, sig, check, value);
             ctx.binding_trace = outer_trace;
-            if !check.callable {
+            if check.kind != ParamCheckKind::Callable {
                 continue;
             }
         }

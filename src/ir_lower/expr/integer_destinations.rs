@@ -39,7 +39,16 @@ pub(super) fn lower_expr_for_parameter(
             _ => expr,
         };
         if let ExprKind::StringLiteral(name) = &source.kind {
-            if let Some(target) = crate::types::param_binding::callable_target_from_name(name) {
+            let target = crate::types::param_binding::callable_target_from_name(name);
+            // A name nothing declares has no descriptor: the value stays boxed, and the
+            // parameter's own check resolves or refuses it when the call runs.
+            if matches!(target, Some(crate::parser::ast::CallableTarget::Function(_)))
+                && resolve_static_string_callable(ctx, name).is_none()
+            {
+                let value = lower_expr(ctx, source);
+                return ctx.box_value_as_mixed(value, PhpType::Mixed, Some(source.span));
+            }
+            if let Some(target) = target {
                 return lower_callable_value(ctx, &target, source);
             }
         }

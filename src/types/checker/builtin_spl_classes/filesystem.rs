@@ -13,9 +13,11 @@
 use crate::fast_hash::FastMap as HashMap;
 
 use crate::parser::ast::{
-    BinOp, ClassConst, ClassMethod, ClassProperty, Expr, ExprKind, Stmt, TypeExpr, Visibility,
+    BinOp, CastType, ClassConst, ClassMethod, ClassProperty, Expr, ExprKind, Stmt, TypeExpr, Visibility,
 };
-use crate::synthetic_class::{e_binop, e_call, e_not, e_var, s_assign, s_if, s_return};
+use crate::synthetic_class::{
+    e_binop, e_call, e_not, e_suppress, e_ternary, e_var, s_assign, s_if, s_return, s_try,
+};
 use crate::types::traits::FlattenedClass;
 
 use super::common::*;
@@ -445,17 +447,7 @@ fn spl_file_info_methods() -> Vec<ClassMethod> {
                 param_default("context", mixed_type(), null_expr()),
             ],
             Some(named_type("SplFileObject")),
-            return_body(new_dynamic_object_expr(
-                property_access(this_expr(), "fileClass"),
-                "SplFileObject",
-                "SplFileObject",
-                vec![
-                    file_path_arg_expr(),
-                    var_expr("mode"),
-                    var_expr("useIncludePath"),
-                    var_expr("context"),
-                ],
-            )),
+            open_file_body(),
         ),
         method_with_body(
             "setFileClass",
@@ -618,7 +610,7 @@ fn directory_iterator_methods() -> Vec<ClassMethod> {
                 "DirectoryIterator::__construct",
                 1,
                 "directory",
-                directory_construct_body(var_expr("directory"), int_expr(0), false, false),
+                directory_construct_body("DirectoryIterator::__construct", var_expr("directory"), int_expr(0), false, false),
             ),
         ),
         method_with_body(
@@ -652,7 +644,7 @@ fn filesystem_iterator_methods() -> Vec<ClassMethod> {
                 "FilesystemIterator::__construct",
                 1,
                 "directory",
-                directory_construct_body(var_expr("directory"), var_expr("flags"), true, false),
+                directory_construct_body("FilesystemIterator::__construct", var_expr("directory"), var_expr("flags"), true, false),
             ),
         ),
         method_with_body("current", Vec::new(), Some(mixed_type()), filesystem_current_body()),
@@ -693,7 +685,7 @@ fn recursive_directory_iterator_methods() -> Vec<ClassMethod> {
                 "RecursiveDirectoryIterator::__construct",
                 1,
                 "directory",
-                directory_construct_body(var_expr("directory"), var_expr("flags"), true, false),
+                directory_construct_body("RecursiveDirectoryIterator::__construct", var_expr("directory"), var_expr("flags"), true, false),
             ),
         ),
         method_with_body(
@@ -951,13 +943,14 @@ fn spl_file_object_construct_body(path: Expr, mode: Expr) -> Vec<Stmt> {
 
 /// Builds SplFileObject initialization with separate logical and backing paths.
 fn spl_file_object_construct_body_with_backing(path: Expr, backing_path: Expr, mode: Expr) -> Vec<Stmt> {
-    let mut body = vec![
+    let mut body = open_file_or_throw_body(path.clone(), backing_path.clone(), mode);
+    body.extend(vec![
         property_assign_stmt(this_expr(), "path", string_copy_expr(path.clone())),
         property_assign_stmt(this_expr(), "backingPath", string_copy_expr(backing_path.clone())),
         property_assign_stmt(
             this_expr(),
             "stream",
-            function_call("fopen", vec![string_copy_expr(backing_path.clone()), mode]),
+            var_expr("opened"),
         ),
         property_assign_stmt(this_expr(), "fileClass", string_expr("SplFileObject")),
         property_assign_stmt(this_expr(), "infoClass", string_expr("SplFileInfo")),
@@ -967,8 +960,186 @@ fn spl_file_object_construct_body_with_backing(path: Expr, backing_path: Expr, m
         property_assign_stmt(this_expr(), "enclosure", string_expr("\"")),
         property_assign_stmt(this_expr(), "escape", string_expr("\\")),
         property_assign_stmt(this_expr(), "maxLineLen", int_expr(0)),
+    ]);
+    // A stream opened for writing only has no lines to read, and a file it cannot read warns.
+    body.push(if_stmt(
+        function_call("is_readable", vec![string_copy_expr(backing_path.clone())]),
+        file_object_load_lines_body(string_copy_expr(backing_path.clone())),
+        Some(vec![
+            property_assign_stmt(this_expr(), "lines", empty_array_expr()),
+            if_stmt(
+                names_a_stream_wrapper(backing_path.clone()),
+                file_object_load_lines_body(string_copy_expr(backing_path)),
+                None,
+            ),
+        ]),
+    ));
+    body
+}
+
+/// Whether a path names a stream wrapper (`php://memory`, `glob://...`), which no filesystem
+/// probe describes.
+fn names_a_stream_wrapper(path: Expr) -> Expr {
+    binary_expr(
+        function_call("strpos", vec![string_copy_expr(path), string_expr("://")]),
+        BinOp::StrictNotEq,
+        bool_expr(false),
+    )
+}
+
+/// Runs `call`, which answers false on failure, without its warning, and throws
+/// `exception("<method>(<path>): <reason>")` when it fails. The result stays in `$result`.
+///
+/// The reason is the text of the suppressed warning after its own `function(path): ` prefix. php
+/// raises the exception instead of a warning, so a failure leaves no last-error record behind
+/// when there was none before.
+fn call_or_throw_body(
+    result: &str,
+    call: Expr,
+    path: Expr,
+    method: &str,
+    exception: &str,
+    known_reason: Expr,
+) -> Vec<Stmt> {
+    let last_type = || function_call("__elephc_last_error_int", vec![int_expr(0)]);
+    let throw = |reason: Expr| {
+        throw_stmt(new_object_expr(exception, vec![binary_expr(
+            binary_expr(
+                binary_expr(string_expr(&format!("{method}(")), BinOp::Concat, string_copy_expr(path.clone())),
+                BinOp::Concat,
+                string_expr("): "),
+            ),
+            BinOp::Concat,
+            reason,
+        )]))
+    };
+    vec![
+        assign_stmt("reason", known_reason),
+        if_stmt(
+            binary_expr(var_expr("reason"), BinOp::StrictNotEq, string_expr("")),
+            vec![throw(var_expr("reason"))],
+            None,
+        ),
+        assign_stmt("earlier", last_type()),
+        assign_stmt(result, e_suppress(call)),
+        if_stmt(
+            binary_expr(var_expr(result), BinOp::StrictEq, bool_expr(false)),
+            vec![
+                assign_stmt("reason", function_call("__elephc_last_error_str", vec![int_expr(0)])),
+                assign_stmt("cut", function_call("strpos", vec![var_expr("reason"), string_expr("): ")])),
+                if_stmt(
+                    binary_expr(var_expr("cut"), BinOp::StrictNotEq, bool_expr(false)),
+                    vec![assign_stmt("reason", function_call("substr", vec![
+                        var_expr("reason"),
+                        binary_expr(cast_expr(CastType::Int, var_expr("cut")), BinOp::Add, int_expr(3)),
+                    ]))],
+                    None,
+                ),
+                if_stmt(
+                    binary_expr(var_expr("earlier"), BinOp::StrictEq, int_expr(0)),
+                    vec![expr_stmt(function_call("__elephc_last_error_int", vec![int_expr(2)]))],
+                    None,
+                ),
+                throw(var_expr("reason")),
+            ],
+            None,
+        ),
+    ]
+}
+
+/// `SplFileInfo::openFile()`: constructs the configured file class. php reports a file it cannot
+/// open under the method that was called, not under the constructor that ran.
+fn open_file_body() -> Vec<Stmt> {
+    const CONSTRUCTOR: &str = "SplFileObject::__construct(";
+    let message = || method_call(var_expr("failure"), "getMessage", Vec::new());
+    vec![s_try(
+        return_body(new_dynamic_object_expr(
+            property_access(this_expr(), "fileClass"),
+            "SplFileObject",
+            "SplFileObject",
+            vec![
+                file_path_arg_expr(),
+                var_expr("mode"),
+                var_expr("useIncludePath"),
+                var_expr("context"),
+            ],
+        )),
+        vec![(vec!["RuntimeException"], Some("failure"), vec![
+            if_stmt(
+                binary_expr(
+                    function_call("strpos", vec![message(), string_expr(CONSTRUCTOR)]),
+                    BinOp::StrictEq,
+                    int_expr(0),
+                ),
+                vec![throw_stmt(new_object_expr("RuntimeException", vec![binary_expr(
+                    string_expr("SplFileInfo::openFile("),
+                    BinOp::Concat,
+                    function_call("substr", vec![message(), int_expr(CONSTRUCTOR.len() as i64)]),
+                )]))],
+                None,
+            ),
+            throw_stmt(var_expr("failure")),
+        ])],
+        None,
+    )]
+}
+
+/// Opens the file of a SplFileObject into `$opened`, with the exceptions php raises: an empty
+/// path, a directory, and any failure to open the stream.
+fn open_file_or_throw_body(path: Expr, backing_path: Expr, mode: Expr) -> Vec<Stmt> {
+    let probe = |name: &str| function_call(name, vec![string_copy_expr(backing_path.clone())]);
+    let mode_letter = |letter: &str| binary_expr(
+        function_call("substr", vec![mode.clone(), int_expr(0), int_expr(1)]),
+        BinOp::StrictEq,
+        string_expr(letter),
+    );
+    // The two common failures are recognized without attempting the open, so no error handler
+    // sees a suppressed warning. A missing file in a directory that cannot be searched is not
+    // "missing" to php, so only a reachable parent proves it.
+    let missing = binary_expr(
+        binary_expr(mode_letter("r"), BinOp::And, not_expr(probe("file_exists"))),
+        BinOp::And,
+        function_call("is_executable", vec![function_call(
+            "dirname", vec![string_copy_expr(backing_path.clone())],
+        )]),
+    );
+    let exists = binary_expr(mode_letter("x"), BinOp::And, probe("file_exists"));
+    let known_reason = e_ternary(
+        names_a_stream_wrapper(backing_path.clone()),
+        string_expr(""),
+        e_ternary(
+            missing,
+            string_expr("Failed to open stream: No such file or directory"),
+            e_ternary(exists, string_expr("Failed to open stream: File exists"), string_expr("")),
+        ),
+    );
+    let mut body = vec![
+        if_stmt(
+            binary_expr(path.clone(), BinOp::StrictEq, string_expr("")),
+            vec![throw_stmt(new_object_expr("ValueError", vec![string_expr("Path must not be empty")]))],
+            None,
+        ),
+        if_stmt(
+            binary_expr(
+                not_expr(names_a_stream_wrapper(backing_path.clone())),
+                BinOp::And,
+                probe("is_dir"),
+            ),
+            vec![throw_stmt(new_object_expr(
+                "LogicException",
+                vec![string_expr("Cannot use SplFileObject with directories")],
+            ))],
+            None,
+        ),
     ];
-    body.extend(file_object_load_lines_body(string_copy_expr(backing_path)));
+    body.extend(call_or_throw_body(
+        "opened",
+        function_call("fopen", vec![string_copy_expr(backing_path.clone()), mode.clone()]),
+        path,
+        "SplFileObject::__construct",
+        "RuntimeException",
+        known_reason,
+    ));
     body
 }
 
@@ -1725,14 +1896,57 @@ fn spl_file_object_fputcsv_body() -> Vec<Stmt> {
     body
 }
 
-/// Builds a directory constructor body.
-fn directory_construct_body(directory: Expr, flags: Expr, filter_dots: bool, entries_are_paths: bool) -> Vec<Stmt> {
-    let mut body = vec![
+/// Builds the constructor body of a directory iterator: `method` names the constructor in the
+/// exceptions php raises for an empty path and for a directory it cannot open.
+fn directory_construct_body(
+    method: &str, directory: Expr, flags: Expr, filter_dots: bool, entries_are_paths: bool,
+) -> Vec<Stmt> {
+    let probe = |name: &str| function_call(name, vec![string_copy_expr(directory.clone())]);
+    let missing = binary_expr(
+        not_expr(probe("file_exists")),
+        BinOp::And,
+        function_call("is_executable", vec![function_call(
+            "dirname", vec![string_copy_expr(directory.clone())],
+        )]),
+    );
+    let known_reason = e_ternary(
+        names_a_stream_wrapper(directory.clone()),
+        string_expr(""),
+        e_ternary(
+            missing,
+            string_expr("Failed to open directory: No such file or directory"),
+            e_ternary(
+                probe("is_file"),
+                string_expr("Failed to open directory: Not a directory"),
+                e_ternary(
+                    binary_expr(probe("is_dir"), BinOp::And, not_expr(probe("is_readable"))),
+                    string_expr("Failed to open directory: Permission denied"),
+                    string_expr(""),
+                ),
+            ),
+        ),
+    );
+    let mut body = vec![if_stmt(
+        binary_expr(directory.clone(), BinOp::StrictEq, string_expr("")),
+        vec![throw_stmt(new_object_expr("ValueError", vec![string_expr(&format!(
+            "{method}(): Argument #1 ($directory) must not be empty"
+        ))]))],
+        None,
+    )];
+    body.extend(call_or_throw_body(
+        "listed",
+        directory_stream_order_call(directory.clone()),
+        directory.clone(),
+        method,
+        "UnexpectedValueException",
+        known_reason,
+    ));
+    body.extend(vec![
         property_assign_stmt(this_expr(), "directory", string_copy_expr(directory.clone())),
         property_assign_stmt(this_expr(), "fsFlags", flags.clone()),
         property_assign_stmt(this_expr(), "entriesArePathnames", bool_expr(entries_are_paths)),
-    ];
-    body.extend(directory_rebuild_entries_body(directory, flags, filter_dots));
+    ]);
+    body.extend(directory_rebuild_entries_body(var_expr("listed"), flags, filter_dots));
     body.extend(vec![
         property_assign_stmt(this_expr(), "position", int_expr(0)),
         expr_stmt(method_call(this_expr(), "__elephcRefreshPath", Vec::new())),
@@ -1747,13 +1961,13 @@ fn directory_stream_order_call(directory: Expr) -> Expr {
     function_call("scandir", vec![string_copy_expr(directory), int_expr(SCANDIR_SORT_NONE)])
 }
 
-/// Builds statements that populate the directory entry snapshot.
-fn directory_rebuild_entries_body(directory: Expr, flags: Expr, filter_dots: bool) -> Vec<Stmt> {
+/// Builds statements that populate the directory entry snapshot from the names in `listed`.
+fn directory_rebuild_entries_body(listed: Expr, flags: Expr, filter_dots: bool) -> Vec<Stmt> {
     if !filter_dots {
         return vec![
             property_assign_stmt(this_expr(), "entries", empty_array_expr()),
             foreach_stmt(
-                directory_stream_order_call(directory),
+                listed,
                 None,
                 "entry",
                 vec![property_array_push_stmt(this_expr(), "entries", var_expr("entry"))],
@@ -1763,7 +1977,7 @@ fn directory_rebuild_entries_body(directory: Expr, flags: Expr, filter_dots: boo
     vec![
         property_assign_stmt(this_expr(), "entries", empty_array_expr()),
         foreach_stmt(
-            directory_stream_order_call(directory),
+            listed,
             None,
             "entry",
             vec![if_stmt(
@@ -1877,7 +2091,8 @@ fn filesystem_set_flags_body() -> Vec<Stmt> {
         property_assign_stmt(this_expr(), "fsFlags", var_expr("flags")),
         property_assign_stmt(this_expr(), "entriesArePathnames", bool_expr(false)),
     ];
-    body.extend(directory_rebuild_entries_body(directory_path_expr(), var_expr("flags"), true));
+    body.extend(directory_rebuild_entries_body(
+        directory_stream_order_call(directory_path_expr()), var_expr("flags"), true));
     body.extend(vec![
         property_assign_stmt(this_expr(), "position", int_expr(0)),
         expr_stmt(method_call(this_expr(), "__elephcRefreshPath", Vec::new())),

@@ -938,6 +938,9 @@ pub(crate) struct Checker {
     /// unknown. Set by the call validators around each bind so a definite mismatch can name
     /// `Argument #N` when it is deferred to a run-time `TypeError`.
     pub(crate) binding_position: usize,
+    /// Whether the constructor arguments being bound belong to a `new C(...)` that names its class,
+    /// so no descendant's constructor can run instead (`new static(...)` and `new $class(...)` may).
+    pub(crate) exact_constructor: bool,
     /// Authoritative result type of each checked builtin call, keyed by function-like scope and
     /// call span so separately loaded sources may reuse the same line and column safely.
     /// EIR lowering consumes this instead of reimplementing builtin return inference.
@@ -1103,6 +1106,12 @@ pub(crate) struct Checker {
     /// guarantee a callee is checked before its callers, and read by the callee's environment
     /// seeding and by every call site's argument storage.
     pub widened_ref_params: HashSet<(String, String)>,
+    /// The widened parameters whose cell is boxed only because `?int`/`?bool` needs two words: the
+    /// body stores nothing outside the declared type, so `--strict-locals` still types the
+    /// caller's variable as declared after the call. Same keys as `widened_ref_params`.
+    pub(crate) nullable_pair_ref_params: std::cell::RefCell<HashSet<(String, String)>>,
+    /// Per scoped call, the locals `--strict-locals` types as such a parameter once it returned.
+    pub(crate) nullable_pair_outputs: HashMap<(String, Span), HashMap<String, PhpType>>,
     /// The same decisions under the DECLARATION's own spelling, in discovery order.
     ///
     /// `widened_ref_params` folds its keys so a call site's spelling of the callee matches; this

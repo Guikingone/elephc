@@ -92,12 +92,34 @@ fn callable_fact_cleanup_classification_inspects_container_values() {
     ));
 }
 
-/// Identical static callable-array targets survive an `if` join as descriptor operands.
-#[test]
-fn matching_branch_callable_arrays_lower_to_descriptors_on_every_target() {
-    use crate::ir::Op;
-    use crate::types::PhpType;
+/// Asserts that `function` passes its callable array through the run-time check of a `Closure`
+/// parameter (php: `must be of type Closure, array given`) and never converts it to a descriptor.
+fn assert_closure_binding_is_checked(
+    module: &crate::ir::Module,
+    function: &crate::ir::Function,
+    target: &str,
+) {
+    use crate::ir::{Immediate, Op};
+    let refuses = function.instructions.iter().any(|instruction| {
+        let (Op::Call, Some(Immediate::Data(callee))) = (instruction.op, &instruction.immediate)
+        else {
+            return false;
+        };
+        module.data.function_names[callee.as_raw() as usize]
+            .starts_with(crate::ir_lower::BIND_ERROR_THUNK_PREFIX)
+    });
+    assert!(refuses, "{target}/{}: the array must meet the Closure check", function.name);
+    assert!(
+        !function.instructions.iter().any(|instruction| instruction.op == Op::CallableArrayNew),
+        "{target}/{}: the array must not become a Closure descriptor",
+        function.name,
+    );
+}
 
+/// Identical static callable-array targets joined by an `if` still meet the binding check of a
+/// `Closure` parameter, which php refuses them at.
+#[test]
+fn matching_branch_callable_arrays_are_refused_by_a_closure_parameter_on_every_target() {
     let source = r#"<?php
 class JoinedCallableTarget { public static function hit(): int { return 7; } }
 function consumeJoinedCallable(Closure $callback): int { return $callback(); }
@@ -129,38 +151,13 @@ echo invokeJoinedCallable($argc);
             .iter()
             .find(|function| function.name == "invokeJoinedCallable")
             .unwrap();
-        let call = function
-            .instructions
-            .iter()
-            .find(|instruction| instruction.op == Op::Call)
-            .unwrap();
-        assert_eq!(
-            function.value(call.operands[0]).unwrap().php_type.codegen_repr(),
-            PhpType::Callable,
-            "{target}: the joined callable array must cross the parameter boundary as a descriptor",
-        );
-        assert!(
-            function
-                .instructions
-                .iter()
-                // A joined callable ARRAY is normalized into an array-kind descriptor at the call
-                // boundary (`NormalizeCallable`, branch commit 7a0f5064d3) or built as an
-                // array-origin descriptor (`CallableArrayNew`, main's lowering).
-                .any(|instruction| matches!(
-                    instruction.op,
-                    Op::NormalizeCallable | Op::CallableArrayNew
-                )),
-            "{target}: the static callable-array target must materialize an array-kind descriptor",
-        );
+        assert_closure_binding_is_checked(&module, function, target);
     }
 }
 
-/// An untouched instance callable keeps its one pre-split captured receiver after the join.
+/// An instance callable array built before a branch meets the same check after the join.
 #[test]
-fn preexisting_instance_callable_survives_an_untouched_join_on_every_target() {
-    use crate::ir::Op;
-    use crate::types::PhpType;
-
+fn preexisting_instance_callable_is_refused_by_a_closure_parameter_on_every_target() {
     let source = r#"<?php
 class PrejoinedCallableTarget { public function hit(): int { return 7; } }
 function consumePrejoinedCallable(Closure $callback): int { return $callback(); }
@@ -189,16 +186,7 @@ echo invokePrejoinedCallable($argc);
             .iter()
             .find(|function| function.name == "invokePrejoinedCallable")
             .unwrap();
-        let call = function
-            .instructions
-            .iter()
-            .find(|instruction| instruction.op == Op::Call)
-            .unwrap();
-        assert_eq!(
-            function.value(call.operands[0]).unwrap().php_type.codegen_repr(),
-            PhpType::Callable,
-            "{target}: the pre-split captured receiver must remain a descriptor source",
-        );
+        assert_closure_binding_is_checked(&module, function, target);
     }
 }
 
@@ -267,12 +255,9 @@ echo invokeSpreadDescriptor([SpreadDescriptorTarget::hit(...)]);
     }
 }
 
-/// A tracked instance callable array remains admissible at a resolved Callable boundary.
+/// A tracked or literal instance callable array is not a Closure at a resolved boundary either.
 #[test]
-fn tracked_instance_callable_array_crosses_resolved_function_boundary_on_every_target() {
-    use crate::ir::Op;
-    use crate::types::PhpType;
-
+fn tracked_instance_callable_array_is_refused_by_a_closure_parameter_on_every_target() {
     let source = r#"<?php
 class ResolvedArrayTarget { public function hit(): int { return 11; } }
 function consumeResolvedArray(Closure $callback): int { return $callback(); }
@@ -304,27 +289,7 @@ echo invokeResolvedArray(), invokeResolvedLiteral();
                 .iter()
                 .find(|function| function.name == name)
                 .unwrap();
-            let call = function
-                .instructions
-                .iter()
-                .find(|instruction| instruction.op == Op::Call)
-                .unwrap();
-            assert_eq!(
-                function.value(call.operands[0]).unwrap().php_type.codegen_repr(),
-                PhpType::Callable,
-                "{target}/{name}: the proven callable array must materialize before the call",
-            );
-            assert!(
-                function
-                    .instructions
-                    .iter()
-                    // `NormalizeCallable` (branch commit 7a0f5064d3) or `CallableArrayNew` (main).
-                    .any(|instruction| matches!(
-                        instruction.op,
-                        Op::NormalizeCallable | Op::CallableArrayNew
-                    )),
-                "{target}/{name}: the instance target must become an array-kind descriptor",
-            );
+            assert_closure_binding_is_checked(&module, function, target);
         }
     }
 }

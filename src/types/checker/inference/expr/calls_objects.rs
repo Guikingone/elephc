@@ -323,7 +323,10 @@ impl Checker {
                 self.infer_instanceof_type(value, target, expr, env)
             }
             ExprKind::NewObject { class_name, args } => {
-                self.infer_new_object_type(class_name.as_str(), args, expr, env)
+                let outer_exact = std::mem::replace(&mut self.exact_constructor, true);
+                let constructed = self.infer_new_object_type(class_name.as_str(), args, expr, env);
+                self.exact_constructor = outer_exact;
+                constructed
             }
             // `generics::classes` rewrites every generic construction to a `NewObject` naming
             // the instantiated class, so one arriving here means no template answered it — the
@@ -419,7 +422,10 @@ impl Checker {
                         "Dynamic object factory class must be a string",
                     ));
                 }
-                self.infer_new_object_type(fallback_class.as_str(), args, expr, env)?;
+                let outer_exact = std::mem::replace(&mut self.exact_constructor, false);
+                let constructed = self.infer_new_object_type(fallback_class.as_str(), args, expr, env);
+                self.exact_constructor = outer_exact;
+                constructed?;
                 self.require_phar_archive_libraries();
                 Ok(PhpType::Object(fallback_class.as_str().to_string()))
             }
@@ -569,7 +575,10 @@ impl Checker {
                     }
                     crate::parser::ast::StaticReceiver::Named(name) => name.as_canonical(),
                 };
-                self.infer_new_object_type(&class_name, args, expr, env)
+                let outer_exact = std::mem::replace(&mut self.exact_constructor, false);
+                let constructed = self.infer_new_object_type(&class_name, args, expr, env);
+                self.exact_constructor = outer_exact;
+                constructed
             }
             ExprKind::Yield { key, value } => {
                 if let Some(k) = key {

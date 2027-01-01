@@ -51,6 +51,16 @@ pub(super) fn lower_pipe(ctx: &mut LoweringContext<'_, '_>, value: &Expr, callab
             lower_pipe_synthetic_call(ctx, &synthetic, arg_span)
         }
         ExprKind::Variable(name) => lower_pipe_callable_variable(ctx, value, name, expr),
+        // `$x |> (function (int $n) { ... })` calls the literal directly: `(function ...)($x)`.
+        ExprKind::Closure { .. } => {
+            let arg = lower_pipe_value_temp(ctx, value, expr);
+            let arg_span = arg.span;
+            let call = Expr::new(
+                ExprKind::ExprCall { callee: Box::new(callable.clone()), args: vec![arg] },
+                expr.span,
+            );
+            lower_pipe_synthetic_call(ctx, &call, arg_span)
+        }
         _ => {
             let arg = lower_pipe_value_temp(ctx, value, expr);
             lower_pipe_runtime_call(ctx, &arg, callable, expr)
@@ -63,9 +73,20 @@ pub(super) fn lower_pipe(ctx: &mut LoweringContext<'_, '_>, value: &Expr, callab
 /// call nested in the receiver keeps its own recorded sites.
 fn lower_pipe_synthetic_call(ctx: &mut LoweringContext<'_, '_>, call: &Expr, arg_span: Span) -> LoweredValue {
     let previous = ctx.pipe_guard_arg_span.replace(arg_span);
-    let lowered = lower_expr(ctx, call);
+    let lowered = with_piped_argument(ctx, arg_span, |ctx| lower_expr(ctx, call));
     ctx.pipe_guard_arg_span = previous;
     lowered
+}
+
+/// Lowers the call a pipe becomes: the checker never compared the piped value with the callee's
+/// parameter, so it is bound when the call runs, as php binds it.
+fn with_piped_argument<T>(
+    ctx: &mut LoweringContext<'_, '_>,
+    arg_span: Span,
+    lower: impl FnOnce(&mut LoweringContext<'_, '_>) -> T,
+) -> T {
+    let site = [Expr::new(ExprKind::Null, arg_span)];
+    super::scalar_param_guards::with_arguments_bound_at_run_time(ctx, &site, lower)
 }
 
 /// Lowers `value |> $callable` when the local still has straight-line callable metadata.
@@ -90,7 +111,10 @@ pub(super) fn lower_pipe_callable_variable(
         expr.span,
     );
     let fallback_arg = arg.clone();
-    lower_static_callable_call(ctx, target, &[arg], expr).unwrap_or_else(|| {
+    let arg_span = arg.span;
+    with_piped_argument(ctx, arg_span, |ctx| {
+        lower_static_callable_call(ctx, target, &[arg], expr)
+    }).unwrap_or_else(|| {
         lower_pipe_runtime_call(ctx, &fallback_arg, &callable, expr)
     })
 }

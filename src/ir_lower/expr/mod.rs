@@ -118,6 +118,7 @@ mod weak_string_unions;
 mod builtin_special_args;
 mod call_arg_coercion;
 mod scalar_param_guards;
+mod declared_param_guards;
 mod argument_count_errors;
 pub(crate) use scalar_param_guards::{emit_scalar_guard, variant_public_name, ScalarGuardEmit, RUNTIME_POSITION};
 pub(crate) use unary_logic::lower_truthy_bool;
@@ -191,8 +192,10 @@ mod packed_builtin_args;
 mod method_metadata;
 mod static_method_calls;
 mod definite_argument_errors;
+mod shared_param_checks;
 mod unknown_named_arguments;
 pub(crate) use definite_argument_errors::BIND_ERROR_THUNK_PREFIX;
+pub(crate) use shared_param_checks::SHARED_THUNK_PREFIX;
 mod private_late_static_calls;
 mod scoped_values;
 #[cfg(test)]

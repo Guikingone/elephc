@@ -12,6 +12,7 @@ use super::*;
 mod packed_layout;
 
 use packed_layout::*;
+pub(super) use packed_layout::coerce_unpacked_sort_flag;
 pub(super) use packed_layout::{
     box_container_local_values,
     int_keyed_hash_receiver_type, plan_key_sort_args, reindex_lowered_splice_receiver,

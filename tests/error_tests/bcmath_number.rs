@@ -17,12 +17,15 @@ fn test_error_bcmath_number_arities() {
     expect_error("<?php $n = new BcMath\\Number(1); $n->sqrt(1, 2);", "argument");
 }
 
-/// Number remains final and rejects array method arguments and unrelated object arithmetic.
+/// Number remains final and rejects unrelated object arithmetic; an array method
+/// argument throws php's `TypeError` when the call runs.
 #[test]
 fn test_error_bcmath_number_types_and_finality() {
     expect_error("<?php class Invalid extends BcMath\\Number {}", "final");
-    expect_error("<?php $n = new BcMath\\Number(1); $n->add([1]);", "parameter $num expects");
-    expect_error("<?php class Other {} $n = new BcMath\\Number(1); echo $n + new Other();", "numeric operands");
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
+    expect_php_accepts("<?php $n = new BcMath\\Number(1); $n->add([1]);", "parameter $num expects");
+    expect_php_accepts("<?php class Other {} $n = new BcMath\\Number(1); echo $n + new Other();", "numeric operands");
 }
 
 /// A user method with an internal adapter's spelling never enables arithmetic operators. The

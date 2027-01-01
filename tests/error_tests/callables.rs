@@ -919,10 +919,12 @@ fn test_error_pipe_closure_literal_rejects_by_ref_parameter() {
 /// Verifies that error pipe closure literal typed parameter mismatch.
 #[test]
 fn test_error_pipe_closure_literal_typed_parameter_mismatch() {
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
     // Verifies the pipe operator (`|>`) with a closure literal that has a typed
-    // parameter where the piped value's type does not match produces a diagnostic
-    // showing the expected vs actual parameter type.
-    expect_error(
+    // parameter where the piped value's type does not match compiles: the call it
+    // stands for throws at run time.
+    expect_php_accepts(
         r#"<?php $r = "nope" |> (function(int $n): int { $copy = $n; return $copy; });"#,
         "pipe target parameter $n expects int, got string",
     );
@@ -1262,12 +1264,13 @@ fn test_source_variadic_override_rejects_hidden_argc_abi_mismatch() {
 }
 
 /// A non-int `$flags` argument of the sort family is refused like any other declared `int`
-/// parameter (php throws `sort(): Argument #2 ($flags) must be of type int, string given`); the
-/// custom receiver check used to accept it silently.
+/// parameter when the call runs: `sort(): Argument #2 ($flags) must be of type int, string given`.
 #[test]
 fn test_sort_family_refuses_a_string_flags_argument() {
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
     for call in ["sort($a, \"x\")", "rsort($a, \"x\")", "asort($a, \"x\")", "arsort($a, \"x\")", "ksort($a, \"x\")"] {
-        expect_error(
+        expect_php_accepts(
             &format!("<?php $a = [3, 1, 2]; {call};"),
             "parameter $flags expects int, got string",
         );
@@ -1279,7 +1282,9 @@ fn test_sort_family_refuses_a_string_flags_argument() {
 /// declared `callable` keeps the PHP value and checks it at run time instead.
 #[test]
 fn test_error_callable_array_target_is_cleared_when_branches_disagree() {
-    expect_error(
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
+    expect_php_accepts(
         "<?php class BranchCallable { public static function left(): int { return 1; } public static function right(): int { return 2; } } function consume(Closure $callback): int { return $callback(); } function choose(int $value): int { if ($value > 0) { $callback = [BranchCallable::class, 'left']; } else { $callback = [BranchCallable::class, 'right']; } return consume($callback); } echo choose($argc);",
         "expects callable",
     );
@@ -1290,7 +1295,9 @@ fn test_error_callable_array_target_is_cleared_when_branches_disagree() {
 /// declared `callable` keeps the PHP value and checks it at run time instead.
 #[test]
 fn test_error_elseif_does_not_inherit_callable_target_from_prior_body() {
-    expect_error(
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
+    expect_php_accepts(
         "<?php class ElseifCallable { public static function base(): int { return 0; } public static function changed(): int { return 1; } } function consume(Closure $callback): int { return $callback(); } function choose(int $value): int { $callback = [ElseifCallable::class, 'base']; if ($value === 1) { $callback = [ElseifCallable::class, 'changed']; } elseif ($value === 2) { $marker = 2; } else { $marker = 3; } return consume($callback); } echo choose($argc);",
         "expects callable",
     );
@@ -1301,7 +1308,9 @@ fn test_error_elseif_does_not_inherit_callable_target_from_prior_body() {
 /// declared `callable` keeps the PHP value and checks it at run time instead.
 #[test]
 fn test_error_branch_local_instance_callable_arrays_do_not_merge_by_syntax() {
-    expect_error(
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
+    expect_php_accepts(
         "<?php class BranchInstanceCallable { public function hit(): int { return 1; } } function consume(Closure $callback): int { return $callback(); } function choose(int $value): int { $receiver = new BranchInstanceCallable(); if ($value > 0) { $receiver = new BranchInstanceCallable(); $callback = [$receiver, 'hit']; } else { $receiver = new BranchInstanceCallable(); $callback = [$receiver, 'hit']; } return consume($callback); } echo choose($argc);",
         "expects callable",
     );

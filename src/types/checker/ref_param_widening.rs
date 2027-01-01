@@ -1056,6 +1056,11 @@ impl Checker {
             // boxed local has room for one in place: a raw pair parameter could only reach them
             // through a copy, which loses the reference. Its cell is always boxed instead.
             let nullable_pair = declared.codegen_repr() == PhpType::TaggedScalar;
+            if nullable_pair && !widens {
+                self.nullable_pair_ref_params
+                    .borrow_mut()
+                    .insert((folded_scope_key(scope), name.to_string()));
+            }
             if widens || promotes_to_hash || positional_on_array || captures_into_scalar
                 || escapes_to_unknown || nullable_pair
             {
@@ -1632,6 +1637,13 @@ impl Checker {
     /// Returns whether `param`'s by-reference cell in `scope` was widened to boxed storage.
     pub(crate) fn ref_param_is_widened(&self, scope: &str, param: &str) -> bool {
         self.widened_ref_params
+            .contains(&(folded_scope_key(scope), param.to_string()))
+    }
+
+    /// Whether `param`'s cell in `scope` is boxed only to hold its declared `?int`/`?bool`.
+    pub(crate) fn ref_param_is_declared_nullable_pair(&self, scope: &str, param: &str) -> bool {
+        self.nullable_pair_ref_params
+            .borrow()
             .contains(&(folded_scope_key(scope), param.to_string()))
     }
 

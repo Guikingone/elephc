@@ -749,7 +749,7 @@ pub(super) fn lower_promoted_spread_key_sort(
 ///
 /// A numeric string such as `"2"` becomes `SORT_STRING`. A non-numeric string throws
 /// `TypeError` before the receiver is promoted. A value that is already an integer is kept.
-pub(super) fn coerce_unpacked_sort_flag(
+pub(in crate::ir_lower::expr) fn coerce_unpacked_sort_flag(
     ctx: &mut LoweringContext<'_, '_>,
     canonical: &str,
     flag: crate::ir::ValueId,

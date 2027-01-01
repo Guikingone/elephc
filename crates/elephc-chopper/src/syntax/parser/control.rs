@@ -907,6 +907,12 @@ fn parse_for_clause(
         let last_span = piece[piece.len() - 1].1.span;
         buffer.push(crate::syntax::lexer::token::spanned(Token::Semicolon, last_span));
 
+        // `unset(...)` is a statement in php's grammar, like `echo`, though its AST is a call.
+        if matches!(&piece[0].0, Token::Identifier(name) if name.eq_ignore_ascii_case("unset"))
+            && matches!(piece.get(1), Some((Token::LParen, _)))
+        {
+            return Err(CompileError::new(piece_span, "syntax error, unexpected token \"unset\""));
+        }
         let mut piece_pos = 0usize;
         // A clause piece is an expression in PHP, so it gets no tick of its own under
         // `declare(ticks=N)`; the body of a closure written in it still ticks.

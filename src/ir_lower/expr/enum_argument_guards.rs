@@ -122,7 +122,12 @@ pub(super) fn accepts_type(ty: &PhpType, value: &Expr, span: Span) -> Option<Exp
             value: Box::new(value.clone()),
             target: InstanceOfTarget::Name(Name::unqualified("Traversable")),
         }, span)),
-        PhpType::Callable | PhpType::DeclaredCallable => predicate("is_callable"),
+        // A declaration written `Closure` takes no other callable spelling.
+        PhpType::Callable => Expr::new(ExprKind::InstanceOf {
+            value: Box::new(value.clone()),
+            target: InstanceOfTarget::Name(Name::unqualified("Closure")),
+        }, span),
+        PhpType::DeclaredCallable => predicate("is_callable"),
         PhpType::Array(_) | PhpType::AssocArray { .. } => predicate("is_array"),
         PhpType::Object(class) if class.is_empty() || class.eq_ignore_ascii_case("object") =>
             predicate("is_object"),
@@ -191,7 +196,7 @@ fn runtime_type_with_bool_literals(value: &Expr, bool_literals: bool, span: Span
 
 /// Shares canonical PHP union and nullable spelling without changing declaration metadata.
 fn diagnostic_type(ty: &PhpType) -> String {
-    crate::types::diagnostic_names::php_type_name(ty)
+    crate::types::diagnostic_names::php_property_type_name(ty)
 }
 
 /// Literal-bool constraints use PHP's true/false diagnostic names rather than generic bool.
@@ -524,7 +529,7 @@ pub(crate) fn guard_strict_string_operands(
 
 /// Releases the copy a check read and clears its slot, so the checked value dies when its
 /// owner lets go of it rather than when the frame returns.
-fn release_checked_copy(ctx: &mut LoweringContext<'_, '_>, temp: &str, span: Span) {
+pub(super) fn release_checked_copy(ctx: &mut LoweringContext<'_, '_>, temp: &str, span: Span) {
     let slot = ctx.local_slots[temp];
     ctx.emit_void(Op::ReleaseLocalSlot, Vec::new(), Some(Immediate::LocalSlot(slot)),
         Op::ReleaseLocalSlot.default_effects(), Some(span));

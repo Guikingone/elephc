@@ -102,7 +102,8 @@ pub(super) fn check_flags(cx: &mut BuiltinCheckCtx) -> Result<(), CompileError> 
         return Ok(());
     }
     let actual = cx.checker.infer_type(arg, cx.env)?;
-    cx.checker.require_bound_param_arg_type(
+    let outer_position = std::mem::replace(&mut cx.checker.binding_position, 2);
+    let bound = cx.checker.require_bound_param_arg_type(
         &PhpType::Int,
         &actual,
         arg,
@@ -111,5 +112,7 @@ pub(super) fn check_flags(cx: &mut BuiltinCheckCtx) -> Result<(), CompileError> 
         None,
         false,
         2,
-    )
+    );
+    cx.checker.binding_position = outer_position;
+    bound
 }

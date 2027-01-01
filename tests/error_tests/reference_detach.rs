@@ -51,7 +51,6 @@ fn test_reference_detach_rejects_conditional_and_shared_storage() {
     for source in [
         "<?php $text = 'x'; $saved = function() use (&$text) { return $text; }; if ($argc > 1) { unset($text); } echo $saved();",
         "<?php $text = 'x'; $saved = function() use (&$text) { return $text; }; for ($i = 0; $i < 2; $i++) { unset($text); } echo $saved();",
-        "<?php $text = 'x'; $saved = function() use (&$text) { return $text; }; $result = $argc > 1 ? unset($text) : null; echo $saved();",
         "<?php $text = 'x'; $saved = function() use (&$text) { return $text; }; eval('return null;'); unset($text); echo $saved();",
         "<?php function shared() { global $text; } $text = 'x'; $saved = function() use (&$text) { return $text; }; unset($text); echo $saved();",
         "<?php $text = 'x'; function shared() { global $text; $saved = function() use (&$text) { return $text; }; unset($text); echo $saved(); } shared();",

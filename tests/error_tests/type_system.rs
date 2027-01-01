@@ -1584,7 +1584,9 @@ fn test_error_nullable_intersection_type_rejected() {
 /// `Exception::__construct` third parameter must be `?Throwable`, matching PHP.
 #[test]
 fn test_error_exception_previous_rejects_non_throwable() {
-    expect_error(
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
+    expect_php_accepts(
         "<?php throw new Exception('x', 0, previous: 123);",
         "previous",
     );
@@ -2008,7 +2010,9 @@ fn test_strict_types_scalars_into_string_parameter_are_run_time_type_errors() {
 /// `string` union member; PHP only performs this object conversion from weak call sites.
 #[test]
 fn test_error_strict_types_rejects_stringable_object_into_string_union() {
-    expect_error(
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
+    expect_php_accepts(
         "<?php declare(strict_types=1); class Label { public function __toString(): string { return 'x'; } } function either(string|iterable $value): string { return ''; } echo either(new Label());",
         "parameter $value expects string|iterable, got Label",
     );
@@ -2032,11 +2036,13 @@ fn test_error_strict_types_rejects_stringable_object_string_return() {
 /// rather than accepting every object merely because the declaration contains `string`.
 #[test]
 fn test_error_weak_binding_rejects_non_stringable_object_into_string_union() {
-    expect_error(
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
+    expect_php_accepts(
         "<?php class Value {} function either(string|iterable $value): string { return ''; } echo either(new Value());",
         "parameter $value expects string|iterable, got Value",
     );
-    expect_error(
+    expect_php_accepts(
         "<?php class Value {} function many(string ...$values): string { return ''; } echo many(new Value());",
         "variadic parameter $values expects string",
     );
@@ -4374,41 +4380,31 @@ fn test_unset_in_an_eval_body_records_no_kill_site() {
     );
 }
 
-/// An `unset` that is NOT a whole statement records nothing and changes nothing.
+/// PHP's grammar makes `unset(...)` a statement, so an expression position is a parse error.
 ///
-/// PHP's grammar makes `unset(...)` a statement and rejects this program outright; elephc's parser
-/// accepts it as an expression, so the kill arm was reachable from a ternary operand. The operand
-/// may never run, and the kill's effects live on the CHECKER (kill site, binding depth, per-name
-/// metadata), so they escaped the discarded branch environment: measured as a recorded kill for the
-/// never-taken arm, after which the program printed NOTHING for a local that is still live.
+/// Accepting it there let an arm that never runs record a kill site and drop the name's callable
+/// signature, which printed nothing for a local that was still live.
 #[test]
-fn test_unset_in_a_ternary_arm_records_no_kill() {
-    let result = check_source_full(
-        "<?php $a = \"x\" . $argc; $c = $argc > 0 ? 1 : unset($a); echo $a, $c;",
-    )
-    .expect("an expression-position unset must still type-check");
-    assert!(
-        result.local_bind_kill_sites.is_empty(),
-        "an unset outside statement position must record no kill site: {:?}",
-        result.local_bind_kill_sites
-    );
+fn test_unset_is_refused_in_expression_position() {
+    for source in [
+        "<?php $a = 1; $c = $argc > 0 ? 1 : unset($a);",
+        "<?php $a = 1; $argc > 0 ? unset($a) : 2;",
+        "<?php $a = 1; $argc or unset($a);",
+        "<?php $a = 1; $argc && unset($a);",
+        "<?php $a = 1; $b = unset($a);",
+        "<?php $a = 1; echo unset($a);",
+        "<?php $a = 1; (unset($a));",
+        "<?php $a = 1; $f = fn() => unset($a);",
+        "<?php function f($a) { return unset($a); }",
+        "<?php $a = 1; for (;; unset($a)) { break; }",
+        "<?php $a = 1; $b = UNSET($a);",
+        "<?php $a = 1; echo match (true) { default => unset($a) };",
+    ] {
+        expect_error(source, "syntax error, unexpected token \"unset\"");
+    }
 }
 
-/// The same shape must not silently drop a per-name diagnostic either.
-///
-/// The kill clears the callable/reflection metadata for the name. Fired from a discarded ternary
-/// arm, that clear survived the discard and `$f("s")` lost the signature that reports the bad
-/// argument — the program then compiled clean.
-#[test]
-fn test_unset_in_a_ternary_arm_keeps_the_callable_signature() {
-    expect_error(
-        "<?php $f = function (int $x) { return $x + 1; }; $c = $argc > 0 ? 1 : unset($f); echo $f(\"s\"), $c;",
-        "callable $f parameter $x expects int, got string",
-    );
-}
-
-/// Control for the two tests above: a statement-position `unset` still kills, so the gate is about
-/// POSITION and not about a kill that stopped working.
+/// Control for the test above: a statement-position `unset` still kills.
 #[test]
 fn test_statement_position_unset_still_kills() {
     let result = check_source_full("<?php $a = \"x\" . $argc; unset($a); $a = 5; echo $a;")

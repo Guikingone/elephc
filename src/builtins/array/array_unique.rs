@@ -43,6 +43,7 @@ fn check(cx: &mut BuiltinCheckCtx) -> Result<PhpType, CompileError> {
     // comparison (Laravel passes `SORT_REGULAR`, or a run-time value) lowers through
     // `crate::array_gradual_prelude` and answers a declared PHP array.
     if cx.args.len() > 1 && !crate::array_gradual_prelude::flags_are_sort_string(&cx.args[1]) {
+        super::key_sort::check_flags(cx)?;
         let array_like = crate::types::checker::builtins::array_arg_is_gradually_acceptable(&ty)
             || ty.is_php_array();
         if !array_like {

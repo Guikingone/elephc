@@ -1004,6 +1004,12 @@ pub fn inject_if_used(
     let needs_magic_call = crate::magic_call_prelude::program_declares_magic_call(&program);
     // Every boxed callable that resolves to nothing raises php's catchable error through one helper.
     let needs_invalid_callback = usage.dynamic_function_call
+        || usage.classes.iter().any(|name| {
+            matches!(
+                name.trim_start_matches('\\'),
+                "callbackfilteriterator" | "recursivecallbackfilteriterator"
+            )
+        })
         || ["call_user_func", "call_user_func_array", "array_map", "array_filter", "array_reduce",
             "array_walk", "array_walk_recursive", "usort", "uasort", "uksort", "iterator_apply"]
             .iter()

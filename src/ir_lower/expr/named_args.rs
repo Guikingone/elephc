@@ -431,7 +431,7 @@ fn check_supplied_scalar_params_before_defaults(
             source_values[source_index] = super::call_arg_coercion::run_deferred_param_check(
                 ctx, sig, &check, source_values[source_index],
             );
-            object_guarded[param_index] = !check.callable;
+            object_guarded[param_index] = check.kind != crate::ir_lower::context::ParamCheckKind::Callable;
             continue;
         }
         if object_checked(ctx, param_index, source_index, source_values[source_index]) {

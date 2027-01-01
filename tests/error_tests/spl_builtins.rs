@@ -323,7 +323,9 @@ fn test_error_recursive_regex_iterator_requires_recursive_iterator() {
 /// Verifies that error callback filter iterator requires callable.
 #[test]
 fn test_error_callback_filter_iterator_requires_callable() {
-    expect_error(
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
+    expect_php_accepts(
         "<?php $it = new CallbackFilterIterator(new ArrayIterator([]), 123);",
         "Constructor 'CallbackFilterIterator::__construct' parameter $callback expects callable, got int",
     );
@@ -373,6 +375,8 @@ fn test_error_filesystem_spl_classes_cannot_be_redeclared() {
 /// Verifies that Phase 8 SPL filesystem constructors validate argument types.
 #[test]
 fn test_error_filesystem_spl_constructors_validate_types() {
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
     for (source, expected) in [
         (
             "<?php $info = new SplFileInfo(123);",
@@ -403,7 +407,7 @@ fn test_error_filesystem_spl_constructors_validate_types() {
             "Constructor 'RecursiveDirectoryIterator::__construct' parameter $directory expects string, got int",
         ),
     ] {
-        expect_error(source, expected);
+        expect_php_accepts(source, expected);
     }
     // php -n accepts the program and throws the TypeError when it runs; the compiler keeps that
     // check at run time (a `RecursiveIterator` object parameter), so the checker no longer refuses.
@@ -416,7 +420,9 @@ fn test_error_filesystem_spl_constructors_validate_types() {
 /// Verifies that error recursive callback filter iterator requires callable.
 #[test]
 fn test_error_recursive_callback_filter_iterator_requires_callable() {
-    expect_error(
+    // php accepts the program and throws the TypeError when the call runs
+    // (tests/codegen/declared_parameter_refusals.rs).
+    expect_php_accepts(
         "<?php $it = new RecursiveCallbackFilterIterator(new RecursiveArrayIterator([]), 123);",
         "Constructor 'RecursiveCallbackFilterIterator::__construct' parameter $callback expects callable, got int",
     );

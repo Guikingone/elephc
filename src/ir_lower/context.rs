@@ -222,10 +222,21 @@ pub(crate) struct DeferredObjectParamCheck {
     /// For a by-reference parameter, the caller local whose CURRENT value is checked: PHP
     /// binds the reference first and reads it at the boundary, after later arguments ran.
     pub reference_local: Option<String>,
+    /// Which check the parameter's declaration asks for.
+    pub kind: ParamCheckKind,
+}
+
+/// The check a deferred parameter runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParamCheckKind {
+    /// A class-like or array declaration (`object_boundary::declared_param_boundary`).
+    ClassLike,
     /// A non-reference declared `callable` parameter, whose binding check otherwise runs on
     /// callee entry: the caller runs it here when another parameter of the same call is
     /// checked at the call site, so the first invalid parameter is the one reported.
-    pub callable: bool,
+    Callable,
+    /// Any other declaration the caller checks whole and converts (`declared_param_guards`).
+    Declared,
 }
 
 /// Keeps one call's evaluation owners distinct from nested expression lowering.

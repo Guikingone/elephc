@@ -132,14 +132,15 @@ echo ti(m(1.5));
     }
 }
 
-/// The string conversion that follows a deferred positional guard carries the call's span.
+/// The string conversion that follows a deferred positional guard carries a source line: the
+/// callee's declaration, where php converts the argument and reports its warning.
 ///
 /// A conversion that can warn publishes its span as the current diagnostic line, so a
 /// span-less one published line 0. Inside an injected prelude body (where the call's own span
 /// is compiler-generated and never published) that overwrote the user's call-site line, and a
 /// later exception reported line 0.
 #[test]
-fn deferred_guard_string_conversion_keeps_the_call_span() {
+fn deferred_guard_string_conversion_names_the_declaration() {
     let module = super::lower_source(
         r#"<?php
 function take(string $s): string { return $s; }
@@ -156,7 +157,7 @@ echo fromMixed("a");
         .find(|inst| inst.op == Op::Cast && inst.operands.first() == Some(&guarded))
         .expect("the guarded box converts to the string parameter");
     let span = conversion.span.expect("the conversion carries a span");
-    assert_eq!(span.line, 4, "the conversion reports the call's line");
+    assert_eq!(span.line, 2, "the conversion reports the line `take` is declared on");
 }
 
 /// An accepted `string` check on an owned box costs what `main`'s unchecked conversion costs:

@@ -55,13 +55,15 @@ fn assembly_lines(source: &str) -> usize {
     assembly(source).lines().count()
 }
 
-/// Sixty more sites cost a call each, not one more search each.
+/// Sixty more sites cost a few calls each, not one more search each: the binding check of the
+/// `callable` parameter, the call it guards and, for a refused value, the call that throws php's
+/// `TypeError` with this site's line. Inlining the check alone would cost over a thousand lines.
 #[test]
 fn a_boxed_callable_site_costs_a_call_not_a_search() {
     let small = assembly_lines(&fixture(4));
     let large = assembly_lines(&fixture(64));
     let per_site = (large - small) / 60;
-    assert!(per_site < 140, "each site added {per_site} assembly lines");
+    assert!(per_site < 200, "each site added {per_site} assembly lines");
 }
 
 /// A class whose method calls `count` callable arrays built on the spot.

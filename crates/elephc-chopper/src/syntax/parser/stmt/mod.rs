@@ -463,7 +463,7 @@ fn parse_stmt_dispatch(
         // `unset(...)` is a statement-only construct; expression positions reject it while
         // this arm accepts the standalone statement form PHP's grammar allows.
         Token::Identifier(name)
-            if (validation_only() || crate::syntax::parser::runtime_fragment()) && name.eq_ignore_ascii_case("unset")
+            if name.eq_ignore_ascii_case("unset")
                 && matches!(tokens.get(*pos + 1).map(|(token, _)| token), Some(Token::LParen)) =>
         {
             *pos += 1; // consume `unset`
