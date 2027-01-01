@@ -10,6 +10,8 @@
 //! - Transcribes php-src's `php_url_encode_hash_ex`: integer keys take the numeric prefix at the
 //!   top level only, nested keys are spelled `outer[inner]`, `null` values are skipped, booleans
 //!   are `1`/`0`, and `$encoding_type` 2 (`PHP_QUERY_RFC3986`) selects `rawurlencode()`.
+//! - Each string key is encoded on its own and the brackets are written `%5B`/`%5D`, so the
+//!   numeric prefix reaches the query as the caller wrote it, never encoded.
 //! - An OBJECT, as `$data` or as any value inside it, contributes its public properties as if it
 //!   were an array (`get_object_vars()` from function scope), and nothing when it has none -- a
 //!   `Stringable` object is not converted to its string. Symfony's `UrlGenerator` hands every
@@ -21,6 +23,7 @@ use crate::parser::ast::{BinOp, CastType, Expr, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     e_array, e_binop, e_call, e_cast, e_int, e_null, e_str, e_ternary, e_var, function,
     php_semantics_declarations, s_array_push, s_assign, s_foreach, s_if, s_return, t_array, t_mixed,
+    t_nullable,
 };
 
 /// Name of the recursive pair builder.
@@ -76,8 +79,9 @@ fn decl_fn_fields() -> Stmt {
         .build()
 }
 
-/// `__elephc_http_build_query_pairs(array $data, string $prefix, string $numericPrefix,
-/// int $encodingType): array`, returning the encoded `key=value` pairs in order.
+/// `__elephc_http_build_query_pairs(array $data, ?string $prefix, string $numericPrefix,
+/// int $encodingType): array`, returning the encoded `key=value` pairs in order. The prefix is
+/// null at the top level only: below an empty key it is `""`, and php still writes the brackets.
 fn decl_fn_pairs() -> Stmt {
     let key_text = e_ternary(
         e_call("is_int", vec![e_var("key")]),
@@ -86,19 +90,19 @@ fn decl_fn_pairs() -> Stmt {
             BinOp::Concat,
             e_cast(CastType::String, e_var("key")),
         ),
-        e_cast(CastType::String, e_var("key")),
+        encode(e_cast(CastType::String, e_var("key"))),
     );
     let full_key = e_ternary(
-        e_binop(e_var("prefix"), BinOp::StrictEq, e_str("")),
+        e_binop(e_var("prefix"), BinOp::StrictEq, e_null()),
         e_var("keyText"),
         e_binop(
             e_binop(
-                e_binop(e_var("prefix"), BinOp::Concat, e_str("[")),
+                e_binop(e_var("prefix"), BinOp::Concat, e_str("%5B")),
                 BinOp::Concat,
                 e_var("keyText"),
             ),
             BinOp::Concat,
-            e_str("]"),
+            e_str("%5D"),
         ),
     );
     let text = e_ternary(
@@ -120,7 +124,7 @@ fn decl_fn_pairs() -> Stmt {
         s_array_push(
             "pairs",
             e_binop(
-                e_binop(encode(e_var("fullKey")), BinOp::Concat, e_str("=")),
+                e_binop(e_var("fullKey"), BinOp::Concat, e_str("=")),
                 BinOp::Concat,
                 encode(e_var("text")),
             ),
@@ -151,7 +155,7 @@ fn decl_fn_pairs() -> Stmt {
     ];
     function(PAIRS_NAME)
         .param("data", t_array())
-        .param("prefix", TypeExpr::Str)
+        .param("prefix", t_nullable(TypeExpr::Str))
         .param("numericPrefix", TypeExpr::Str)
         .param("encodingType", TypeExpr::Int)
         .returns(t_array())
@@ -192,7 +196,7 @@ fn decl_fn_build(name: &str) -> Stmt {
                     e_var("separator"),
                     e_call(
                         PAIRS_NAME,
-                        vec![e_var("data"), e_str(""), e_var("numeric_prefix"), e_var("encoding_type")],
+                        vec![e_var("data"), e_null(), e_var("numeric_prefix"), e_var("encoding_type")],
                     ),
                 ],
             )),

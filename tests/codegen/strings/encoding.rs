@@ -391,6 +391,32 @@ echo http_build_query(
     assert_eq!(out, "a=hello%20world;nested%5Bx%5D=a%2Fb");
 }
 
+/// php reads a hexadecimal reference with `strtol()`, so `&#x0x27;` is an apostrophe for every
+/// function that decodes or keeps references, while `&#0x27;` and `&#x0x;` are not references.
+#[test]
+fn test_numeric_references_accept_the_strtol_prefix() {
+    let out = compile_and_run(
+        r#"<?php
+$text = $argc > 5 ? "" : "&#x0x27; &#x27; &#x; &#0x27; &#x0x;";
+echo htmlspecialchars($text, ENT_QUOTES, "UTF-8", false), "\n", html_entity_decode($text, ENT_QUOTES), "\n", htmlspecialchars_decode($text, ENT_QUOTES);
+"#,
+    );
+    assert_eq!(out, "&#x0x27; &#x27; &amp;#x; &amp;#0x27; &amp;#x0x;\n' ' &#x; &#0x27; &#x0x;\n' ' &#x; &#0x27; &#x0x;");
+}
+
+/// An empty key keeps its brackets below the top level, and the numeric prefix reaches the query
+/// as written while every string key is encoded on its own.
+#[test]
+fn test_http_build_query_empty_keys_and_raw_numeric_prefix() {
+    let out = compile_and_run(
+        r#"<?php
+echo http_build_query(["" => ["x" => 0.5], "n" => ["" => 1, "k" => ["" => [2]]]]), "|", http_build_query(["" => 1]), "|";
+echo http_build_query([1, "k" => ["" => ["z" => 3]]], "a b["), "|", http_build_query([5 => [6 => 7]], "p");
+"#,
+    );
+    assert_eq!(out, "%5Bx%5D=0.5&n%5B%5D=1&n%5Bk%5D%5B%5D%5B0%5D=2|=1|a b[0=1&k%5B%5D%5Bz%5D=3|p5%5B6%5D=7");
+}
+
 /// Verifies `rawurldecode()` decodes `%XX` sequences without touching `+` (leaves it as `+`).
 #[test]
 fn test_rawurldecode() {
@@ -942,32 +968,14 @@ echo eval('return htmlspecialchars("&nbsp; <i>", ENT_QUOTES, "UTF-8", true);'), 
     );
 }
 
-/// Regression: an uncoercible (array) subject must be reported against the builtin that was
-/// actually called. `htmlentities()` previously reported "htmlspecialchars string coercion ..."
-/// from the shared `lower_html_escape` emitter; the checker now refuses the array first, in
-/// php's own TypeError wording, and that message must name htmlentities just the same.
+/// An array subject is php's catchable `TypeError`, naming the builtin that was called: the
+/// shared escape emitter used to name `htmlspecialchars` for a call to `htmlentities()`.
 #[test]
 fn test_htmlentities_coercion_error_names_htmlentities() {
-    let dir = make_cli_test_dir("elephc_htmlentities_diag");
-    let php_path = dir.join("main.php");
-    fs::write(&php_path, "<?php echo htmlentities([1, 2]);").unwrap();
-
-    let output = elephc_cli_command(&dir)
-        .arg(&php_path)
-        .output()
-        .expect("failed to run elephc CLI");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-
-    assert!(
-        !output.status.success(),
-        "expected the compile to fail on an array subject, got success; stderr={stderr}"
+    let out = compile_and_run(
+        r#"<?php try { echo htmlentities([1, 2]); } catch (TypeError $e) { echo $e->getMessage(); }"#,
     );
-    assert!(
-        stderr.contains("htmlentities(): Argument #1 ($string) must be of type string, array given"),
-        "coercion diagnostic must name htmlentities, got stderr={stderr}"
-    );
-
-    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(out, "htmlentities(): Argument #1 ($string) must be of type string, array given");
 }
 
 /// Verifies `bin2hex()` of a 100 KB payload — whose 200 KB hexadecimal expansion cannot fit the
@@ -1488,9 +1496,9 @@ echo strtr("a", "aa", "xy");
 #[test]
 fn test_strtr_case_insensitive_and_named() {
     let out = compile_and_run(
-        r#"<?php $map = ["b"=>"B"]; echo StrTr("abc", "abc", "xyz"), "|", \strtr("abc", ["a"=>"1"]), "|", strtr(string: "abc", from: $map), "|", strtr(string: "abc", from: "ab", to: "xy");"#,
+        r#"<?php $map = ["b"=>"B"]; echo StrTr("abc", "abc", "xyz"), "|", \strtr("abc", ["a"=>"1"]), "|", strtr(string: "abc", from: $map), "|", strtr(string: "abc", from: "ab", to: "xy"), "|", strtr(from: ["b" => 7, "c" => $argc > 5], string: "abc");"#,
     );
-    assert_eq!(out, "xyz|1bc|aBc|xyc");
+    assert_eq!(out, "xyz|1bc|aBc|xyc|a7");
 }
 
 /// Verifies a `strtr()` result far larger than the 64 KiB concat scratch buffer stays intact

@@ -1415,7 +1415,7 @@ fn coerce_scalar_arg_to_param_storage_at_call(
     if !by_reference
         && sig.declared_params.get(index).copied().unwrap_or(false)
         && matches!(arg.kind, ExprKind::Null)
-        && matches!(param_ty, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)
+        && internal_null_zero_type(param_ty).is_some()
     {
         if let Some(label) = internal_method_label(ctx) {
             return bind_null_to_internal_scalar_param(ctx, sig, index, param_ty, &label, arg);
@@ -1427,7 +1427,7 @@ fn coerce_scalar_arg_to_param_storage_at_call(
     if !by_reference
         && !ctx.php_strict_types
         && sig.declared_params.get(index).copied().unwrap_or(false)
-        && matches!(param_ty, PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool)
+        && internal_null_zero_type(param_ty).is_some()
         && matches!(
             ctx.builder.value_php_type(value.value).codegen_repr(),
             PhpType::Mixed | PhpType::Union(_) | PhpType::TaggedScalar
@@ -2692,6 +2692,21 @@ fn internal_method_label(ctx: &LoweringContext<'_, '_>) -> Option<String> {
         .then(|| format!("{}::{}", declaring, method))
 }
 
+/// The scalar type whose zero an internal method reads for a null argument at a non-nullable
+/// `declared` parameter, or `None` when php refuses the null. A union answers with the member
+/// php's weak parser tries first: `string|int` and `BcMath\Number|string|int` read 0.
+fn internal_null_zero_type(declared: &PhpType) -> Option<PhpType> {
+    match declared {
+        PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool => Some(declared.clone()),
+        PhpType::Union(members) if !members.iter().any(|member| matches!(member, PhpType::Void | PhpType::Mixed)) => {
+            [PhpType::Int, PhpType::Float, PhpType::Str, PhpType::Bool]
+                .into_iter()
+                .find(|scalar| members.contains(scalar))
+        }
+        _ => None,
+    }
+}
+
 thread_local! {
     /// Set while the non-null arm of [`bind_boxed_null_to_internal_scalar_param`] re-enters the
     /// ordinary parameter coercion, so that arm does not split on null a second time.
@@ -2756,6 +2771,8 @@ fn bind_boxed_null_to_internal_scalar_param(
         )
         .unwrap_or_else(|| match param_ty {
             PhpType::Str => coerce_to_string_at_span(ctx, value, span),
+            // The postponed check judged the box against the union; the callee reads it boxed.
+            PhpType::Union(_) => value,
             _ => apply_scalar_param_cast(ctx, CastType::Bool, value, param_ty, span),
         }),
         None => {
@@ -2807,7 +2824,7 @@ fn bind_null_to_internal_scalar_param(
         Op::Warn.default_effects(),
         span,
     );
-    match param_ty {
+    match internal_null_zero_type(param_ty).as_ref().unwrap_or(param_ty) {
         PhpType::Int => ctx.emit_value(
             Op::ConstI64, Vec::new(), Some(Immediate::I64(0)), PhpType::Int,
             Op::ConstI64.default_effects(), span,
@@ -5045,10 +5062,8 @@ pub(super) fn coerce_operands_to_params_with_checks(
             emit_property_type_guards_before(ctx, index);
             let lowered = lowered_value_from_id(ctx, value);
             // An internal method takes php's null deprecation where a user one refuses null.
-            let internal_scalar = matches!(
-                declared_param_ty,
-                PhpType::Int | PhpType::Float | PhpType::Str | PhpType::Bool
-            )
+            let internal_scalar = internal_null_zero_type(declared_param_ty)
+            .is_some()
             .then(|| internal_method_label(ctx).filter(|_| !ctx.php_strict_types))
             .flatten();
             if let Some(label) = internal_scalar {

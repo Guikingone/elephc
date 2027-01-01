@@ -207,6 +207,13 @@ fn decl_fn_htmlspecialchars_decode() -> Stmt {
                             e_var("hex"),
                             vec![
                                 s_assign("j", e_binop(e_var("j"), BinOp::Add, e_int(1))),
+                                // php reads the digits with `strtol()`, which takes a `0x` of its own.
+                                s_if(
+                                    e_binop(e_call("strtolower", vec![e_call("substr", vec![e_var("string"), e_var("j"), e_int(2)])]), BinOp::StrictEq, e_str("0x")),
+                                    vec![s_assign("j", e_binop(e_var("j"), BinOp::Add, e_int(2)))],
+                                    vec![],
+                                    None,
+                                ),
                             ],
                             vec![],
                             None,

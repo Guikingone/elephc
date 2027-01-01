@@ -244,30 +244,30 @@ var_dump(inet_pton(true));
     assert_eq!(out, "bool(false)\nbool(false)\nbool(false)\n");
 }
 
-/// Verifies an argument with no string form is REFUSED, by name, rather than compiled.
-///
-/// PHP raises `TypeError: inet_pton(): Argument #1 ($ip) must be of type string, array given`.
-/// elephc declines the program instead, which is the shared behaviour of every builtin taking a
-/// single string argument -- the refusal is named after the builtin and the offending type, so
-/// the divergence is legible rather than silent. Pinned here because the family gained IPv6 and
-/// this is the boundary a caller hits when it passes the wrong thing.
+/// An argument with no string form is php's catchable `TypeError` when the call runs, named
+/// after the builtin: the array form used to fail the whole build in the backend.
 #[test]
 fn test_inet_helpers_refuse_an_argument_with_no_string_form() {
-    let pton = compile_source_expect_backend_error(r#"<?php var_dump(inet_pton([1]));"#);
-    assert!(
-        pton.contains("inet_pton string coercion for PHP type Array(Int)"),
-        "expected a named refusal, got: {pton}"
+    let out = compile_and_run(
+        r#"<?php
+$calls = [
+    fn() => inet_pton([1]),
+    fn() => inet_ntop(['k' => 'v']),
+    fn() => inet_pton(new stdClass()),
+    fn() => ip2long(ip: [1]),
+];
+foreach ($calls as $call) {
+    try { var_dump($call()); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+}
+var_dump(inet_ntop(inet_pton("10.0.0.1")), ip2long("10.0.0.1"));
+"#,
     );
-    let ntop = compile_source_expect_backend_error(r#"<?php var_dump(inet_ntop([1]));"#);
-    assert!(
-        ntop.contains("inet_ntop string coercion for PHP type Array(Int)"),
-        "expected a named refusal, got: {ntop}"
-    );
-    let object = compile_source_expect_backend_error(
-        r#"<?php var_dump(inet_pton(new stdClass()));"#,
-    );
-    assert!(
-        object.contains("inet_pton string coercion for PHP type Object(\"stdClass\")"),
-        "expected a named refusal, got: {object}"
+    assert_eq!(
+        out,
+        "inet_pton(): Argument #1 ($ip) must be of type string, array given\n\
+         inet_ntop(): Argument #1 ($ip) must be of type string, array given\n\
+         inet_pton(): Argument #1 ($ip) must be of type string, stdClass given\n\
+         ip2long(): Argument #1 ($ip) must be of type string, array given\n\
+         string(8) \"10.0.0.1\"\nint(167772161)\n"
     );
 }

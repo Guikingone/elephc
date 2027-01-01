@@ -359,6 +359,10 @@ pub(in crate::codegen) fn lower_argument_mixed_to_union(
     // php binds the argument inside the callee: a deprecation an arm prints names the callee's
     // declaration line, so that site is published for the helper and the caller's put back after.
     let site_symbol = abi::php_site_symbol(&ctx.emitter.target);
+    // An internal callee has no declaration line: its diagnostics name the call itself.
+    if declaration.is_none() {
+        super::super::super::core_builtins::publish_diagnostic_site(ctx, inst);
+    }
     super::super::super::enums::emit_publish_declaration_site(
         ctx,
         &site_symbol,

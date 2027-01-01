@@ -93,11 +93,16 @@ fn test_circular_include_error() {
     ));
 }
 
-/// Verifies `require` of a nonexistent file produces a compile error.
+/// A `require` of a file that does not exist is php's warning and catchable `Error` when it runs;
+/// the statements before it have run and the build stands.
 #[test]
 fn test_require_missing_file_error() {
-    assert!(compile_files_fails(
-        &[("main.php", "<?php require 'nonexistent.php';"),],
-        "main.php"
-    ));
+    let out = compile_and_run_files(
+        &[(
+            "main.php",
+            r#"<?php echo "a"; try { @require 'nonexistent.php'; echo "b"; } catch (Error $e) { echo "|", get_class($e), ": ", strstr($e->getMessage(), " (", true); }"#,
+        )],
+        "main.php",
+    );
+    assert_eq!(out, "a|Error: Failed opening required 'nonexistent.php'");
 }

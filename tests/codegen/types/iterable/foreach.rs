@@ -283,7 +283,7 @@ fn test_by_ref_foreach_nested_json_decode_assoc_payloads() {
 /// This test used to pin the opposite behavior — a compiler-internal
 /// `Fatal error: foreach over iterable with unsupported kind` and exit code 70. Reference PHP
 /// 8.5.6 (`php -d xdebug.mode=off`) prints `S` on stdout,
-/// `Warning: foreach() argument must be of type array|object, int given` on stderr, and exits 0;
+/// a blank line then `Warning: foreach() argument must be of type array|object, int given`, and exits 0;
 /// elephc now matches, including php's ` in <file> on line <n>` tail; the file is the test's
 /// temporary path, so only the message and the line are asserted.
 #[test]
@@ -304,12 +304,12 @@ fn test_mixed_foreach_over_non_iterable_warns_and_preserves_prior_side_effects()
     assert_eq!(out.stdout, "S");
     assert!(
         out.stderr
-            .starts_with("Warning: foreach() argument must be of type array|object, int given in "),
+            .starts_with("\nWarning: foreach() argument must be of type array|object, int given in "),
         "{}",
         out.stderr
     );
     assert!(out.stderr.ends_with(" on line 7\n"), "{}", out.stderr);
-    assert_eq!(out.stderr.lines().count(), 1, "{}", out.stderr);
+    assert_eq!(out.stderr.lines().count(), 2, "{}", out.stderr);
 }
 
 /// Verifies `foreach` over an `iterable`-typed `Iterator` implementation emits the correct keys and

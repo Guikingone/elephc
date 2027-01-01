@@ -651,9 +651,8 @@ fn lower_chunk_split_x86_64(ctx: &mut FunctionContext<'_>, inst: &Instruction) -
 
 /// Lowers both `strtr()` shapes through their shared runtime helpers.
 ///
-/// The form is selected from the STATIC type of `$from`, not from the operand count: a named
-/// `strtr(string: $s, from: [...])` call still materializes the trailing `$to` default, so an
-/// array `$from` always means the replacement-pair form. Its container shape then picks
+/// A present, non-null `$to` selects the byte form; the replacement-pair form has none, or the
+/// null default a named call materializes beside an array `$from`. Its container shape then picks
 /// between the hash helper and the indexed-array wrapper that converts before replacing.
 pub(crate) fn lower_strtr(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> Result<()> {
     super::super::ensure_arg_count_between(inst, "strtr", 2, 3)?;
@@ -662,7 +661,16 @@ pub(crate) fn lower_strtr(ctx: &mut FunctionContext<'_>, inst: &Instruction) -> 
     // it from the two-argument form used to be the `_` arm here, and it is silent: the pairwise
     // lowering reads a `$to` that is not there, gets a zero-length destination list, and returns
     // the subject UNCHANGED. `strtr($s, (array) $mixed)` answered `abc` for `['a' => 'X']`.
-    if inst.operands.len() >= 3 {
+    // A named `strtr(string: $s, from: $pairs)` carries the `$to` default as a null operand, so
+    // an array `$from` beside it is still the two-argument form.
+    let omitted_to = match inst.operands.get(2) {
+        Some(to) => {
+            ctx.value_php_type(*to)?.codegen_repr() == PhpType::Void
+                && matches!(ctx.value_php_type(pairs)?, PhpType::Array(_) | PhpType::AssocArray { .. })
+        }
+        None => true,
+    };
+    if !omitted_to {
         return lower_strtr_pairwise(ctx, inst);
     }
     let (helper, mixed_values) = match ctx.value_php_type(pairs)? {

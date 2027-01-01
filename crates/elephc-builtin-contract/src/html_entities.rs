@@ -117,7 +117,11 @@ pub fn html_entity_is_kept(body: &[u8], flags: i64) -> bool {
     let doctype = flags & DOCTYPE_MASK;
     if let Some(numeric) = body.strip_prefix(b"#") {
         let (digits, radix) = match numeric.first() {
-            Some(b'x') | Some(b'X') => (&numeric[1..], 16),
+            // php reads the digits with `strtol()`, which takes a `0x` of its own.
+            Some(b'x') | Some(b'X') => match &numeric[1..] {
+                [b'0', b'x' | b'X', digits @ ..] => (digits, 16),
+                digits => (digits, 16),
+            },
             _ => (numeric, 10),
         };
         if digits.is_empty() || !digits.iter().all(|byte| (*byte as char).is_digit(radix)) {
@@ -229,6 +233,9 @@ mod tests {
     #[test]
     fn numeric_references_are_checked_only_under_ent_disallowed() {
         assert!(html_entity_is_kept(b"#1", 16));
+        assert!(html_entity_is_kept(b"#x0x27", 3));
+        assert!(!html_entity_is_kept(b"#x0x", 3));
+        assert!(!html_entity_is_kept(b"#0x27", 3));
         assert!(html_entity_is_kept(b"#xD800", 16));
         assert!(!html_entity_is_kept(b"#1", 16 | 128));
         assert!(!html_entity_is_kept(b"#xFFFE", 16 | 128));

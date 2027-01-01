@@ -595,6 +595,11 @@ impl Checker {
                     self.record_builtin_argument_type_error(arg_span, message);
                     return Ok(Some(def.return_type.clone()));
                 }
+                if let Some((arg_span, message)) =
+                    self.reject_new_object_at_string_param(name, &def.params, def.variadic.is_some(), args)
+                {
+                    self.record_builtin_argument_type_error(arg_span, message);
+                }
                 let semantic_input = crate::builtins::semantics::BuiltinSemanticInput {
                     name: &builtin_key,
                     args,
@@ -703,6 +708,7 @@ impl Checker {
                 }
             }
             self.record_array_operand_rejection_sites(name, args, env);
+            self.record_array_at_hooked_string_param(name, def, args, env)?;
             return Ok(Some(ret));
         }
 
@@ -710,6 +716,101 @@ impl Checker {
             return language_constructs::check(self, &builtin_key, args, span, env).map(Some);
         }
         Ok(None)
+    }
+
+    /// Records php's `TypeError` for an array at a by-value `string` parameter of a builtin whose
+    /// checker hook accepted the call. Most hooks only compute a result type (`inet_pton()`,
+    /// `ip2long()`), so the array used to reach the backend, which refused the whole program.
+    /// Builtins without a hook are judged before their result type is resolved.
+    fn record_array_at_hooked_string_param(
+        &mut self,
+        name: &str,
+        def: &crate::builtins::registry::BuiltinDef,
+        args: &[Expr],
+        env: &TypeEnv,
+    ) -> Result<(), CompileError> {
+        if name.starts_with("__elephc_") || php_accepts_array_at_string_param(name) {
+            return Ok(());
+        }
+        let params: Vec<(String, PhpType)> = def
+            .params
+            .iter()
+            .enumerate()
+            .map(|(index, (param, ty))| {
+                let by_ref = def.ref_params.get(index).copied().unwrap_or(false);
+                (param.clone(), if by_ref { PhpType::Mixed } else { ty.clone() })
+            })
+            .collect();
+        if !params.iter().any(|(_, ty)| *ty == PhpType::Str) {
+            return Ok(());
+        }
+        let contextual = contextual_callback_arg_positions(name);
+        let mut arg_types = Vec::with_capacity(args.len());
+        for (index, arg) in args.iter().enumerate() {
+            let by_ref = def.ref_params.get(index).copied().unwrap_or(false);
+            arg_types.push(if by_ref || contextual.contains(&index) {
+                PhpType::Mixed
+            } else {
+                self.infer_type(arg, env)?
+            });
+        }
+        let variadic = def.variadic.is_some();
+        let Some((span, message)) =
+            reject_array_at_string_param(name, &params, variadic, args, &arg_types)
+                .or_else(|| self.reject_new_object_at_string_param(name, &params, variadic, args))
+        else {
+            return Ok(());
+        };
+        if self.strict_locals {
+            return Err(CompileError::new(span, &message));
+        }
+        self.record_builtin_argument_type_error(span, message);
+        Ok(())
+    }
+
+    /// Finds a `new C(...)` written at a `string` parameter when `C` has no `__toString()`, with
+    /// php's `TypeError` text. `new` names the exact class, so no subclass can bring the method;
+    /// any other object expression is judged by its run-time class when the call is lowered.
+    fn reject_new_object_at_string_param(
+        &self,
+        name: &str,
+        params: &[(String, PhpType)],
+        variadic: bool,
+        args: &[Expr],
+    ) -> Option<(Span, String)> {
+        if name.starts_with("__elephc_") || php_accepts_array_at_string_param(name) {
+            return None;
+        }
+        // A spread before the argument leaves its position unknown until run time.
+        if args.iter().any(|arg| matches!(arg.kind, ExprKind::Spread(_))) {
+            return None;
+        }
+        let fixed = if variadic { params.len().saturating_sub(1) } else { params.len() };
+        args.iter().enumerate().find_map(|(index, arg)| {
+            let (index, value) = match &arg.kind {
+                ExprKind::NamedArg { name: written, value } => {
+                    (params[..fixed].iter().position(|(param, _)| param == written)?, value.as_ref())
+                }
+                _ => (index, arg),
+            };
+            let ExprKind::NewObject { class_name, .. } = &value.kind else { return None };
+            let (param, ty) = params[..fixed].get(index)?;
+            let class = class_name.as_str().trim_start_matches('\\');
+            if crate::parser::is_anonymous_class_name(class) {
+                return None;
+            }
+            let info = self.classes.get(class)?;
+            if *ty != PhpType::Str || info.methods.contains_key(&crate::names::php_symbol_key("__toString")) {
+                return None;
+            }
+            Some((
+                arg.span,
+                format!(
+                    "{name}(): Argument #{} (${param}) must be of type string, {class} given",
+                    index + 1
+                ),
+            ))
+        })
     }
 }
 

@@ -577,3 +577,30 @@ gc_collect_cycles();
     assert_eq!(acyclic_allocs, acyclic_frees, "acyclic baseline leaked");
     assert_eq!(cyclic_allocs, cyclic_frees, "the cycle was not fully reclaimed");
 }
+
+/// The value `??` and `?:` tested is released before the default runs, so a default that throws
+/// leaves nothing behind: a boxed null, a falsy string and an empty array each stay leak-free.
+#[test]
+fn test_gc_throwing_lazy_default_releases_the_tested_value() {
+    let source = r#"<?php
+class Holder { public int $known = 1; }
+function property(Holder $holder, string $name): void { try { echo $holder->$name ?? throw new RuntimeException("property"); } catch (RuntimeException $e) { echo $e->getMessage(), "|"; } }
+function element(array $values): void { try { echo $values['k'] ?? throw new RuntimeException("element"); } catch (RuntimeException $e) { echo $e->getMessage(), "|"; } }
+function text(string $value): void { try { echo substr($value, 1) ?: throw new RuntimeException("text"); } catch (RuntimeException $e) { echo $e->getMessage(), "|"; } }
+function slice(array $values): mixed { return array_slice($values, 1) ?: throw new RuntimeException("slice"); }
+property(new Holder(), $argc > 5 ? "known" : "absent");
+element($argc > 5 ? ['k' => 'a'] : ['z' => 2.5]);
+text($argc > 5 ? "abc" : "a");
+try { slice([$argc]); } catch (RuntimeException $e) { echo $e->getMessage(); }
+"#;
+    for optimized in [true, false] {
+        let out = if optimized {
+            compile_and_run_with_heap_debug(source)
+        } else {
+            without_ir_opt(|| compile_and_run_with_heap_debug(source))
+        };
+        assert!(out.success, "{}", out.stderr);
+        assert_eq!(out.stdout, "property|element|text|slice");
+        assert!(out.stderr.contains("HEAP DEBUG: leak summary: clean"), "{}", out.stderr);
+    }
+}

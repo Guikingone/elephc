@@ -121,6 +121,21 @@ pub(super) fn lower_is_callable_with_options(
     ))
 }
 
+/// The replacement pairs of a two-argument `strtr()` call, whose arguments may be named in
+/// either order; `None` when the names are not `string` and `from`.
+fn strtr_pairs_argument(args: &[Expr]) -> Option<&Expr> {
+    let named = |wanted: &str| {
+        args.iter().find_map(|arg| match &arg.kind {
+            ExprKind::NamedArg { name, value } if name == wanted => Some(value.as_ref()),
+            _ => None,
+        })
+    };
+    match &args.get(1)?.kind {
+        ExprKind::NamedArg { .. } => named("from"),
+        _ => args.get(1),
+    }
+}
+
 /// Routes narrowly supported builtin arities to their elephc-PHP compatibility helpers.
 pub(super) fn lower_backend_gap_builtin_shape(
     ctx: &mut LoweringContext<'_, '_>,
@@ -1208,16 +1223,15 @@ pub(super) fn lower_backend_gap_builtin_shape(
         // reaches the string fast path without routing to itself.
         && expr.span.line != 0
         && expr.span.line < crate::span::SYNTHETIC_LINE_BASE
-        && !crate::types::call_args::has_named_args(args)
         && !args.iter().any(is_spread_arg)
-        && match materialized_expr_type_for_merge(ctx, &args[1]).codegen_repr() {
+        && strtr_pairs_argument(args).is_some_and(|pairs| match materialized_expr_type_for_merge(ctx, pairs).codegen_repr() {
             PhpType::Array(value) | PhpType::AssocArray { value, .. } => {
                 value.codegen_repr() != PhpType::Str
             }
             // An array only known to be one at run time: its values are boxed cells.
             PhpType::Mixed | PhpType::Union(_) => true,
             _ => false,
-        }
+        })
     {
         return Some(lower_function_call(
             ctx,

@@ -9,7 +9,7 @@
 
 use crate::support::*;
 
-/// Preserves main's float division and integer modulo for nullable and scalar Number unions.
+/// A nullable or scalar Number union divides and takes the modulo like php: `null / 2` is `int(0)`.
 #[test]
 fn test_bcmath_number_union_division_modulo() {
     let out = compile_and_run(r#"<?php
@@ -24,8 +24,7 @@ showUnionNumber(divideUnionNumber(null));
 showUnionNumber(moduloUnionNumber(new BcMath\Number('7')));
 showUnionNumber(moduloUnionNumber(9));
 "#);
-    // Main represents scalar division as float, including the nullable fallback.
-    assert_eq!(out, "1.5|float(0)\n3|int(1)\n");
+    assert_eq!(out, "1.5|int(0)\n3|int(1)\n");
 }
 
 /// Constructs a namespaced Number and checks its exact decimal methods and scale.
@@ -138,6 +137,27 @@ foreach (RoundingMode::cases() as $mode) {
     assert_eq!(out, "HalfAwayFromZero:-3|HalfTowardsZero:-2|HalfEven:-2|HalfOdd:-3|TowardsZero:-2|AwayFromZero:-3|NegativeInfinity:-3|PositiveInfinity:-2|");
 }
 
+/// A null at a Number parameter is php's deprecation and 0, a fractional float php's precision
+/// deprecation and the truncated integer; each names the calling line.
+#[test]
+fn test_bcmath_number_null_and_float_parameters_are_deprecated() {
+    let out = compile_and_run_capture(r#"<?php
+function probe(mixed $v): void {
+    $n = new BcMath\Number('2.5');
+    echo (new BcMath\Number($v))->value, '|', $n->add($v)->value, "\n";
+}
+probe($argc > 5 ? 1 : null);
+probe($argc + 0.5);
+echo (new BcMath\Number(null))->value;
+"#);
+    assert!(out.success, "{}", out.stderr);
+    assert_eq!(out.stdout, "0|2.5\n1|3.5\n0");
+    let count = |text: &str| out.stderr.matches(text).count();
+    assert_eq!(count("BcMath\\Number::__construct(): Passing null to parameter #1 ($num) of type string|int is deprecated"), 2, "{}", out.stderr);
+    assert_eq!(count("BcMath\\Number::add(): Passing null to parameter #1 ($num) of type BcMath\\Number|string|int is deprecated"), 1, "{}", out.stderr);
+    assert_eq!(count("Implicit conversion from float 1.5 to int loses precision"), 2, "{}", out.stderr);
+}
+
 /// Handles object values hidden in mixed storage while preserving scalar fallback semantics.
 #[test]
 fn test_bcmath_number_mixed_operators() {
@@ -150,7 +170,7 @@ echo decimal_add($number, 2)->value, '|', decimal_div($number, 8)->value, '|';
 echo decimal_compare($number, '1.200'), '|';
 var_dump(decimal_add(2, 3), decimal_div(8, 2));
 "#);
-    assert_eq!(out, "3.20|0.15|0|int(5)\nfloat(4)\n");
+    assert_eq!(out, "3.20|0.15|0|int(5)\nint(4)\n");
 }
 
 /// Unordered values never satisfy relational operators, while booleans use Number truthiness.

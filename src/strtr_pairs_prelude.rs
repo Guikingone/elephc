@@ -32,17 +32,18 @@ pub(crate) fn declarations() -> Program {
     php_semantics_declarations(|| vec![strtr_pairs_fn()])
 }
 
-/// Builds `__elephc_strtr_pairs(string $string, array $pairs): string`.
+/// Builds `__elephc_strtr_pairs(string $string, array $from): string`, with php's own
+/// parameter names so a named `strtr(string: $s, from: $pairs)` binds.
 fn strtr_pairs_fn() -> Stmt {
     function(STRTR_PAIRS_NAME)
         .param("string", TypeExpr::Str)
-        .param("pairs", t_array())
+        .param("from", t_array())
         .returns(TypeExpr::Str)
         .body(vec![
             // Copy-on-write from the caller's pairs, so the copy keeps their list or hash shape.
-            s_assign("spelled", e_var("pairs")),
+            s_assign("spelled", e_var("from")),
             s_foreach(
-                e_var("pairs"),
+                e_var("from"),
                 Some("key"),
                 "value",
                 vec![s_array_assign(

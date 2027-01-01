@@ -13,6 +13,9 @@
 //! - The probe never stops at a tombstone: only an empty slot (or having probed every slot)
 //!   proves the key absent, and the new entry then takes the FIRST non-live slot of the chain
 //!   so tombstones are reused instead of accumulating.
+//! - Only an insertion grows the table. Overwriting a key keeps every entry in its slot, so a
+//!   walk over a private table may overwrite the entries it has read: its cursor is a slot number,
+//!   which a rebuild changes.
 //! - When that walk reached min(256, max(8, capacity / 4)) slots and the chosen slot is a
 //!   tombstone, the entries are rebuilt without tombstones (`__rt_hash_compact`) and the write
 //!   restarts from the hash. A compacted table has no tombstone, so the restart cannot compact
@@ -48,7 +51,7 @@ use super::hash_layout;
 mod persistent_references;
 
 /// hash_set: insert or update a normalized int/string key-value pair in the hash table.
-/// Grows the table automatically if load factor exceeds 75%, persists newly
+/// Grows the table automatically when an INSERTION finds its load factor at 75%, persists newly
 /// inserted string keys, and releases overwritten heap-backed values on update.
 /// Input:  x0=hash_table_ptr, x1=key_lo, x2=key_hi (-1 means integer key), x3=value_lo, x4=value_hi, x5=value_tag
 /// Output: x0=hash_table_ptr (may differ if table was reallocated)
@@ -105,20 +108,7 @@ pub fn emit_hash_set(emitter: &mut Emitter) {
     emitter.label("__rt_hash_set_ready");
     emitter.instruction("str x0, [sp, #0]");                                    // save the unique hash_table_ptr
 
-    // -- check load factor: grow if count * 4 >= capacity * 3 (75%) --
-    emitter.instruction("ldr x5, [x0]");                                        // x5 = count
-    emitter.instruction("ldr x6, [x0, #8]");                                    // x6 = capacity
-    emitter.instruction("lsl x7, x5, #2");                                      // x7 = count * 4
-    emitter.instruction("mov x8, #3");                                          // multiplier
-    emitter.instruction("mul x8, x6, x8");                                      // x8 = capacity * 3
-    emitter.instruction("cmp x7, x8");                                          // count*4 >= capacity*3?
-    emitter.instruction("b.lt __rt_hash_set_no_grow");                          // skip growth if under threshold
-
-    // -- grow the hash table --
-    emitter.instruction("bl __rt_hash_grow");                                   // x0 = new table (doubled capacity)
-    emitter.instruction("str x0, [sp, #0]");                                    // update saved table pointer
-
-    emitter.label("__rt_hash_set_no_grow");
+    emitter.label("__rt_hash_set_rehash");
 
     // -- hash the key --
     emitter.instruction("ldr x1, [sp, #8]");                                    // reload incoming key_ptr
@@ -184,6 +174,17 @@ pub fn emit_hash_set(emitter: &mut Emitter) {
     // -- key absent: pick the first non-live slot of its probe chain --
     // x9 = current probe index, x10 = slots probed so far, x5 = table, x6 = capacity.
     emitter.label("__rt_hash_set_absent");
+    // -- only an insertion grows: count * 4 >= capacity * 3 (75%) --
+    emitter.instruction("ldr x13, [x5]");                                       // x13 = live entry count
+    emitter.instruction("lsl x13, x13, #2");                                    // x13 = count * 4
+    emitter.instruction("add x14, x6, x6, lsl #1");                             // x14 = capacity * 3
+    emitter.instruction("cmp x13, x14");                                        // has the table reached the growth threshold?
+    emitter.instruction("b.lt __rt_hash_set_absent_fits");                      // no: the table takes one more entry as it is
+    emitter.instruction("ldr x0, [sp, #0]");                                    // pass the unique table to the grow helper
+    emitter.instruction("bl __rt_hash_grow");                                   // double the capacity; the slots are numbered anew
+    emitter.instruction("str x0, [sp, #0]");                                    // publish the grown table
+    emitter.instruction("b __rt_hash_set_rehash");                              // find the insertion slot in the grown table
+    emitter.label("__rt_hash_set_absent_fits");
     emitter.instruction("ldr x9, [sp, #48]");                                   // reload the probe index the chain ended on
     emitter.instruction("cbz x10, __rt_hash_set_insert");                       // nothing was skipped: the first probed slot is the empty one
     emitter.instruction("lsr x14, x6, #2");                                     // x14 = capacity / 4
@@ -226,7 +227,7 @@ pub fn emit_hash_set(emitter: &mut Emitter) {
     emitter.instruction("ldr x0, [sp, #0]");                                    // reload the table whose chains hold tombstones
     emitter.instruction("bl __rt_hash_compact");                                // rebuild its entries at the same capacity, keeping the header identity
     emitter.instruction("str x0, [sp, #0]");                                    // publish the compacted table
-    emitter.instruction("b __rt_hash_set_no_grow");                             // hash the key again against the compacted entries
+    emitter.instruction("b __rt_hash_set_rehash");                              // hash the key again against the compacted entries
 
     // -- insert into the first non-live slot --
     emitter.label("__rt_hash_set_insert");
@@ -627,24 +628,15 @@ fn emit_hash_set_linux_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_hash_set_x86_ready");
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // save the unique hash-table pointer that subsequent probe logic must mutate
 
-    // -- check load factor: grow if count * 4 >= capacity * 3 (75%) --
-    emitter.instruction("mov r10, QWORD PTR [rax]");                            // load the current live-entry count
-    emitter.instruction("mov r11, QWORD PTR [rax + 8]");                        // load the current table capacity
-    emitter.instruction("mov r12, r10");                                        // copy count before scaling it
-    emitter.instruction("shl r12, 2");                                          // scaled_count = count * 4
-    emitter.instruction("lea r13, [r11 + r11 * 2]");                            // scaled_capacity = capacity * 3
-    emitter.instruction("cmp r12, r13");                                        // has the table reached the growth threshold?
-    emitter.instruction("jl __rt_hash_set_no_grow_x");                          // skip growth while under the load threshold
-    emitter.instruction("mov rdi, rax");                                        // pass the unique table to the grow helper
-    emitter.instruction("call __rt_hash_grow");                                 // double the hash table capacity before probing
-    emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // save the grown table pointer
-    emitter.label("__rt_hash_set_no_grow_x");
+    emitter.label("__rt_hash_set_rehash_x");
 
     emitter.instruction("mov rdi, QWORD PTR [rbp - 16]");                       // reload the incoming key low word after the copy-on-write helper clobbered caller-saved argument registers
     emitter.instruction("mov rsi, QWORD PTR [rbp - 24]");                       // reload the incoming key high word after the copy-on-write helper clobbered caller-saved argument registers
     emitter.instruction("call __rt_hash_key_hash");                             // compute the 64-bit hash for the normalized inserted key
     emitter.instruction("mov r10, QWORD PTR [rbp - 8]");                        // reload the hash-table pointer after the hash helper returns
     emitter.instruction("mov r11, QWORD PTR [r10 + 8]");                        // load the table capacity for the modulo operation and linear-probe loop
+    emitter.instruction("test r11, r11");                                       // does the table have any entry storage yet?
+    emitter.instruction("je __rt_hash_set_absent");                             // no: the key is absent, and the insertion allocates it
     emitter.instruction("xor edx, edx");                                        // clear the high dividend half before dividing the 64-bit hash by the capacity
     emitter.instruction("div r11");                                             // compute hash % capacity using the SysV integer divide remainder register
     emitter.instruction("mov QWORD PTR [rbp - 56], rdx");                       // save the initial probe index so the loop can survive helper calls
@@ -692,6 +684,19 @@ fn emit_hash_set_linux_x86_64(emitter: &mut Emitter) {
     // -- key absent: pick the first non-live slot of its probe chain --
     // r12 addresses the probed slot when nothing was skipped; otherwise the chain is rescanned.
     emitter.label("__rt_hash_set_absent");
+    // -- only an insertion grows: count * 4 >= capacity * 3 (75%) --
+    emitter.instruction("mov r10, QWORD PTR [rbp - 8]");                        // reload the unique hash-table pointer
+    emitter.instruction("mov r11, QWORD PTR [r10 + 8]");                        // load the current table capacity
+    emitter.instruction("mov rax, QWORD PTR [r10]");                            // load the current live-entry count
+    emitter.instruction("shl rax, 2");                                          // scaled_count = count * 4
+    emitter.instruction("lea r13, [r11 + r11 * 2]");                            // scaled_capacity = capacity * 3
+    emitter.instruction("cmp rax, r13");                                        // has the table reached the growth threshold?
+    emitter.instruction("jl __rt_hash_set_absent_fits");                        // no: the table takes one more entry as it is
+    emitter.instruction("mov rdi, r10");                                        // pass the unique table to the grow helper
+    emitter.instruction("call __rt_hash_grow");                                 // double the capacity; the slots are numbered anew
+    emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // publish the grown table
+    emitter.instruction("jmp __rt_hash_set_rehash_x");                          // find the insertion slot in the grown table
+    emitter.label("__rt_hash_set_absent_fits");
     emitter.instruction("mov rax, QWORD PTR [rbp - 96]");                       // reload the number of slots probed before the chain ended
     emitter.instruction("test rax, rax");                                       // was the first probed slot already the empty one?
     emitter.instruction("je __rt_hash_set_insert");                             // yes, r12 already addresses it
@@ -744,7 +749,7 @@ fn emit_hash_set_linux_x86_64(emitter: &mut Emitter) {
     emitter.instruction("mov rdi, QWORD PTR [rbp - 8]");                        // reload the table whose chains hold tombstones
     emitter.instruction("call __rt_hash_compact");                              // rebuild its entries at the same capacity, keeping the header identity
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // publish the compacted table
-    emitter.instruction("jmp __rt_hash_set_no_grow_x");                         // hash the key again against the compacted entries
+    emitter.instruction("jmp __rt_hash_set_rehash_x");                          // hash the key again against the compacted entries
     emitter.label("__rt_hash_set_full");
     emitter.instruction("jmp __rt_hash_set_reference_done_x");                  // no free slot: leave through the epilogue returning the unchanged table
 
@@ -1126,9 +1131,14 @@ mod tests {
             assert!(loop_body.contains(to_advance), "{name}: a tombstone must advance the probe");
             assert!(assembly.contains("__rt_hash_set_absent:\n"), "{name}: missing absent path");
             assert!(assembly.contains("__rt_hash_set_scan_found:\n"), "{name}: absent path must scan for the first non-live slot");
+            let grow = if name == "linux-x86_64" { "call __rt_hash_grow\n" } else { "bl __rt_hash_grow\n" };
+            let code: String = assembly.lines().map(|line| line.split("//").next().unwrap_or(line).split(" #").next().unwrap_or(line).trim_end().to_string() + "\n").collect();
+            let (before_absent, after_absent) = code.split_once("__rt_hash_set_absent:\n").unwrap();
+            assert!(!before_absent.contains(grow), "{name}: overwriting a key must not rebuild the table an iterator walks");
+            assert!(after_absent.contains(grow), "{name}: an insertion must grow a loaded table");
             let compact = assembly.split("__rt_hash_set_compact:\n").nth(1).unwrap_or_else(|| panic!("{name}: missing compaction path"));
             let call = if name == "linux-x86_64" { "call __rt_hash_compact" } else { "bl __rt_hash_compact" };
-            let retry = if name == "linux-x86_64" { "jmp __rt_hash_set_no_grow_x" } else { "b __rt_hash_set_no_grow" };
+            let retry = if name == "linux-x86_64" { "jmp __rt_hash_set_rehash_x" } else { "b __rt_hash_set_rehash" };
             let compact = compact.split("__rt_hash_set_insert:\n").next().unwrap();
             assert!(compact.contains(call), "{name}: compaction must rebuild the entries");
             assert!(compact.contains(retry), "{name}: compaction must redo the hash and the insertion");

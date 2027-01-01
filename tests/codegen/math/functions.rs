@@ -141,6 +141,7 @@ var_dump(M_SQRT3 * M_SQRT3, defined('M_EULER'), constant('M_LNPI'));
 /// return the same bits as compiled code.
 #[test]
 fn test_math_libm_additions_inside_eval() {
+    let _eval = with_eval();
     let out = compile_and_run(
         r#"<?php
 var_dump(eval('return [acosh(2.5), asinh(-1.5), atanh(0.5), expm1(1e-10), log1p(1e-10), fpow(0, -1), fpow(2, 0.5)];')
@@ -162,6 +163,7 @@ var_dump(eval('return function_exists("fpow") && function_exists("log1p") && def
 /// literal, because their last bit depends on the platform's C library.
 #[test]
 fn test_eval_math_keeps_full_float_precision() {
+    let _eval = with_eval();
     let output = compile_and_run_capture(
         r#"<?php
 var_dump(eval('return sinh(M_PI);') === sinh(M_PI), eval('return hypot(1/3, 2/3);') === hypot(1/3, 2/3));

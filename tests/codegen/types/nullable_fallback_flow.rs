@@ -2727,7 +2727,8 @@ run(10); run(null); coalesced(null);
     }
 }
 
-/// Incoming nullable references retain their tagged cell and diagnose an unrepresentable float.
+/// Incoming nullable references retain their tagged cell; a step past the integer range leaves the
+/// float php leaves, since a by-reference parameter's type only binds the incoming value.
 #[test]
 fn test_nullable_fallback_flow_review_incoming_reference_runtime() {
     let source = r#"<?php
@@ -2741,13 +2742,15 @@ run(5); run(null);
             let loop_source = source.replace("if ($value !== null) { $value++; }",
                 "foreach ([1] as $i) { if ($value !== null) { $value++; } }");
             assert_nullable_flow_heap_output(&loop_source, "int(6)\nNULL\n");
-            for (update, initial) in [("$value++;", "9223372036854775807"), ("$value--;", "(-9223372036854775807 - 1)")] {
+            for (update, initial, expected) in [
+                ("$value++;", "9223372036854775807", "float(9.223372036854776E+18)\n"),
+                ("$value--;", "(-9223372036854775807 - 1)", "float(-9.223372036854776E+18)\n"),
+            ] {
                 for body in [format!("if ($value !== null) {{ {update} }}"),
                     format!("foreach ([1] as $i) {{ if ($value !== null) {{ {update} }} }}")]
                 {
                     let overflow = format!("<?php function update(?int &$value): void {{ {body} }} function run(?int $value): void {{ update($value); var_dump($value); }} run({initial});");
-                    let error = compile_and_run_expect_failure(&overflow);
-                    assert!(error.contains("integer overflow") && error.contains("this storage cannot hold"), "{error}");
+                    assert_nullable_flow_heap_output(&overflow, expected);
                 }
             }
         };

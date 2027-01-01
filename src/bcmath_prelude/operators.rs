@@ -101,7 +101,7 @@ pub(super) fn declarations() -> Program {
                     vec![s_return(decimal(e_cast(CastType::Int, e_var("_bcparameter"))))], vec![], None),
                 s_if(e_binop(global_call("is_float", vec![e_var("_bcparameter")]), BinOp::And,
                     global_call("__elephc_bcnumber_float_fits", vec![e_var("_bcparameter")])),
-                    vec![s_return(decimal(e_cast(CastType::Int, e_var("_bcparameter"))))], vec![], None),
+                    vec![s_return(global_call("__elephc_bcnumber_operand", vec![e_var("_bcparameter")]))], vec![], None),
                 s_return(decimal(e_var("_bcparameter"))),
             ]).build(),
         function("__elephc_bcnumber_type").param("_bctype", t_mixed()).returns(TypeExpr::Str)

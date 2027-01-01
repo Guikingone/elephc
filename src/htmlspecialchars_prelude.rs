@@ -198,10 +198,10 @@ pub(crate) fn code_point_allowed_xml() -> Expr {
     )
 }
 
-/// php-src's `unicode_cp_is_allowed` for HTML5 over the variable `$cp`.
+/// The HTML5 code points a reference over the variable `$cp` is DECODED to: php's
+/// `unicode_cp_is_allowed` minus the surrogates, which have no UTF-8 spelling.
 pub(crate) fn code_point_allowed_html5() -> Expr {
     let allowed = code_point_allowed_html5_without_surrogates();
-    // php-src never accepts the UTF-16 surrogates U+D800..U+DFFF.
     e_binop(
         allowed,
         BinOp::And,
@@ -213,7 +213,8 @@ pub(crate) fn code_point_allowed_html5() -> Expr {
     )
 }
 
-/// The HTML5 rule before the surrogate exclusion.
+/// php-src's `unicode_cp_is_allowed` for HTML5 over the variable `$cp`; it lets U+D800..U+DFFF
+/// through, so `htmlspecialchars()` keeps `&#xD800;` as written.
 fn code_point_allowed_html5_without_surrogates() -> Expr {
     let cp_between = |low: i64, high: i64| {
         e_binop(
@@ -268,7 +269,7 @@ fn entity_is_kept_fn() -> Stmt {
         )
     };
     let code_point_allowed_xml = code_point_allowed_xml();
-    let code_point_allowed_html5 = code_point_allowed_html5();
+    let code_point_allowed_html5 = code_point_allowed_html5_without_surrogates();
     let numeric = vec![
         s_assign("digits", e_call("substr", vec![e_var("body"), e_int(1)])),
         s_assign(
@@ -289,7 +290,20 @@ fn entity_is_kept_fn() -> Stmt {
         ),
         s_if(
             e_var("hex"),
-            vec![s_assign("digits", e_call("substr", vec![e_var("digits"), e_int(1)]))],
+            vec![
+                s_assign("digits", e_call("substr", vec![e_var("digits"), e_int(1)])),
+                // php reads the digits with `strtol()`, which takes a `0x` of its own.
+                s_if(
+                    e_binop(
+                        e_call("strtolower", vec![e_call("substr", vec![e_var("digits"), e_int(0), e_int(2)])]),
+                        BinOp::StrictEq,
+                        e_str("0x"),
+                    ),
+                    vec![s_assign("digits", e_call("substr", vec![e_var("digits"), e_int(2)]))],
+                    vec![],
+                    None,
+                ),
+            ],
             vec![],
             None,
         ),

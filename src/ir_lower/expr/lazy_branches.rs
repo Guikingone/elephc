@@ -83,8 +83,9 @@ pub(super) fn lower_null_coalesce(
     ctx.builder.position_at_end(default_block);
     ctx.restore_initialized_slots(split_initialized.clone());
     join.enter_arm(ctx);
-    store_branch_expr_into_temp(ctx, &temp_name, result_type.clone(), default, expr.span);
+    // The tested null goes first, as in php: a default that throws or returns leaves this arm.
     release_discarded_branch_value(ctx, value, expr.span);
+    store_branch_expr_into_temp(ctx, &temp_name, result_type.clone(), default, expr.span);
     let default_reachable = !ctx.builder.insertion_block_is_terminated();
     let default_initialized = ctx.initialized_slots_snapshot();
     join.leave_arm(ctx);
@@ -914,8 +915,9 @@ pub(super) fn lower_short_ternary(
     ctx.builder.position_at_end(default_block);
     ctx.restore_initialized_slots(split_initialized.clone());
     join.enter_arm(ctx);
-    store_branch_expr_into_temp(ctx, &temp_name, result_type, default, expr.span);
+    // The falsy value goes first, as in php: a default that throws leaves this arm.
     release_discarded_branch_value(ctx, value, expr.span);
+    store_branch_expr_into_temp(ctx, &temp_name, result_type, default, expr.span);
     let default_reachable = !ctx.builder.insertion_block_is_terminated();
     let default_initialized = ctx.initialized_slots_snapshot();
     join.leave_arm(ctx);

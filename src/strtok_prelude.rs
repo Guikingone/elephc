@@ -13,13 +13,14 @@
 //! - php-src semantics: leading delimiter bytes are skipped, the token runs to the next delimiter
 //!   byte, that delimiter is consumed, `false` means nothing is left, and an empty delimiter list
 //!   yields the rest of the string. The one-argument form (`$token === null`) treats `$string` as
-//!   the delimiter list and continues the stored string. Byte-wise, so binary-safe.
+//!   the delimiter list and continues the stored string; with no stored string it warns and
+//!   answers `false`. The call that finds nothing left forgets the string, as php does. Byte-wise, so binary-safe.
 //! - Built as AST, never parsed from PHP source.
 
 use crate::parser::ast::{BinOp, Expr, Program, Stmt, TypeExpr};
 use crate::synthetic_class::{
     e_binop, e_bool, e_call, e_index, e_int, e_null, e_str, e_var, function,
-    php_semantics_declarations, s_assign, s_if, s_return, s_static, s_while, t_nullable, t_union,
+    php_semantics_declarations, s_assign, s_expr, s_if, s_return, s_static, s_while, t_nullable, t_union,
 };
 
 /// Returns the `strtok()` declaration for injection.
@@ -55,11 +56,29 @@ fn decl_fn_strtok() -> Stmt {
         .body(vec![
             s_static("str", e_str("")),
             s_static("pos", e_int(0)),
+            s_static("started", e_bool(false)),
             s_if(
                 e_binop(e_var("token"), BinOp::StrictEq, e_null()),
-                vec![s_assign("token", e_var("string"))],
+                vec![
+                    s_if(
+                        e_var("started"),
+                        vec![],
+                        vec![],
+                        Some(vec![
+                            s_expr(e_call("__elephc_builtin_warning", vec![e_str(
+                                "strtok(): Both arguments must be provided when starting tokenization",
+                            )])),
+                            s_return(e_bool(false)),
+                        ]),
+                    ),
+                    s_assign("token", e_var("string")),
+                ],
                 vec![],
-                Some(vec![s_assign("str", e_var("string")), s_assign("pos", e_int(0))]),
+                Some(vec![
+                    s_assign("str", e_var("string")),
+                    s_assign("pos", e_int(0)),
+                    s_assign("started", e_bool(true)),
+                ]),
             ),
             s_assign("len", e_call("strlen", vec![e_var("str")])),
             s_while(
@@ -68,7 +87,11 @@ fn decl_fn_strtok() -> Stmt {
             ),
             s_if(
                 e_binop(e_var("pos"), BinOp::GtEq, e_var("len")),
-                vec![s_return(e_bool(false))],
+                vec![
+                    s_assign("str", e_str("")),
+                    s_assign("started", e_bool(false)),
+                    s_return(e_bool(false)),
+                ],
                 vec![],
                 None,
             ),

@@ -166,7 +166,29 @@ static void check_exhaustion(void) {
     CHECK(live_allocations == 0);
 }
 
+/* A walk over a private table overwrites the entries it has read: no entry may change slot. */
+static void check_overwrite_keeps_slots(void) {
+    for (uint64_t count = 1; count <= 48; ++count) {
+        struct hash *hash = hash_new(0, 0);
+        for (uint64_t i = 0; i < count; ++i) CHECK(set(hash, i * 37, UINT64_MAX, i, 0, 0) == hash);
+        struct entry *entries = hash->entries;
+        uint64_t capacity = hash->capacity, seen = 0;
+        CHECK(hash->length == count && capacity >= count);
+        for (uint64_t cursor = hash->head; cursor != UINT64_MAX; cursor = entries[cursor].next) {
+            CHECK(entries[cursor].key == seen * 37 && entries[cursor].value == seen);
+            CHECK(set(hash, entries[cursor].key, UINT64_MAX, 900 + seen, 0, 0) == hash);
+            CHECK(hash->entries == entries && hash->capacity == capacity && hash->length == count);
+            CHECK(entries[cursor].value == 900 + seen);
+            ++seen;
+        }
+        CHECK(seen == count);
+        fixture_release(hash);
+        CHECK(live_allocations == 0);
+    }
+}
+
 int main(void) {
+    check_overwrite_keeps_slots();
     struct hash *hash = hash_new(0, 0);
     struct hash *alias = hash;
     struct header *owner = (struct header *)hash - 1;
