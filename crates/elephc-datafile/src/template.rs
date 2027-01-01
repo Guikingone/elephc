@@ -12,6 +12,7 @@
 //! - A hole starts exactly at its literal: no white space, comment or sign may be added there.
 //! - The table is little-endian: the template count, then per template its identifier, its chunk
 //!   count and each chunk as length and bytes. A template of `n` chunks has `n - 1` holes.
+//!   The rules of `crate::deferred` follow.
 
 use crate::parse::{scalar_at, write_match, Scalar};
 use std::cell::RefCell;
@@ -19,9 +20,13 @@ use std::cell::RefCell;
 thread_local! { static MATCH: RefCell<Vec<u8>> = RefCell::new(Vec::new()); }
 
 /// The serialized `array(0 => id, 1 => values)` for the file at `path` under `root`, or `None`
-/// when it is unreadable or matches no template of `table`.
+/// when it is unreadable or matches no template of `table`. A file the program writes with its
+/// own calls and objects answers under `crate::deferred::DEFERRED_ID` instead.
 pub fn read_match(path: &[u8], root: &[u8], table: &[u8]) -> Option<Vec<u8>> {
-    let (id, values) = match_table(table, &crate::source(path, root)?)?;
+    let source = crate::source(path, root)?;
+    let Some((id, values)) = match_table(table, &source) else {
+        return crate::deferred::read(after_templates(table)?, &source);
+    };
     let mut out = Vec::new();
     write_match(id, values, &mut out);
     Some(out)
@@ -130,7 +135,7 @@ pub fn encode_table(templates: &[Template]) -> Vec<u8> {
 }
 
 /// Reads the next `length` bytes of the table.
-fn take<'a>(table: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
+pub(crate) fn take<'a>(table: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
     if length > table.len() {
         return None;
     }
@@ -140,8 +145,20 @@ fn take<'a>(table: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
 }
 
 /// Reads the next number of the table.
-fn number(table: &mut &[u8]) -> Option<u32> {
+pub(crate) fn number(table: &mut &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes(take(table, 4)?.try_into().ok()?))
+}
+
+/// What follows the templates of `table`.
+fn after_templates(mut table: &[u8]) -> Option<&[u8]> {
+    for _ in 0..number(&mut table)? {
+        number(&mut table)?;
+        for _ in 0..number(&mut table)? {
+            let length = number(&mut table)? as usize;
+            take(&mut table, length)?;
+        }
+    }
+    Some(table)
 }
 
 /// The first template of the encoded `table` that `source` matches, with its hole values.

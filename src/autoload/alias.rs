@@ -97,9 +97,28 @@ pub(super) fn is_alias_marker(doc_comment: Option<&str>) -> bool {
 /// stayed `class ITranslator extends Translator` and the checker refused it ("cannot extend
 /// interface"). An alias of an alias is settled too, so this runs to a fixpoint.
 pub fn settle_interface_aliases(program: &mut Program) {
+    settle_aliases(program, Vec::new());
+}
+
+/// Settles the aliases include units brought after the autoload pass, keeping the settled ones.
+///
+/// Symfony's generated container ends with `class_alias(\ContainerX\K::class, K::class, false)`
+/// behind a `class_exists()`: compiled as a unit, its alias stayed a subclass, so
+/// `$container instanceof K` was false, and each way of compiling the file declared it again.
+pub(crate) fn settle_unit_aliases(program: &mut Program) {
+    let (mut declared, mut markers) = (HashSet::default(), Vec::new());
+    collect_class_facts(program, &mut declared, &mut markers);
+    if !markers.is_empty() {
+        settle_aliases(program, crate::class_alias_table::all());
+    }
+}
+
+/// Settles every marked alias of `program`, `known` being the `(alias, original)` pairs an
+/// earlier pass settled.
+fn settle_aliases(program: &mut Program, known: Vec<(String, String)>) {
     let mut interfaces = declared_interface_keys(program);
     while settle_pass(program, &mut interfaces) {}
-    settle_class_aliases(program);
+    settle_class_aliases(program, known);
     strip_alias_markers(program);
 }
 
@@ -111,11 +130,14 @@ pub fn settle_interface_aliases(program: &mut Program) {
 /// declarations are dropped and every class-name reference to an alias is rewritten to the
 /// original in one resolver pass (see `name_resolver::rewrite_class_aliases`). An alias whose
 /// original is neither declared nor a builtin class keeps its declaration.
-fn settle_class_aliases(program: &mut Program) {
+fn settle_class_aliases(program: &mut Program, known: Vec<(String, String)>) {
     let mut declared: HashSet<String> = HashSet::default();
     let mut markers: Vec<(String, String)> = Vec::new();
     collect_class_facts(program, &mut declared, &mut markers);
-    let mut aliases: HashMap<String, String> = HashMap::default();
+    let mut aliases: HashMap<String, String> =
+        known.iter().map(|(alias, original)| (php_symbol_key(alias), original.clone())).collect();
+    // An alias settled earlier keeps its table row; its repeated declaration goes below.
+    markers.retain(|(alias, _)| !aliases.contains_key(&php_symbol_key(alias)));
     loop {
         let before = aliases.len();
         for (alias, parent) in &markers {
@@ -144,6 +166,7 @@ fn settle_class_aliases(program: &mut Program) {
                 let original = aliases.get(&php_symbol_key(alias))?;
                 Some((alias.clone(), original.clone()))
             })
+            .chain(known)
             .collect(),
     );
     if aliases.is_empty() {

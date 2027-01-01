@@ -1940,11 +1940,15 @@ impl<'a> FunctionContext<'a> {
             let ty = self.load_value_to_result(value)?;
             abi::emit_incref_if_refcounted(self.emitter, &ty);
         }
+        let promoted = self.emit_skip_if_promoted_ref_cell(slot, "mixed_lend_promoted");
         let container = abi::int_arg_reg_name(self.emitter.target, 1);
         self.load_value_to_reg(value, container)?;
         let offset = self.local_offset(slot)?;
         abi::load_at_offset(self.emitter, abi::int_result_reg(self.emitter), offset);
         abi::emit_call_label(self.emitter, "__rt_mixed_lend_container");
+        if let Some(promoted) = promoted {
+            self.emitter.label(&promoted);
+        }
         Ok(true)
     }
 
@@ -1952,17 +1956,48 @@ impl<'a> FunctionContext<'a> {
     ///
     /// Clobbers the result register: the write's result must already be stored.
     pub(super) fn settle_mutated_source_local_owner(&mut self, slot: LocalSlotId) -> Result<()> {
+        let promoted = self.emit_skip_if_promoted_ref_cell(slot, "mixed_settle_promoted");
         let offset = self.local_offset(slot)?;
         abi::load_at_offset(self.emitter, abi::int_result_reg(self.emitter), offset);
         abi::emit_store_zero_to_local_slot(self.emitter, offset);
         abi::emit_call_label(self.emitter, "__rt_mixed_settle_container");
+        if let Some(promoted) = promoted {
+            self.emitter.label(&promoted);
+        }
         Ok(())
+    }
+
+    /// Branches past raw-slot bookkeeping while a dynamic slot holds a reference-cell pointer.
+    ///
+    /// A slot a later statement may promote keeps its box in the frame until that promotion runs,
+    /// so its box must be retired like any raw slot's. Once promoted, the word is the cell's
+    /// address and the store through the cell retires the previous box. Returns the label the
+    /// caller places after the bookkeeping, or `None` when the representation is known statically.
+    fn emit_skip_if_promoted_ref_cell(&mut self, slot: LocalSlotId, prefix: &str) -> Option<String> {
+        let state_offset = self.ref_cell_state_offset(slot)?;
+        let promoted = self.next_label(prefix);
+        let state_reg = abi::int_result_reg(self.emitter);
+        abi::load_at_offset(self.emitter, state_reg, state_offset);
+        match self.emitter.target.arch {
+            Arch::AArch64 => {
+                self.emitter.instruction(&format!("cbnz {}, {}", state_reg, promoted)); // the cell's own store retires its previous box
+            }
+            Arch::X86_64 => {
+                self.emitter.instruction(&format!("test {}, {}", state_reg, state_reg)); // does the slot hold a reference-cell pointer?
+                self.emitter.instruction(&format!("jne {}", promoted));         // the cell's own store retires its previous box
+            }
+        }
+        Some(promoted)
     }
 
     /// Returns whether `release_mutated_source_local_owner` retires a Mixed box for this load.
     ///
     /// When it does, the slot is zeroed and the unboxed child the load retained is the only
     /// reference left, so a consumer that rebuilds the value elsewhere must release it itself.
+    /// A slot whose representation is only known at run time counts: its load owns the child under
+    /// either representation, and the retiring code checks which one it holds. Leaving it out lost
+    /// one box and one copy of the container at every write, `$objects[$id] = clone $proto;` in
+    /// Symfony's `DeepClone::reconstruct()` keeping them all.
     pub(super) fn mutated_source_local_owner_is_boxed(
         &self,
         slot: LocalSlotId,
@@ -1970,9 +2005,37 @@ impl<'a> FunctionContext<'a> {
     ) -> Result<bool> {
         let source_ty = self.value_php_type(value)?;
         let target_ty = self.local_php_type(slot)?;
-        Ok(self.local_slot_representation(slot) == LocalSlotRepresentation::Raw
+        Ok(self.local_slot_representation(slot) != LocalSlotRepresentation::RefCell
             && matches!(target_ty, PhpType::Mixed | PhpType::Union(_))
             && !matches!(source_ty, PhpType::Mixed | PhpType::Union(_)))
+    }
+
+    /// Returns whether `value` is a container or object a load unboxed into a reference of its
+    /// own, which no instruction releases or takes over.
+    ///
+    /// EIR types such a load as a borrow of the slot, but a slot widened to boxed storage by
+    /// another statement hands back a retained payload (`coerce_loaded_local_to_result_type`), and
+    /// the epilogue only releases the box. Whoever ends the value's life must count that reference.
+    pub(super) fn local_load_keeps_unboxed_owner(&self, value: ValueId) -> Result<bool> {
+        let Some(ValueDef::Instruction { inst, .. }) = self.function.value(value).map(|value| value.def) else {
+            return Ok(false);
+        };
+        let Some(crate::ir::Instruction { op: Op::LoadLocal, immediate: Some(Immediate::LocalSlot(slot)), .. }) =
+            self.function.instruction(inst)
+        else {
+            return Ok(false);
+        };
+        Ok(matches!(self.local_php_type(*slot)?.codegen_repr(), PhpType::Mixed)
+            && matches!(
+                self.value_php_type(value)?.codegen_repr(),
+                PhpType::Array(_)
+                    | PhpType::AssocArray { .. }
+                    | PhpType::Object(_)
+                    | PhpType::Iterable
+                    | PhpType::Callable
+            )
+            && !self.value_uses().is_released(value)
+            && !self.value_uses().is_stored_or_absorbed(value))
     }
 
     /// Stores an SSA value into a slot known to contain its raw frame representation.
@@ -2216,12 +2279,16 @@ impl<'a> FunctionContext<'a> {
     ) -> Result<()> {
         let source_ty = self.value_php_type(value)?;
         let target_ty = self.local_php_type(slot)?;
-        if self.local_slot_representation(slot) == LocalSlotRepresentation::Raw
+        if self.local_slot_representation(slot) != LocalSlotRepresentation::RefCell
             && matches!(target_ty, PhpType::Mixed | PhpType::Union(_))
             && !matches!(source_ty, PhpType::Mixed | PhpType::Union(_))
         {
+            let promoted = self.emit_skip_if_promoted_ref_cell(slot, "mixed_retake_promoted");
             let ty = self.load_value_to_result(value)?;
             abi::emit_incref_if_refcounted(self.emitter, &ty);
+            if let Some(promoted) = promoted {
+                self.emitter.label(&promoted);
+            }
         }
         self.release_mutated_source_local_owner(slot, value)
     }

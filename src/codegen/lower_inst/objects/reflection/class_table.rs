@@ -773,8 +773,17 @@ pub(in crate::codegen) fn emit_reflection_class_table(
             ]);
             keys.push(key);
         };
+        // A `class_alias()` name the build settled is another key of its class's row.
+        let aliases: Vec<(Vec<u8>, Vec<u8>)> = crate::class_alias_table::all()
+            .into_iter()
+            .map(|(alias, original)| (php_symbol_key(original.trim_start_matches('\\')).into_bytes(), php_symbol_key(alias.trim_start_matches('\\')).into_bytes()))
+            .filter(|(_, alias)| !rows.iter().any(|row| row.key == *alias))
+            .collect();
         for (index, row) in rows.into_iter().enumerate() {
             let slot = 1 + index * (CLASS_ROW_WORDS / ROW_WORDS);
+            for (_, alias) in aliases.iter().filter(|(original, _)| *original == row.key) {
+                add_record(ctx.data, &mut keys, &mut records, alias.clone(), slot);
+            }
             add_record(ctx.data, &mut keys, &mut records, row.key, slot);
             all_words.extend(row.words);
         }

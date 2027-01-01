@@ -6,8 +6,11 @@
 //!
 //! Key details:
 //! - Literals are null, booleans, numbers, strings without interpolation, their concatenation,
-//!   unary minus and arrays. Every refusal is `None`: whatever php might answer differently
+//!   unary minus, a difference of ints, the engine's number constants and arrays. What a program
+//!   writes with its own calls and objects is read by `crate::deferred` instead. Every refusal is `None`: whatever php might answer differently
 //!   (a deprecation, a float formatted into a string) is refused rather than guessed.
+
+use crate::deferred::{Deferred, Rules};
 
 /// Arrays nested deeper than this are refused.
 const MAX_DEPTH: usize = 128;
@@ -24,33 +27,35 @@ pub enum Scalar {
 }
 
 /// One literal value.
-enum Value {
+pub(crate) enum Value {
     Null,
     Bool(bool),
     Int(i64),
     Float(f64),
     Str(Vec<u8>),
     Array(Array),
+    /// A value the program makes once it has read the file; only under `Rules`.
+    Deferred(Box<Deferred>),
 }
 
 /// An insertion-ordered PHP array under construction.
 #[derive(Default)]
-struct Array {
-    entries: Vec<(Key, Value)>,
+pub(crate) struct Array {
+    pub(crate) entries: Vec<(Key, Value)>,
     slots: std::collections::HashMap<Key, usize>,
     next: Option<i64>,
 }
 
 /// A normalised array key.
 #[derive(Clone, PartialEq, Eq, Hash)]
-enum Key {
+pub(crate) enum Key {
     Int(i64),
     Str(Vec<u8>),
 }
 
 impl Array {
     /// Stores `value` under `key`: a repeated key keeps its place and takes the last value.
-    fn set(&mut self, key: Key, value: Value) {
+    pub(crate) fn set(&mut self, key: Key, value: Value) {
         if let Key::Int(index) = key {
             let after = index.saturating_add(1);
             self.next = Some(self.next.map_or(after, |next| next.max(after)));
@@ -91,16 +96,20 @@ fn key_of(value: Value) -> Option<Key> {
             Some(int) if int.to_string().as_bytes() == text => Key::Int(int),
             _ => Key::Str(text),
         },
-        Value::Array(_) => return None,
+        Value::Array(_) | Value::Deferred(_) => return None,
     })
 }
 
 /// A cursor over the file's bytes.
 struct Cursor<'a> {
     rest: &'a [u8],
+    /// Whether the engine's number constants are values; a template hole takes literals only.
+    constants: bool,
+    /// What the program makes of a class constant, a call or an object it writes.
+    rules: Option<&'a Rules>,
 }
 
-impl Cursor<'_> {
+impl<'a> Cursor<'a> {
     /// Skips white space and comments. `#[` is an attribute, not a comment.
     fn skip(&mut self) -> Option<()> {
         loop {
@@ -142,26 +151,90 @@ impl Cursor<'_> {
 
     /// The identifier at the cursor, lower-cased and consumed.
     fn word(&mut self) -> Option<String> {
+        Some(self.identifier()?.to_ascii_lowercase())
+    }
+
+    /// The identifier at the cursor as it is spelled, consumed; empty when there is none.
+    fn identifier(&mut self) -> Option<&'a str> {
         self.skip()?;
         let length = self
             .rest
             .iter()
             .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_' || **byte >= 0x80)
             .count();
-        let word = std::str::from_utf8(&self.rest[..length]).ok()?.to_ascii_lowercase();
-        self.rest = &self.rest[length..];
-        Some(word)
+        let (word, rest) = self.rest.split_at(length);
+        self.rest = rest;
+        std::str::from_utf8(word).ok()
+    }
+
+    /// An operand, less any ints: `var_export()` spells the lowest int as a difference.
+    fn term(&mut self, depth: usize) -> Option<Value> {
+        let mut value = self.operand(depth)?;
+        while self.eat("-")? {
+            let (Value::Int(left), Value::Int(right)) = (value, self.operand(depth)?) else {
+                return None;
+            };
+            value = Value::Int(left.checked_sub(right)?);
+        }
+        Some(value)
+    }
+
+    /// What follows a leading `\\`: an engine constant, or under `Rules` a class constant or the
+    /// call of a listed function with one argument.
+    fn qualified(&mut self, depth: usize) -> Option<Value> {
+        let mut name = String::new();
+        while let [b'\\', rest @ ..] = self.rest {
+            self.rest = rest;
+            if !self.rest.first().is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_' || *byte >= 0x80) {
+                return None;
+            }
+            if !name.is_empty() {
+                name.push('\\');
+            }
+            name.push_str(self.identifier()?);
+        }
+        if let Some(value) = engine_constant(&name) {
+            return Some(value);
+        }
+        let rules = self.rules?;
+        if self.eat("::")? {
+            let constant = self.identifier()?;
+            if constant.is_empty() || constant.eq_ignore_ascii_case("class") {
+                return None;
+            }
+            let constant = format!("{name}::{constant}").into_bytes();
+            return Some(Value::Deferred(Box::new(Deferred::Constant(constant))));
+        }
+        let function = rules.functions.iter().position(|known| known.eq_ignore_ascii_case(&name))?;
+        self.expect("(")?;
+        let argument = self.value(depth + 1)?;
+        self.expect(")")?;
+        Some(Value::Deferred(Box::new(Deferred::Call { function, argument })))
+    }
+
+    /// An object in the exact bytes the program writes around its value, if one starts here.
+    fn object(&mut self, depth: usize) -> Option<Option<Value>> {
+        let Some(rules) = self.rules else { return Some(None) };
+        for (object, (head, tail)) in rules.objects.iter().enumerate() {
+            if let Some(rest) = self.rest.strip_prefix(head.as_bytes()) {
+                self.rest = rest;
+                let body = self.value(depth + 1)?;
+                self.rest = self.rest.strip_prefix(tail.as_bytes())?;
+                return Some(Some(Value::Deferred(Box::new(Deferred::Object { object, body }))));
+            }
+        }
+        Some(None)
     }
 
     /// One operand, then any `.` concatenation.
     fn value(&mut self, depth: usize) -> Option<Value> {
-        let first = self.operand(depth)?;
+        let first = self.term(depth)?;
         if !self.eat(".")? {
             return Some(first);
         }
         let mut text = text_of(first)?;
         loop {
-            text.extend(text_of(self.operand(depth)?)?);
+            text.extend(text_of(self.term(depth)?)?);
             if text.len() as u64 > crate::MAX_BYTES {
                 return None;
             }
@@ -177,7 +250,11 @@ impl Cursor<'_> {
             return None;
         }
         self.skip()?;
+        if let Some(object) = self.object(depth)? {
+            return Some(object);
+        }
         match *self.rest.first()? {
+            b'\\' if self.constants => self.qualified(depth),
             b'-' => {
                 self.rest = &self.rest[1..];
                 match self.operand(depth + 1)? {
@@ -194,16 +271,20 @@ impl Cursor<'_> {
             }
             b'0'..=b'9' => self.number(),
             b'.' if self.rest.get(1).is_some_and(u8::is_ascii_digit) => self.number(),
-            _ => match self.word()?.as_str() {
-                "null" => Some(Value::Null),
-                "true" => Some(Value::Bool(true)),
-                "false" => Some(Value::Bool(false)),
-                "array" => {
-                    self.expect("(")?;
-                    self.array(")", depth)
+            _ => {
+                let word = self.identifier()?;
+                match word.to_ascii_lowercase().as_str() {
+                    "null" => Some(Value::Null),
+                    "true" => Some(Value::Bool(true)),
+                    "false" => Some(Value::Bool(false)),
+                    "array" => {
+                        self.expect("(")?;
+                        self.array(")", depth)
+                    }
+                    _ if self.constants => engine_constant(word),
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
         }
     }
 
@@ -354,6 +435,17 @@ impl Cursor<'_> {
     }
 }
 
+/// The number an engine constant stands for; no program can redefine these.
+fn engine_constant(name: &str) -> Option<Value> {
+    Some(match name {
+        "PHP_INT_MAX" => Value::Int(i64::MAX),
+        "PHP_INT_MIN" => Value::Int(i64::MIN),
+        "INF" => Value::Float(f64::INFINITY),
+        "NAN" => Value::Float(f64::NAN),
+        _ => return None,
+    })
+}
+
 /// php's string form of a concatenation operand; floats and arrays are refused.
 fn text_of(value: Value) -> Option<Vec<u8>> {
     match value {
@@ -361,13 +453,13 @@ fn text_of(value: Value) -> Option<Vec<u8>> {
         Value::Int(int) => Some(int.to_string().into_bytes()),
         Value::Null | Value::Bool(false) => Some(Vec::new()),
         Value::Bool(true) => Some(b"1".to_vec()),
-        Value::Float(_) | Value::Array(_) => None,
+        Value::Float(_) | Value::Array(_) | Value::Deferred(_) => None,
     }
 }
 
 /// The scalar literal at `offset` of `source` and the offset just past it.
 pub fn scalar_at(source: &[u8], offset: usize) -> Option<(Scalar, usize)> {
-    let mut cursor = Cursor { rest: source.get(offset..)? };
+    let mut cursor = Cursor { rest: source.get(offset..)?, constants: false, rules: None };
     // A leading `+` is only a number's; `-` is `Cursor::operand`'s.
     let plus = cursor.eat("+")?;
     let value = match cursor.operand(0)? {
@@ -377,20 +469,22 @@ pub fn scalar_at(source: &[u8], offset: usize) -> Option<(Scalar, usize)> {
         Value::Null => Scalar::Null,
         Value::Bool(flag) => Scalar::Bool(flag),
         Value::Str(text) => Scalar::Str(text),
-        Value::Array(_) => return None,
+        Value::Array(_) | Value::Deferred(_) => return None,
     };
     Some((value, source.len() - cursor.rest.len()))
 }
 
 /// Appends the `serialize()` form of `value`.
-fn write(value: &Value, out: &mut Vec<u8>) {
+pub(crate) fn write(value: &Value, out: &mut Vec<u8>) {
     match value {
-        Value::Null => out.extend_from_slice(b"N;"),
+        // The place of a deferred value, which the program fills.
+        Value::Null | Value::Deferred(_) => out.extend_from_slice(b"N;"),
         Value::Bool(flag) => out.extend(format!("b:{};", u8::from(*flag)).bytes()),
         Value::Int(int) => out.extend(format!("i:{int};").bytes()),
         Value::Float(float) if float.is_infinite() => {
             out.extend_from_slice(if *float > 0.0 { b"d:INF;" } else { b"d:-INF;" });
         }
+        Value::Float(float) if float.is_nan() => out.extend_from_slice(b"d:NAN;"),
         // `{:?}` is the shortest text that reads back to the same bits.
         Value::Float(float) => out.extend(format!("d:{float:?};").bytes()),
         Value::Str(text) => write_string(text, out),
@@ -436,7 +530,14 @@ pub(crate) fn write_match(id: u32, values: Vec<Scalar>, out: &mut Vec<u8>) {
 
 /// The serialized value a data file returns, or `None` when the file is anything else.
 pub fn serialize_return(source: &[u8]) -> Option<Vec<u8>> {
-    let mut cursor = Cursor { rest: source.strip_prefix(b"<?php")? };
+    let mut out = Vec::new();
+    write(&returned(source, None)?, &mut out);
+    Some(out)
+}
+
+/// The one value the file returns, read under `rules`, or `None` when the file is anything else.
+pub(crate) fn returned(source: &[u8], rules: Option<&Rules>) -> Option<Value> {
+    let mut cursor = Cursor { rest: source.strip_prefix(b"<?php")?, constants: true, rules };
     if !cursor.rest.first().is_some_and(u8::is_ascii_whitespace) {
         return None;
     }
@@ -458,9 +559,7 @@ pub fn serialize_return(source: &[u8]) -> Option<Vec<u8>> {
     if !matches!(cursor.rest, b"" | b"?>" | b"?>\n" | b"?>\r\n") {
         return None;
     }
-    let mut out = Vec::new();
-    write(&value, &mut out);
-    Some(out)
+    Some(value)
 }
 
 #[cfg(test)]
@@ -550,6 +649,17 @@ mod tests {
             assert_eq!(scalar(text.as_bytes()), None, "{text}");
         }
         assert_eq!(scalar_at(b"1", 2), None);
+    }
+
+    /// The engine's number constants and the difference `var_export()` spells the lowest int as.
+    #[test]
+    fn engine_constants_and_differences() {
+        assert_eq!(answer("[PHP_INT_MAX, \\PHP_INT_MIN]").unwrap(), format!("a:2:{{i:0;i:{};i:1;i:{};}}", i64::MAX, i64::MIN).into_bytes());
+        assert_eq!(answer("-9223372036854775807-1").unwrap(), b"i:-9223372036854775808;");
+        assert_eq!(answer("[INF, -INF, NAN]").unwrap(), b"a:3:{i:0;d:INF;i:1;d:-INF;i:2;d:NAN;}");
+        for literal in ["php_int_max", "\\FOO", "\\A::B", "\\f([])", "1.5-1", "'a'-1", "-9223372036854775807-2"] {
+            assert_eq!(answer(literal), None, "{literal}");
+        }
     }
 
     /// Everything outside the grammar is refused.

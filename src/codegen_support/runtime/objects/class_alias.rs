@@ -12,6 +12,8 @@
 //! - A row of `_class_aliases` is 32 bytes: alias ptr, alias len, target ptr, target len, both
 //!   strings persisted (owned for the process). `_class_aliases_count` rows are live; the table
 //!   holds `CLASS_ALIAS_CAPACITY` rows (Laravel's `config('app.aliases')` is ~40).
+//! - `_class_static_aliases` holds the aliases the build settled, in rows of the same shape
+//!   (`codegen_support::runtime::data::user`); resolve scans it after the run-time rows.
 //! - Names compare case-insensitively, a leading `\` ignored, like `__rt_class_id_by_name`.
 //! - Register answers php's bool: false when the original names no class (an alias of an alias
 //!   resolves first) or when the alias already names a class or an alias. php also warns in both
@@ -44,8 +46,11 @@ fn emit_resolve_aarch64(emitter: &mut Emitter) {
     emitter.comment("--- runtime: class_alias resolve ---");
     emitter.label_global("__rt_class_alias_resolve");
     abi::emit_load_symbol_to_reg(emitter, "x9", "_class_aliases_count", 0);
-    emitter.instruction("cbz x9, __rt_car_ret");                                 // no alias registered: the name is its own answer
-    emitter.instruction("sub sp, sp, #64");                                     // frame: query, stripped query, cursor, index
+    emitter.instruction("cbnz x9, __rt_car_enter");                             // aliases registered at run time
+    abi::emit_load_symbol_to_reg(emitter, "x9", "_class_static_aliases_count", 0);
+    emitter.instruction("cbz x9, __rt_car_ret");                                // no alias at all: the name is its own answer
+    emitter.label("__rt_car_enter");
+    emitter.instruction("sub sp, sp, #80");                                     // frame: query, stripped query, row, rows left, table
     emitter.instruction("stp x29, x30, [sp, #0]");                              // save frame pointer and return address
     emitter.instruction("mov x29, sp");                                         // establish the helper frame
     emitter.instruction("stp x1, x2, [sp, #16]");                               // keep the original query for a miss
@@ -57,37 +62,44 @@ fn emit_resolve_aarch64(emitter: &mut Emitter) {
     emitter.instruction("sub x2, x2, #1");                                      // and its byte from the length
     emitter.label("__rt_car_stripped");
     emitter.instruction("stp x1, x2, [sp, #32]");                               // stripped query, compared against each alias
-    emitter.instruction("str xzr, [sp, #48]");                                  // row index 0
+    emitter.instruction("str xzr, [sp, #64]");                                  // table 0: the aliases registered at run time
+    abi::emit_load_symbol_to_reg(emitter, "x12", "_class_aliases_count", 0);
+    abi::emit_symbol_address(emitter, "x11", "_class_aliases");
+    emitter.instruction("stp x11, x12, [sp, #48]");                             // first row and rows left
     emitter.label("__rt_car_loop");
-    emitter.instruction("ldr x11, [sp, #48]");                                  // current row index
-    abi::emit_load_symbol_to_reg(emitter, "x9", "_class_aliases_count", 0);
-    emitter.instruction("cmp x11, x9");                                         // every live row examined?
-    emitter.instruction("b.ge __rt_car_miss");                                  // no alias of that name
-    abi::emit_symbol_address(emitter, "x10", "_class_aliases");
-    emitter.instruction("add x10, x10, x11, lsl #5");                           // row = table + index * 32
-    emitter.instruction("ldr x4, [x10, #8]");                                   // alias length
+    emitter.instruction("ldp x11, x12, [sp, #48]");                             // current row and rows left
+    emitter.instruction("cbz x12, __rt_car_table_end");                         // every row of this table examined
+    emitter.instruction("ldr x4, [x11, #8]");                                   // alias length
     emitter.instruction("ldr x2, [sp, #40]");                                   // stripped query length
     emitter.instruction("cmp x4, x2");                                          // different lengths cannot match
     emitter.instruction("b.ne __rt_car_next");                                  // try the next row
-    emitter.instruction("ldr x3, [x10]");                                       // alias pointer
+    emitter.instruction("ldr x3, [x11]");                                       // alias pointer
     emitter.instruction("ldr x1, [sp, #32]");                                   // stripped query pointer
     emitter.instruction("bl __rt_strcasecmp");                                  // case-insensitive comparison, x0 = 0 on equality
     emitter.instruction("cbnz x0, __rt_car_next");                              // a different name
-    emitter.instruction("ldr x11, [sp, #48]");                                  // reload the matching row index
-    abi::emit_symbol_address(emitter, "x10", "_class_aliases");
-    emitter.instruction("add x10, x10, x11, lsl #5");                           // matching row
-    emitter.instruction("ldp x1, x2, [x10, #16]");                              // answer the aliased class name
+    emitter.instruction("ldr x11, [sp, #48]");                                  // reload the matching row
+    emitter.instruction("ldp x1, x2, [x11, #16]");                              // answer the aliased class name
     emitter.instruction("b __rt_car_done");                                     // skip the miss path
     emitter.label("__rt_car_next");
-    emitter.instruction("ldr x11, [sp, #48]");                                  // reload the row index
-    emitter.instruction("add x11, x11, #1");                                    // advance to the next row
-    emitter.instruction("str x11, [sp, #48]");                                  // persist it across the comparison call
+    emitter.instruction("ldp x11, x12, [sp, #48]");                             // reload the row
+    emitter.instruction("add x11, x11, #32");                                   // advance to the next row
+    emitter.instruction("sub x12, x12, #1");                                    // one row fewer
+    emitter.instruction("stp x11, x12, [sp, #48]");                             // persist them across the comparison call
     emitter.instruction("b __rt_car_loop");                                     // continue scanning
+    emitter.label("__rt_car_table_end");
+    emitter.instruction("ldr x9, [sp, #64]");                                   // which table was this?
+    emitter.instruction("cbnz x9, __rt_car_miss");                              // the last one: no alias of that name
+    emitter.instruction("mov x9, #1");                                          // table 1: the aliases the build settled
+    emitter.instruction("str x9, [sp, #64]");                                   // remember it
+    abi::emit_load_symbol_to_reg(emitter, "x12", "_class_static_aliases_count", 0);
+    abi::emit_symbol_address(emitter, "x11", "_class_static_aliases");
+    emitter.instruction("stp x11, x12, [sp, #48]");                             // its first row and rows left
+    emitter.instruction("b __rt_car_loop");                                     // scan it
     emitter.label("__rt_car_miss");
     emitter.instruction("ldp x1, x2, [sp, #16]");                               // the original name answers itself
     emitter.label("__rt_car_done");
     emitter.instruction("ldp x29, x30, [sp, #0]");                              // restore frame pointer and return address
-    emitter.instruction("add sp, sp, #64");                                     // release the frame
+    emitter.instruction("add sp, sp, #80");                                     // release the frame
     emitter.label("__rt_car_ret");
     emitter.instruction("ret");                                                 // resolved name in x1/x2
 }
@@ -150,11 +162,15 @@ fn emit_resolve_x86_64(emitter: &mut Emitter) {
     emitter.comment("--- runtime: class_alias resolve ---");
     emitter.label_global("__rt_class_alias_resolve");
     abi::emit_load_symbol_to_reg(emitter, "r9", "_class_aliases_count", 0);
-    emitter.instruction("test r9, r9");                                         // no alias registered?
+    emitter.instruction("test r9, r9");                                         // aliases registered at run time?
+    emitter.instruction("jnz __rt_car_enter_x86");                              // scan them
+    abi::emit_load_symbol_to_reg(emitter, "r9", "_class_static_aliases_count", 0);
+    emitter.instruction("test r9, r9");                                         // no alias at all?
     emitter.instruction("jz __rt_car_ret_x86");                                 // the name is its own answer
+    emitter.label("__rt_car_enter_x86");
     emitter.instruction("push rbp");                                            // save the caller frame pointer
     emitter.instruction("mov rbp, rsp");                                        // establish the helper frame
-    emitter.instruction("sub rsp, 48");                                         // query, stripped query, index
+    emitter.instruction("sub rsp, 64");                                         // query, stripped query, row, rows left, table
     emitter.instruction("mov QWORD PTR [rbp - 8], rax");                        // original query pointer
     emitter.instruction("mov QWORD PTR [rbp - 16], rdx");                       // original query length
     emitter.instruction("test rdx, rdx");                                       // an empty string names no alias
@@ -166,15 +182,15 @@ fn emit_resolve_x86_64(emitter: &mut Emitter) {
     emitter.label("__rt_car_stripped_x86");
     emitter.instruction("mov QWORD PTR [rbp - 24], rax");                       // stripped query pointer
     emitter.instruction("mov QWORD PTR [rbp - 32], rdx");                       // stripped query length
-    emitter.instruction("mov QWORD PTR [rbp - 40], 0");                         // row index 0
-    emitter.label("__rt_car_loop_x86");
-    emitter.instruction("mov r11, QWORD PTR [rbp - 40]");                       // current row index
+    emitter.instruction("mov QWORD PTR [rbp - 56], 0");                         // table 0: the aliases registered at run time
     abi::emit_load_symbol_to_reg(emitter, "r9", "_class_aliases_count", 0);
-    emitter.instruction("cmp r11, r9");                                         // every live row examined?
-    emitter.instruction("jge __rt_car_miss_x86");                               // no alias of that name
     abi::emit_symbol_address(emitter, "r10", "_class_aliases");
-    emitter.instruction("shl r11, 5");                                          // index * 32
-    emitter.instruction("add r10, r11");                                        // row address
+    emitter.instruction("mov QWORD PTR [rbp - 40], r10");                       // first row
+    emitter.instruction("mov QWORD PTR [rbp - 48], r9");                        // rows left
+    emitter.label("__rt_car_loop_x86");
+    emitter.instruction("cmp QWORD PTR [rbp - 48], 0");                         // every row of this table examined?
+    emitter.instruction("je __rt_car_table_end_x86");                           // go to the next table
+    emitter.instruction("mov r10, QWORD PTR [rbp - 40]");                       // current row
     emitter.instruction("mov rcx, QWORD PTR [r10 + 8]");                        // alias length
     emitter.instruction("cmp rcx, QWORD PTR [rbp - 32]");                       // different lengths cannot match
     emitter.instruction("jne __rt_car_next_x86");                               // try the next row
@@ -184,21 +200,28 @@ fn emit_resolve_x86_64(emitter: &mut Emitter) {
     emitter.instruction("call __rt_strcasecmp");                                // rax = 0 on equality
     emitter.instruction("test rax, rax");                                       // the same name?
     emitter.instruction("jnz __rt_car_next_x86");                               // a different name
-    emitter.instruction("mov r11, QWORD PTR [rbp - 40]");                       // reload the matching row index
-    abi::emit_symbol_address(emitter, "r10", "_class_aliases");
-    emitter.instruction("shl r11, 5");                                          // index * 32
-    emitter.instruction("add r10, r11");                                        // matching row
+    emitter.instruction("mov r10, QWORD PTR [rbp - 40]");                       // reload the matching row
     emitter.instruction("mov rax, QWORD PTR [r10 + 16]");                       // aliased class name pointer
     emitter.instruction("mov rdx, QWORD PTR [r10 + 24]");                       // aliased class name length
     emitter.instruction("jmp __rt_car_done_x86");                               // skip the miss path
     emitter.label("__rt_car_next_x86");
-    emitter.instruction("add QWORD PTR [rbp - 40], 1");                         // advance to the next row
+    emitter.instruction("add QWORD PTR [rbp - 40], 32");                        // advance to the next row
+    emitter.instruction("sub QWORD PTR [rbp - 48], 1");                         // one row fewer
     emitter.instruction("jmp __rt_car_loop_x86");                               // continue scanning
+    emitter.label("__rt_car_table_end_x86");
+    emitter.instruction("cmp QWORD PTR [rbp - 56], 0");                         // which table was this?
+    emitter.instruction("jne __rt_car_miss_x86");                               // the last one: no alias of that name
+    emitter.instruction("mov QWORD PTR [rbp - 56], 1");                         // table 1: the aliases the build settled
+    abi::emit_load_symbol_to_reg(emitter, "r9", "_class_static_aliases_count", 0);
+    abi::emit_symbol_address(emitter, "r10", "_class_static_aliases");
+    emitter.instruction("mov QWORD PTR [rbp - 40], r10");                       // its first row
+    emitter.instruction("mov QWORD PTR [rbp - 48], r9");                        // its rows left
+    emitter.instruction("jmp __rt_car_loop_x86");                               // scan it
     emitter.label("__rt_car_miss_x86");
     emitter.instruction("mov rax, QWORD PTR [rbp - 8]");                        // the original name answers itself
     emitter.instruction("mov rdx, QWORD PTR [rbp - 16]");                       // with its original length
     emitter.label("__rt_car_done_x86");
-    emitter.instruction("add rsp, 48");                                         // release the frame
+    emitter.instruction("add rsp, 64");                                         // release the frame
     emitter.instruction("pop rbp");                                             // restore the caller frame pointer
     emitter.label("__rt_car_ret_x86");
     emitter.instruction("ret");                                                 // resolved name in rax/rdx

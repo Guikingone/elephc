@@ -1,0 +1,10 @@
+static: balanced
+instance: balanced
+ternary: balanced
+text: balanced
+both: balanced
+elements: balanced
+promoted: balanced
+hydrated: balanced
+{"0":{"v":1,"w":[1,2]},"1":{"v":1,"w":[1,2]},"a":1,"seen":[1],"ref":[1],"b":2}
+[{"last":{"v":1,"w":[1,2]},"k1":[1],"k2":[2]},[0,0,0],{"1":{"v":1,"w":[1,2]},"2":{"v":1,"w":[1,2]},"3":1,"4":2},[0,0,0],[0,0,0],"P",[0,0,0]]

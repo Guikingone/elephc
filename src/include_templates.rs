@@ -13,6 +13,8 @@
 //! - A hole is a literal in a value position of a file-level statement (an array value, an
 //!   assigned or returned value, a `new` argument, a ternary arm). Keys, names, conditions,
 //!   include paths, function arguments and anything under a closure stay fixed bytes.
+//! - A data file the program writes with its own objects and calls is answered by the same
+//!   dispatch function, from the reader's description (`crate::include_data_rules`).
 //! - The variant is an AST rewrite of the parsed file; no PHP text is produced.
 
 use std::path::Path;
@@ -24,7 +26,7 @@ use crate::parser::ast::visit::{walk_nodes, walk_nodes_mut, Node, NodeMut};
 use crate::parser::ast::{ArrayEntry, BinOp, Expr, ExprKind, Program, Stmt, StmtKind, TypeExpr};
 use crate::synthetic_class::{
     e_array_assoc, e_bool,
-    e_assign, e_binop, e_call, e_concat_all, e_index, e_int, e_new_fq, e_str, e_var, function,
+    e_assign, e_binop, e_call, e_concat_all, e_index, e_int, e_neg, e_new_fq, e_str, e_var, function,
     internal_declarations, s_expr, s_if, s_return, s_throw, t_mixed,
 };
 
@@ -51,8 +53,13 @@ pub(crate) struct Variants {
     pub table: Vec<u8>,
 }
 
-/// Builds the variant of every unit whose file admits one.
-pub(crate) fn variants(units: &[crate::ir::IncludeUnit], defines: &HashSet<String>) -> Variants {
+/// Builds the variant of every unit whose file admits one, and the code answering the data files
+/// the program writes as `written` says.
+pub(crate) fn variants(
+    units: &[crate::ir::IncludeUnit],
+    defines: &HashSet<String>,
+    written: &crate::include_data_rules::Written,
+) -> Variants {
     let mut ordered: Vec<&crate::ir::IncludeUnit> = units.iter().collect();
     ordered.sort_by(|left, right| left.canonical_path.cmp(&right.canonical_path));
     let mut built: Vec<Variant> = Vec::new();
@@ -63,11 +70,19 @@ pub(crate) fn variants(units: &[crate::ir::IncludeUnit], defines: &HashSet<Strin
             built.push(next);
         }
     }
-    if built.is_empty() {
+    let makes_values = !written.rules.is_empty();
+    if built.is_empty() && !makes_values {
         return Variants::default();
     }
-    let table = encode_table(&built.iter().map(|variant| variant.template.clone()).collect::<Vec<_>>());
-    let dispatch = internal_declarations(|| vec![dispatch_function(&built)]);
+    let mut table = encode_table(&built.iter().map(|variant| variant.template.clone()).collect::<Vec<_>>());
+    let mut dispatch = internal_declarations(|| vec![dispatch_function(&built, makes_values)]);
+    if makes_values {
+        written.rules.encode(&mut table);
+        dispatch.extend(internal_declarations(|| crate::include_data_rules::declarations(written)));
+    }
+    if built.is_empty() {
+        return Variants { declarations: dispatch, table };
+    }
     let base_dir = units[0].canonical_path.parent().unwrap_or(Path::new("/")).to_path_buf();
     let functions = built.into_iter().map(|variant| variant.declaration).collect();
     let Ok((resolved, _, _)) =
@@ -86,11 +101,12 @@ pub(crate) fn variants(units: &[crate::ir::IncludeUnit], defines: &HashSet<Strin
 /// function __elephc_include_template(string $path, mixed $match): mixed {
 ///     $real = realpath($path);
 ///     $values = $match[1];
+///     if ($match[0] === -1) { return __elephc_include_data_value($match[1]); }
 ///     if ($match[0] === <id>) { return <variant>(dirname($real), $real, $values[0], ...); }
 ///     throw new \Error("Cannot include '" . $path . "': ...");
 /// }
 /// ```
-fn dispatch_function(built: &[Variant]) -> Stmt {
+fn dispatch_function(built: &[Variant], makes_values: bool) -> Stmt {
     let mut body = vec![
         s_expr(e_assign(e_var("real"), e_call("realpath", vec![e_var("path")]))),
         // Unserialized here, so that the values are an ordinary local: a throw releases them.
@@ -103,6 +119,21 @@ fn dispatch_function(built: &[Variant]) -> Stmt {
         )),
         s_expr(e_assign(e_var("values"), e_index(e_var("found"), e_int(1)))),
     ];
+    if makes_values {
+        body.push(s_if(
+            e_binop(
+                e_index(e_var("found"), e_int(0)),
+                BinOp::StrictEq,
+                e_neg(e_int(-elephc_datafile::DEFERRED_ID)),
+            ),
+            vec![s_return(e_call(
+                crate::include_data_rules::DATA_VALUE_FUNCTION,
+                vec![e_var("values")],
+            ))],
+            Vec::new(),
+            None,
+        ));
+    }
     body.extend(built.iter().map(|variant| {
         let id = variant.template.id;
         let mut args = vec![e_call("dirname", vec![e_var("real")]), e_var("real")];

@@ -81,7 +81,8 @@ pub(crate) fn declarations(
         .filter(|unit| listed.iter().any(|file| file.path == unit.canonical_path))
         .cloned()
         .collect();
-    let variants = crate::include_templates::variants(&rewritten, defines);
+    let written = crate::include_data_rules::written(program);
+    let variants = crate::include_templates::variants(&rewritten, defines, &written);
     if twins.is_empty() && variants.table.is_empty() {
         return (located, Vec::new());
     }

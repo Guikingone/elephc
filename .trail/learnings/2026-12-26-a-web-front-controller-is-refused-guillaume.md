@@ -47,6 +47,8 @@ In the code: `exceptions/main_activation.rs`, `exceptions/recorded_trace.rs`, `f
 - Every non-static closure written in a method holds `$this`, even when its body does not read it: php reflects it and it keeps the object alive.
 
 In the code: `emit_main_shutdown_order`, `emit_publish_engine_site`, `call_destructor.rs`, `ir_lower/expr/closures.rs`.
+Symfony's file cache pools write objects as an anonymous class whose method returns a call on a literal, with the engine's int limit as expiry. A binary without the interpreter now reads those files: the exact text around the value and the function names come from the string literals of the compiled program, and compiled code makes the object, the call, the class constant or the enum case, because otherwise every stored object was a miss at each run, network requests included.
+Files named by a build include entry are generated code: their computed includes are answered by the units, as those next to a preload script are, because a dev container has no preload script and the build refused 481 of its includes.
 
 ## Tried and ruled out
 Reading the worker's exit code: 255 with no text says nothing, the refused include wrote its message to an output that was then dropped.
@@ -59,6 +61,7 @@ Letting the variable adopt the property's cell: in a loop each turn moved the va
 - Walking the live frames after the unwinding: they are gone, and a generator's stack ended with its exception anyway.
 - Rendering the report before the unwinding in every program: an exception thrown by a destructor then never appears.
 - Unwinding before the report is rendered in a program whose exceptions record nothing: the frames of its trace are lost.
+Holes in an anonymous class of a compiled cache file, because a program built on a cold cache has no such file to learn from.
 
 ## Watch out
 `emit_load_symbol_to_reg` clobbers x9 on aarch64: a route kept in x9 across it sent CLI memory fatals to stderr.
@@ -80,3 +83,5 @@ A variable's cell carries no typed-reference guard. Attaching the property's gua
 - A Throwable built by a runtime helper must allocate the whole payload. FiberError allocated only its message, and its line and previous link were read from the next heap block.
 - A parameter assigned another storage type leaves several slots under one name. A trace must choose the live one at run time.
 - An ordinary oversized POST is reported before `X-Powered-By` is queued, a multipart one after. Output that starts in no file leaves the origin out of every "headers already sent" message.
+The static class aliases need rows in the table the run-time alias resolver scans, otherwise `new $alias` allocates the class without running its constructor.
+In the code: src/include_data_rules.rs, crates/elephc-datafile/src/deferred.rs, src/codegen_support/runtime/objects/class_alias.rs

@@ -31,6 +31,8 @@ pub(in crate::codegen) struct ValueUseIndex {
     /// `consumed` minus the values only a `MixedBox` takes. `lower_mixed_box` always RETAINS its
     /// operand into a cell of its own, so a box leaves the operand's ownership where it was.
     consumed_beyond_box: FastSet<ValueId>,
+    /// `consumed_beyond_box` minus the values only a terminator takes.
+    stored_or_absorbed: FastSet<ValueId>,
     /// Values some `RuntimeCall` takes as an operand.
     runtime_call_operands: FastSet<ValueId>,
     /// Values any instruction other than a `RuntimeCall` or a `Release` takes as an operand.
@@ -114,6 +116,11 @@ impl ValueUseIndex {
     /// Returns whether something other than a retaining `MixedBox` takes `value` over.
     pub(in crate::codegen) fn is_consumed_beyond_box(&self, value: ValueId) -> bool {
         self.consumed_beyond_box.contains(&value)
+    }
+
+    /// Returns whether an instruction (not a terminator) stores or absorbs `value`.
+    pub(in crate::codegen) fn is_stored_or_absorbed(&self, value: ValueId) -> bool {
+        self.stored_or_absorbed.contains(&value)
     }
 
     /// Returns whether any `Release` in the body drops `value`.
@@ -216,6 +223,7 @@ fn mark_taken_over_operands(index: &mut ValueUseIndex, inst: &Instruction) {
             for value in inst.operands.iter().copied() {
                 index.consumed.insert(value);
                 index.consumed_beyond_box.insert(value);
+                index.stored_or_absorbed.insert(value);
             }
             return;
         }
@@ -230,6 +238,7 @@ fn mark_taken_over_operands(index: &mut ValueUseIndex, inst: &Instruction) {
             for value in inst.operands.iter().copied() {
                 index.consumed.insert(value);
                 index.consumed_beyond_box.insert(value);
+                index.stored_or_absorbed.insert(value);
             }
             return;
         }
@@ -239,6 +248,7 @@ fn mark_taken_over_operands(index: &mut ValueUseIndex, inst: &Instruction) {
         if let Some(value) = inst.operands.get(position).copied() {
             index.consumed.insert(value);
             index.consumed_beyond_box.insert(value);
+            index.stored_or_absorbed.insert(value);
         }
     }
 }

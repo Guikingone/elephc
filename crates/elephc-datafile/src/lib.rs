@@ -7,15 +7,19 @@
 //!
 //! Key details:
 //! - The answer is `serialize()` text for the runtime's `unserialize()`, made of `N`, `b`, `i`,
-//!   `d`, `s` and `a` only: no file can create an object or a reference.
+//!   `d`, `s` and `a` only: no file can create an object or a reference. An object or a call the
+//!   program itself writes into its files is described in those tags (`deferred`), and made by
+//!   compiled code.
 //! - Anything outside the grammar is refused, and the include then fails as for a missing file.
 
+mod deferred;
 mod parse;
 mod revalidate;
 mod template;
 
 pub use template::{encode_table, match_table, Template};
 
+pub use deferred::{Rules, DEFERRED_ID};
 pub use parse::Scalar;
 pub use revalidate::{digest, read_if_changed, reads};
 

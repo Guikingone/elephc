@@ -1629,6 +1629,16 @@ fn test_php_parity_internal_frames() {
     );
 }
 
+/// A local container another statement widens to boxed storage is given back when the function
+/// returns it, and each write to it retires the box it replaces.
+#[test]
+fn test_php_parity_local_container_owners() {
+    assert_php_parity(
+        include_str!("../../fixtures/php_parity/local_container_owners.php"),
+        include_str!("../../fixtures/php_parity/local_container_owners.out"),
+    );
+}
+
 /// `DOMDocument::validate()`, `schemaValidate*()` and `relaxNGValidate*()` answer, list and print
 /// what php does, for loaded documents and for documents the program built.
 #[test]

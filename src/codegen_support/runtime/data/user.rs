@@ -4079,6 +4079,15 @@ fn emit_classes_by_name_table(
         out.push_str(&format!("    .quad {}\n", class_info.class_id));
         out.push_str(&format!("    .quad {}\n", object_size(class_name, class_info)));
     }
+    // The same aliases as `__rt_class_alias_resolve` rows (alias, then the class's own name), for
+    // the lookups that compare class names instead of reading the table above.
+    out.push_str(".globl _class_static_aliases_count\n_class_static_aliases_count:\n");
+    out.push_str(&format!("    .quad {}\n", class_aliases.len()));
+    out.push_str(".globl _class_static_aliases\n_class_static_aliases:\n");
+    for (index, alias, class_info, class_name) in &class_aliases {
+        out.push_str(&format!("    .quad _class_by_name_alias_{index}\n    .quad {}\n", alias.len()));
+        out.push_str(&format!("    .quad _class_by_name_str_{}\n    .quad {}\n", class_info.class_id, class_name.len()));
+    }
 }
 
 /// Returns the PHP object payload bytes required by one class layout.

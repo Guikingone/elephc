@@ -36,6 +36,15 @@ pub(crate) struct ListedFile {
     pub(crate) entry: String,
 }
 
+/// The directories holding the listed files, each once.
+pub(crate) fn directories(listed: &[ListedFile]) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> =
+        listed.iter().filter_map(|file| file.path.parent().map(Path::to_path_buf)).collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
 /// Expands the manifest's `include` entries into the canonical PHP files they name, in path order
 /// and without duplicates. The error names the offending entry.
 pub(crate) fn resolve_entries(entries: &[String], manifest_dir: &Path) -> Result<Vec<ListedFile>, String> {

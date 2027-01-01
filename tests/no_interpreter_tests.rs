@@ -5587,3 +5587,130 @@ fn no_interpreter_data_file_times_do_not_reach_the_binary() {
     write_at(3_000);
     assert_eq!(text(&run(&dir).stdout), "{\"A\":null}\n");
 }
+
+/// A cache entry first written at run time is read back as php reads it: engine constants, class
+/// constants and enum cases, and the object and call the program itself writes around a value.
+/// Another function or class body in such a file is refused, and reading it again leaks nothing.
+#[test]
+fn no_interpreter_reads_back_the_objects_a_program_writes() {
+    let dir = make_test_dir("deferred_data_files");
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("vendor/acme/Pool.php"),
+        r#"<?php
+namespace Acme;
+interface Cached { public function getValue(): mixed; }
+enum Suit: string { case H = 'h'; case S = 's'; }
+class Opt { const LIST = [1, 2]; }
+class Point { public int $n = 0; public function __construct(public int $x, public array $tags = []) {} }
+function make(array $d): mixed { $o = new Point($d['x'], $d['tags'] ?? []); $o->n = ++Pool::$made; return $o; }
+class Pool {
+    public static int $made = 0;
+    public function __construct(private string $dir) {}
+    public function save(string $k, string $v, bool $object): void {
+        $e = 'PHP_INT_MAX';
+        $v = $object
+            ? "return [{$e}, new class() implements \\" . Cached::class . " { public function getValue(): mixed { return {$v}; } }];"
+            : "return [{$e}, {$v}];";
+        file_put_contents($this->dir . '/' . $k . '.php', "<?php //{$k}\n\n{$v}\n");
+    }
+    public static function call(string $a): string { return '\Acme\make(' . $a . ')'; }
+    public function load(string $k): mixed {
+        $r = @include $this->dir . '/' . $k . '.php';
+        if (!is_array($r)) { return 'MISS'; }
+        [$e, $v] = $r;
+        if ($e !== PHP_INT_MAX) { return 'EXPIRED'; }
+        return $v instanceof Cached ? [$v->getValue(), $v->getValue()] : $v;
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.php"),
+        r#"<?php
+require __DIR__ . '/vendor/acme/Pool.php';
+use Acme\Pool;
+$p = new Pool(__DIR__ . '/cache');
+$p->save('s', "'text'", false);
+$p->save('a', "['k' => [1.5, -9223372036854775807-1, INF, null]]", false);
+$p->save('e', "['k' => \\Acme\\Suit::H, 'l' => [\\Acme\\Opt::LIST, 3]]", false);
+$p->save('o', Pool::call("['x' => 4, 'tags' => ['a', \\Acme\\Suit::S]]"), true);
+$p->save('n', "'N;'", true);
+$p->save('q', '[' . Pool::call("['x' => 7]") . ", 'z' => " . Pool::call("['x' => 8]") . ']', true);
+foreach (['s', 'a', 'e', 'o', 'n', 'q', 'none'] as $k) { echo $k, ': '; print_r($p->load($k)); echo "\n"; }
+$p->save('bad', "\\Acme\\Opt::NOPE", false);
+try { $p->load('bad'); } catch (\Error $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+for ($i = 0, $before = 0; $i < 400; $i++) {
+    foreach (['o', 'q', 'e'] as $k) { $p->load($k); }
+    if ($i === 50) { $before = memory_get_usage(); }
+}
+echo "---\n", memory_get_usage() - $before, "\n";
+$p->save('code', "\\strtoupper('x')", true);
+echo $p->load('code'), "\n";
+"#,
+    )
+    .unwrap();
+    compile_ok(&dir, &[]);
+    assert!(!links_interpreter(&dir));
+    let ours = text(&run(&dir).stdout);
+    let php = Command::new("php").arg("-n").arg(dir.join("main.php")).output().expect("php is the reference");
+    let theirs = text(&php.stdout);
+    let (read, refused) = ours.split_once("---\n").unwrap_or_else(|| panic!("{ours}"));
+    assert_eq!(Some(read), theirs.split_once("---\n").map(|(before, _)| before));
+    assert!(read.contains("[tags] => Array"), "{read}");
+    assert_eq!(refused, "0\nMISS\n");
+}
+
+/// A `[build] include` file whose top level aliases the class it returns an instance of
+/// (Symfony's dumped container) is compiled once with its variant, and its computed includes are
+/// left to the units. The alias then names the class for `new $name` and reflection too.
+#[test]
+fn no_interpreter_build_include_file_aliases_its_class() {
+    let dir = make_test_dir("build_include_alias");
+    fs::create_dir_all(dir.join("var/CX")).unwrap();
+    fs::create_dir_all(dir.join("vendor/acme")).unwrap();
+    fs::write(
+        dir.join("vendor/acme/Boot.php"),
+        "<?php\nclass Boot {\n    public function __construct(private string $dir) {}\n    public function boot() { $f = $this->dir . '/K.php'; return include $f; }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("var/K.php"),
+        r#"<?php
+if (\class_exists(\CX\K::class, false)) {
+    // no-op
+} elseif (!include __DIR__.'/CX/K.php') {
+    return;
+}
+if (!\class_exists(K::class, false)) {
+    \class_alias(\CX\K::class, K::class, false);
+}
+return new \CX\K(['id' => 1], __DIR__.\DIRECTORY_SEPARATOR.'CX');
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("var/CX/K.php"),
+        "<?php\nnamespace CX;\nclass K {\n    public function __construct(public array $p, public string $dir = '') {}\n    public function load(string $f) { return require $this->dir . '/' . $f; }\n}\nreturn true;\n",
+    )
+    .unwrap();
+    fs::write(dir.join("var/CX/part.php"), "<?php\nreturn 'part';\n").unwrap();
+    fs::write(
+        dir.join("main.php"),
+        r#"<?php
+require __DIR__ . '/vendor/acme/Boot.php';
+$k = (new Boot(__DIR__ . '/var'))->boot();
+var_dump(get_class($k), $k->p, $k->load('part.php'), class_exists('K', false), $k instanceof K, (new ReflectionObject($k))->getFileName());
+$n = $argc > 0 ? 'K' : 'Z';
+var_dump((new $n(['id' => 2]))->p, (new ReflectionClass($n))->getName(), (new ReflectionClass($n))->newInstance([3])->p);
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("elephc.toml"), "[build]\ninclude = [\"var\"]\n").unwrap();
+    compile_ok(&dir, &[]);
+    assert!(!links_interpreter(&dir));
+    let php = Command::new("php").arg("-n").arg(dir.join("main.php")).output().expect("php is the reference");
+    assert_eq!(text(&run(&dir).stdout), text(&php.stdout));
+}

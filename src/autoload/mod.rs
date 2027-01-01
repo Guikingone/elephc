@@ -733,6 +733,11 @@ pub fn collect_aliases(program: Program) -> Result<Program, CompileError> {
     Ok(alias::collect_aliases(program))
 }
 
+/// Settles the `class_alias()` declarations include units brought after the autoload pass.
+pub(crate) fn settle_unit_aliases(program: &mut Program) {
+    alias::settle_unit_aliases(program);
+}
+
 /// Collects static class-string aliases after name resolution and autoload expansion.
 pub(crate) fn collect_resolved_aliases(program: Program) -> Program {
     alias::collect_resolved_aliases(program)}

@@ -123,6 +123,11 @@ pub(super) fn classify_return_value(
                 .instruction(inst)
                 .ok_or_else(|| CodegenIrError::missing_entry("instruction", inst.as_raw()))?;
             match instruction.op {
+                // A load out of boxed storage retained the payload it unboxed: the callee hands that
+                // reference over, or `return $o;` in a method left one behind on every call.
+                Op::LoadLocal if ctx.local_load_keeps_unboxed_owner(value)? => {
+                    Ok(ReturnOwnershipStatus::Static(true))
+                }
                 Op::LoadLocal
                 | Op::LoadRefCell
                 | Op::LoadGlobal
@@ -200,7 +205,9 @@ pub(super) fn normalize_loaded_block_argument(
     }
     match classify_return_value(ctx, arg, None)? {
         ReturnOwnershipStatus::Static(true)
-            if ctx.value_can_transfer_ownership_to_consumer(arg)? => Ok(()),
+            if ctx.value_can_transfer_ownership_to_consumer(arg)?
+                // The branch is the unboxed load's only use, so its reference moves to the parameter.
+                || (ctx.value_use_count(arg) == 1 && ctx.local_load_keeps_unboxed_owner(arg)?) => Ok(()),
         ReturnOwnershipStatus::Static(true) => acquire_loaded_block_argument(ctx, ty),
         ReturnOwnershipStatus::Static(false) => acquire_loaded_block_argument(ctx, ty),
         ReturnOwnershipStatus::Dynamic(offset) => {

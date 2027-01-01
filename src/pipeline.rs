@@ -1796,12 +1796,13 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
         }
         // The directories of every `opcache.preload` script, and of the preload scripts it
         // requires: their files are the framework's generated code, answered from the preload's
-        // units, not the project's own includes.
+        // units, not the project's own includes. So are the files a `[build] include` entry names.
         let preload_dirs: Vec<PathBuf> = ini_overrides
             .iter()
             .filter(|(key, _)| key.eq_ignore_ascii_case("opcache.preload"))
             .filter_map(|(_, directive)| crate::opcache_preload_sources::resolve_preload_path(directive, parent))
             .flat_map(|path| crate::opcache_preload_sources::preload_script_directories(&path, &defines))
+            .chain(crate::build_include::directories(&build_include))
             .filter(|dir| crate::source::canonical(Path::new(filename)).map_or(true, |entry| !entry.starts_with(dir)))
             .collect();
         let found = crate::computed_include::analyze(&ast, &preload_dirs);
@@ -1850,9 +1851,14 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     }
     // A computed include can name a file written again elsewhere with the bytes of a compiled
     // unit: one function answers those by content (`include_twins`).
-    let (twins, include_templates) =
+    let (mut twins, include_templates) =
         crate::include_twins::declarations(&ast, &preload_include_units, &build_include, &defines);
+    // A variant is its unit's file parsed again, so the alias a `class_alias()` in it declares is
+    // one the unit already brought.
+    crate::unit_declarations::drop_held_declarations(&ast, &mut twins);
     ast.splice(0..0, twins);
+    // The units spliced since the autoload pass may bring `class_alias()` declarations of their own.
+    autoload::settle_unit_aliases(&mut ast);
     // Desugar PHP's argument-introspection constructs (`func_num_args`, `func_get_args`,
     // `func_get_arg`) into plain PHP: every function scope that uses one gains the hidden
     // `mixed ...$__elephc_func_args` parameter, so the surplus positional arguments PHP
@@ -1893,6 +1899,9 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     // with lines from `BlogController.php` (and `Undefined array key` warnings past its end).
     let preload_class_source_files = preload_class_files.clone();
     let mut deferral_class_files = preload_class_files;
+    // A class of a `[build] include` file names its own file too: Symfony's `cache:clear` asks the
+    // container's to find the directory it moves.
+    let listed_class_source_files = listed_class_files.clone();
     deferral_class_files.extend(listed_class_files);
     let mut canonical_declaring_paths: crate::fast_hash::FastMap<String, Option<PathBuf>> =
         Default::default();
@@ -2981,7 +2990,7 @@ fn compile_config(mut config: CliConfig, entry: EntryKind<'_>) {
     ir_module
         .declared_class_source_files
         .extend(declaration_source_files.class_likes);
-    for (class_key, path) in &preload_class_source_files {
+    for (class_key, path) in preload_class_source_files.iter().chain(&listed_class_source_files) {
         ir_module
             .declared_class_source_files
             .entry(class_key.clone())
