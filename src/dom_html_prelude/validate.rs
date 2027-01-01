@@ -46,7 +46,7 @@ fn from_file(name: &str, kind: i64, options: Expr) -> Vec<Stmt> {
     vec![
         s_refuse_empty(name, "filename"),
         s_reject_nul_byte("filename", "ValueError", &nul),
-        s_validate(name, kind, e_expr_call(e_str("__elephc_libxml_expand_path"), vec![e_var("filename")]), e_int(-1), options),
+        s_validate(name, kind, e_expr_call(e_str("__elephc_libxml_expand_path"), vec![e_var("filename")]), e_neg(e_int(1)), options),
     ]
 }
 

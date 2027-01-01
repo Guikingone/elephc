@@ -331,7 +331,8 @@ function mutateDynamicIterable(iterable $input, int $flag): void {{
         let function = view_function(&typed, "mutateDynamicIterable");
         assert_eq!(local_repr(function, "items"), PhpType::Mixed, "{name}: boxed for `iterable &`");
         let (load, _, view) = operand_definition(function, Op::IterStart);
-        assert_eq!((load.op, view), (Op::LoadRefCell, PhpType::Mixed), "{name}");
+        // The declared type still types the read: the loop walks the container inside the box.
+        assert_eq!((load.op, view), (Op::LoadRefCell, PhpType::Iterable), "{name}");
     }
 }
 
